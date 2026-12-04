@@ -5,6 +5,9 @@
 
 .vhr-simple-page {
   min-height: 100vh;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
@@ -261,15 +264,22 @@
   border-color: #cbd5e1;
 }
 
+.vhr-card-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
 .vhr-card-icon-wrap {
-  width: 52px;
-  height: 52px;
+  width: 50px;
+  height: 50px;
   border-radius: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 26px;
-  margin-bottom: 16px;
+  flex-shrink: 0;
 }
 
 .kiosk-bg {
@@ -293,14 +303,14 @@
   text-transform: uppercase;
   letter-spacing: 0.5px;
   color: #64748b;
-  margin-bottom: 6px;
+  margin-bottom: 3px;
 }
 
 .vhr-card-title {
   font-size: 19px;
   font-weight: 700;
   color: #0f172a;
-  margin: 0 0 10px 0;
+  margin: 0;
 }
 
 .vhr-card-desc {
@@ -817,8 +827,75 @@
   }
 }
 
+@media (max-width: 600px) {
+  .vhr-nav-inner {
+    padding: 0 12px;
+    gap: 8px;
+    height: 58px;
+  }
+  .vhr-brand {
+    gap: 8px;
+    min-width: 0;
+  }
+  .vhr-brand-logo-sq {
+    width: 32px;
+    height: 32px;
+    font-size: 16px;
+    border-radius: 8px;
+  }
+  .vhr-brand-name {
+    font-size: 17px;
+  }
+  .vhr-brand-tag,
+  .vhr-user-pill {
+    display: none;
+  }
+  .vhr-nav-btn {
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+  .vhr-simple-main {
+    padding: 20px 12px 36px 12px;
+    gap: 32px;
+  }
+  .vhr-title {
+    font-size: 24px;
+  }
+  .vhr-subtitle {
+    font-size: 14px;
+  }
+  .vhr-portal-card,
+  .vhr-module-item,
+  .vhr-role-panel,
+  .vhr-tech-card {
+    padding: 20px 16px;
+  }
+  .vhr-project-banner {
+    padding: 22px 18px;
+  }
+  .vhr-project-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .vhr-btn-project-kiosk,
+  .vhr-btn-project-dash {
+    flex: 1 1 auto;
+    text-align: center;
+    justify-content: center;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .vhr-role-tab {
+    white-space: normal;
+    text-align: center;
+    padding: 10px 12px;
+  }
+}
+
 @media (max-width: 480px) {
   .vhr-feature-strip {
     grid-template-columns: 1fr;
+    padding: 16px;
   }
 }

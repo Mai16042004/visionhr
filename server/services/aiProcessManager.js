@@ -16,16 +16,27 @@ function isRemoteAiUrl(urlStr) {
 
 function checkHealth() {
   const healthUrl = getAiHealthUrl();
-  const client = healthUrl.startsWith('https://') ? https : http;
+  let parsed;
+  try {
+    parsed = new URL(healthUrl);
+  } catch {
+    console.warn(`[AI Supervisor] AI_SERVICE_URL không hợp lệ: "${healthUrl}". Bỏ qua kiểm tra AI Service.`);
+    return Promise.resolve(false);
+  }
+  const client = parsed.protocol === 'https:' ? https : http;
   return new Promise((resolve) => {
-    const req = client.get(healthUrl, { timeout: 2500 }, (res) => {
-      resolve(res.statusCode === 200);
-    });
-    req.on('error', () => resolve(false));
-    req.on('timeout', () => {
-      req.destroy();
+    try {
+      const req = client.get(healthUrl, { timeout: 2500 }, (res) => {
+        resolve(res.statusCode === 200);
+      });
+      req.on('error', () => resolve(false));
+      req.on('timeout', () => {
+        req.destroy();
+        resolve(false);
+      });
+    } catch {
       resolve(false);
-    });
+    }
   });
 }
 

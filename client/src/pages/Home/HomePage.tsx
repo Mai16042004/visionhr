@@ -124,11 +124,15 @@ export default function HomePage() {
         <section id="portals" className="vhr-portal-grid">
           {/* Card 1: Kiosk Attendance */}
           <div className="vhr-portal-card kiosk-card">
-            <div className="vhr-card-icon-wrap kiosk-bg">
-              <Camera size={26} />
+            <div className="vhr-card-head">
+              <div className="vhr-card-icon-wrap kiosk-bg">
+                <Camera size={24} />
+              </div>
+              <div>
+                <div className="vhr-card-tag">Điểm danh nhanh</div>
+                <h2 className="vhr-card-title">Kiosk Chấm Công AI</h2>
+              </div>
             </div>
-            <div className="vhr-card-tag">Điểm danh nhanh</div>
-            <h2 className="vhr-card-title">Kiosk Chấm Công AI</h2>
             <p className="vhr-card-desc">
               Máy quét khuôn mặt trực tiếp qua camera, nhận diện tự động trong 0.3s, phát hiện người thật chống ảnh chụp/video và ghi nhận thời gian thực.
             </p>
@@ -148,11 +152,15 @@ export default function HomePage() {
 
           {/* Card 2: Management Portal */}
           <div className="vhr-portal-card dashboard-card">
-            <div className="vhr-card-icon-wrap dashboard-bg">
-              <LayoutDashboard size={26} />
+            <div className="vhr-card-head">
+              <div className="vhr-card-icon-wrap dashboard-bg">
+                <LayoutDashboard size={24} />
+              </div>
+              <div>
+                <div className="vhr-card-tag">Quản trị & Nghiệp vụ</div>
+                <h2 className="vhr-card-title">Cổng Quản Trị & Hồ Sơ</h2>
+              </div>
             </div>
-            <div className="vhr-card-tag">Quản trị & Nghiệp vụ</div>
-            <h2 className="vhr-card-title">Cổng Quản Trị & Hồ Sơ</h2>
             <p className="vhr-card-desc">
               Bảng điều khiển tập trung: Quản lý hồ sơ nhân sự, phân bổ ca kíp, phê duyệt đơn nghỉ phép, phân lịch tăng ca (OT), xuất báo cáo và chốt bảng lương.
             </p>
@@ -173,11 +181,15 @@ export default function HomePage() {
 
           {/* Card 3: AI HR Assistant */}
           <div className="vhr-portal-card ai-card">
-            <div className="vhr-card-icon-wrap ai-bg">
-              <Bot size={26} />
+            <div className="vhr-card-head">
+              <div className="vhr-card-icon-wrap ai-bg">
+                <Bot size={24} />
+              </div>
+              <div>
+                <div className="vhr-card-tag">Trợ lý ảo 24/7</div>
+                <h2 className="vhr-card-title">Trợ Lý AI HR Agent</h2>
+              </div>
             </div>
-            <div className="vhr-card-tag">Trợ lý ảo 24/7</div>
-            <h2 className="vhr-card-title">Trợ Lý AI HR Agent</h2>
             <p className="vhr-card-desc">
               Mô hình AI RAG thông minh am hiểu quy chế làm việc công ty, chế độ thai sản, chính sách bảo hiểm và giải đáp thắc mắc lương thưởng tức thời.
             </p>
