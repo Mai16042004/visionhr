@@ -6,30 +6,37 @@ const dataDir = path.join(__dirname, '../data');
 const snapshotsFile = path.join(dataDir, 'attendance_snapshots.json');
 const uploadsDir = path.join(__dirname, '../uploads/attendance');
 
+let dirsEnsured = false;
+let snapshotsCache = null;
+
 function ensureDirs() {
+  if (dirsEnsured) return;
   if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
   if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+  dirsEnsured = true;
 }
 
 function loadSnapshots() {
+  if (snapshotsCache !== null) return snapshotsCache;
   ensureDirs();
   try {
     if (fs.existsSync(snapshotsFile)) {
-      return JSON.parse(fs.readFileSync(snapshotsFile, 'utf8'));
+      snapshotsCache = JSON.parse(fs.readFileSync(snapshotsFile, 'utf8')) || {};
+      return snapshotsCache;
     }
   } catch (err) {
     console.warn('[SnapshotService] Read error:', err.message);
   }
-  return {};
+  snapshotsCache = {};
+  return snapshotsCache;
 }
 
 function saveSnapshots(data) {
   ensureDirs();
-  try {
-    fs.writeFileSync(snapshotsFile, JSON.stringify(data, null, 2), 'utf8');
-  } catch (err) {
-    console.error('[SnapshotService] Write error:', err.message);
-  }
+  snapshotsCache = data;
+  fs.promises
+    .writeFile(snapshotsFile, JSON.stringify(data, null, 2), 'utf8')
+    .catch((err) => console.error('[SnapshotService] Write error:', err.message));
 }
 
 function saveAttendanceSnapshot(attendanceId, { imageBase64, action = 'check_in', shiftName, employeeId, employeeName }) {

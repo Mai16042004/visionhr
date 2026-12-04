@@ -12,6 +12,8 @@ export interface TableProps<T = any> {
   emptyText?: string;
   onRowClick?: (row: T) => void;
   rowHoverBg?: string;
+  maxHeight?: string | number;
+  containerStyle?: React.CSSProperties;
 }
 
 export default function Table<T extends Record<string, any>>({
@@ -20,6 +22,8 @@ export default function Table<T extends Record<string, any>>({
   emptyText = 'Không có dữ liệu',
   onRowClick,
   rowHoverBg = '#f8fafc',
+  maxHeight = 'calc(100vh - 240px)',
+  containerStyle,
 }: TableProps<T>) {
   return (
     <div
@@ -27,25 +31,32 @@ export default function Table<T extends Record<string, any>>({
         background: '#ffffff',
         border: '1px solid #e5e7eb',
         borderRadius: 10,
-        boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
+        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.05)',
         padding: 0,
         overflowX: 'auto',
+        overflowY: 'auto',
+        maxHeight: maxHeight,
+        position: 'relative',
+        ...containerStyle,
       }}
     >
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
         <thead>
-          <tr>
+          <tr style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f8fafc' }}>
             {columns.map((col) => (
               <th
                 key={col.key}
                 style={{
                   textAlign: 'left',
                   padding: '12px 16px',
-                  background: '#f9fafb',
-                  color: '#6b7280',
+                  background: '#f8fafc',
+                  color: '#475569',
                   fontWeight: 600,
-                  borderBottom: '1px solid #e5e7eb',
+                  borderBottom: '2px solid #e2e8f0',
                   whiteSpace: 'nowrap',
+                  position: 'sticky',
+                  top: 0,
+                  zIndex: 10,
                 }}
               >
                 {col.label}

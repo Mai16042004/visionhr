@@ -1,16 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
-  CalendarDays,
-  Clock,
   ChevronLeft,
   ChevronRight,
   Plus,
   Trash2,
   Sparkles,
-  UserCheck,
   Building2,
-  CheckCircle2,
   Filter,
+  Search,
+  Lock,
+  Flame,
+  CalendarCheck2,
 } from 'lucide-react';
 import Button from '../../components/Button/Button';
 import Modal from '../../components/Modal/Modal';
@@ -38,6 +38,13 @@ function getMonday(d: Date) {
   return date;
 }
 
+function getNextMonday(d: Date = new Date()) {
+  const thisMon = getMonday(d);
+  const nextMon = new Date(thisMon);
+  nextMon.setDate(thisMon.getDate() + 7);
+  return nextMon;
+}
+
 function formatDate(d: Date) {
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
@@ -51,9 +58,87 @@ function formatDisplayDate(d: Date) {
   return `${day}/${month}`;
 }
 
+function formatVNFullDate(dateStr: string) {
+  const [y, m, d] = String(dateStr || '').slice(0, 10).split('-');
+  return d && m && y ? `${d}/${m}/${y}` : dateStr;
+}
+
+// Bỏ phần "(08:00 - 17:00)" bị lặp trong tên ca để ô lịch gọn đẹp, không rối mắt
+function cleanShiftTitle(rawName?: string) {
+  if (!rawName) return 'Ca làm việc';
+  return rawName.replace(/\s*\([^)]*\)\s*/g, '').trim() || rawName;
+}
+
+// Tính số giờ ca làm việc để hiển thị badge OT Chủ Nhật
+function calcShiftHours(startTime?: string, endTime?: string) {
+  if (!startTime || !endTime) return 4;
+  const [sh, sm] = startTime.split(':').map(Number);
+  const [eh, em] = endTime.split(':').map(Number);
+  if (Number.isNaN(sh) || Number.isNaN(eh)) return 4;
+  const startMin = sh * 60 + (sm || 0);
+  const endMin = eh * 60 + (em || 0);
+  let hrs = (endMin - startMin) / 60;
+  if (hrs <= 0) hrs += 24;
+  if (startMin <= 12 * 60 && endMin >= 13 * 60 && hrs > 5) hrs -= 1;
+  return Math.max(0.5, Math.round(hrs * 2) / 2);
+}
+
+// Bảng màu phân biệt từng loại ca trực quan, dịu mắt
+function getShiftPalette(shiftName: string, isSunday: boolean) {
+  if (isSunday) {
+    return {
+      bg: '#fff7ed',
+      border: '#fdba74',
+      titleColor: '#c2410c',
+      timeColor: '#ea580c',
+      dotColor: '#f97316',
+    };
+  }
+  const lower = (shiftName || '').toLowerCase();
+  if (lower.includes('sáng')) {
+    return {
+      bg: '#ecfdf5',
+      border: '#a7f3d0',
+      titleColor: '#047857',
+      timeColor: '#059669',
+      dotColor: '#10b981',
+    };
+  }
+  if (lower.includes('chiều')) {
+    return {
+      bg: '#f5f3ff',
+      border: '#ddd6fe',
+      titleColor: '#5b21b6',
+      timeColor: '#6d28d9',
+      dotColor: '#8b5cf6',
+    };
+  }
+  if (lower.includes('tối') || lower.includes('đêm')) {
+    return {
+      bg: '#fefce8',
+      border: '#fde047',
+      titleColor: '#854d0e',
+      timeColor: '#a16207',
+      dotColor: '#eab308',
+    };
+  }
+  // Mặc định: Ca Hành chính
+  return {
+    bg: '#f0f9ff',
+    border: '#bae6fd',
+    titleColor: '#0369a1',
+    timeColor: '#0284c7',
+    dotColor: '#0ea5e9',
+  };
+}
+
 export default function ShiftScheduling() {
   const user = useAuthStore((s) => s.user);
   const isManager = user?.role === 'manager';
+
+  const thisMonday = getMonday(new Date());
+  const nextMonday = getNextMonday(new Date());
+  const nextMondayStr = formatDate(nextMonday);
 
   const [currentMonday, setCurrentMonday] = useState<Date>(() => getMonday(new Date()));
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -63,12 +148,12 @@ export default function ShiftScheduling() {
     }
     return '';
   });
+  const [searchTerm, setSearchTerm] = useState('');
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Cập nhật selectedDeptId khi user profile được load
   useEffect(() => {
     if (user?.role === 'manager' && user?.departmentId && !selectedDeptId) {
       setSelectedDeptId(String(user.departmentId));
@@ -77,7 +162,12 @@ export default function ShiftScheduling() {
 
   // Modal phân ca đơn lẻ
   const [cellModalOpen, setCellModalOpen] = useState(false);
-  const [selectedCell, setSelectedCell] = useState<{ emp: Employee; date: string; existing?: ScheduleItem } | null>(null);
+  const [selectedCell, setSelectedCell] = useState<{
+    emp: Employee;
+    date: string;
+    isSunday: boolean;
+    existing?: ScheduleItem;
+  } | null>(null);
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
   const [cellNote, setCellNote] = useState('');
   const [savingCell, setSavingCell] = useState(false);
@@ -91,7 +181,7 @@ export default function ShiftScheduling() {
   const [bulkNote, setBulkNote] = useState('');
   const [savingBulk, setSavingBulk] = useState(false);
 
-  // 7 ngày trong tuần
+  // 7 ngày trong tuần đang xem
   const weekDays = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(currentMonday);
     d.setDate(currentMonday.getDate() + i);
@@ -100,6 +190,7 @@ export default function ShiftScheduling() {
 
   const startDateStr = formatDate(weekDays[0]);
   const endDateStr = formatDate(weekDays[6]);
+  const isEditableWeek = startDateStr >= nextMondayStr;
 
   const loadAll = async () => {
     try {
@@ -134,21 +225,44 @@ export default function ShiftScheduling() {
     loadAll();
   }, [selectedDeptId, startDateStr, endDateStr]);
 
-  // Lọc nhân viên theo phòng ban đã chọn
+  // Lọc nhân viên theo phòng ban & ô tìm kiếm nhanh
   const filteredEmployees = employees.filter((emp) => {
-    if (!selectedDeptId) return true;
-    return String(emp.department_id) === String(selectedDeptId);
+    if (selectedDeptId && String(emp.department_id) !== String(selectedDeptId)) {
+      return false;
+    }
+    if (searchTerm.trim()) {
+      const kw = searchTerm.toLowerCase().trim();
+      const matchName = emp.name?.toLowerCase().includes(kw);
+      const matchCode = emp.code?.toLowerCase().includes(kw);
+      const matchDept = emp.department?.toLowerCase().includes(kw);
+      if (!matchName && !matchCode && !matchDept) return false;
+    }
+    return true;
   });
 
-  // Tạo map tìm kiếm nhanh: [employeeId_date] => ScheduleItem
-  const scheduleMap = new Map<string, ScheduleItem>();
+  // Gom danh sách ca theo từng ô [employeeId_date] => ScheduleItem[]
+  const scheduleListMap = new Map<string, ScheduleItem[]>();
   for (const s of schedules) {
-    scheduleMap.set(`${s.employeeId}_${s.date}`, s);
+    const key = `${s.employeeId}_${s.date}`;
+    const arr = scheduleListMap.get(key) || [];
+    arr.push(s);
+    scheduleListMap.set(key, arr);
   }
 
-  const handleOpenCell = (emp: Employee, dateStr: string) => {
-    const existing = scheduleMap.get(`${emp.id}_${dateStr}`);
-    setSelectedCell({ emp, date: dateStr, existing });
+  const handleOpenCell = (emp: Employee, dateObj: Date) => {
+    const dateStr = formatDate(dateObj);
+    // Chặn xếp lịch vào ngày hôm nay, quá khứ hoặc tuần hiện tại
+    if (dateStr < nextMondayStr) {
+      return;
+    }
+    const existingList = scheduleListMap.get(`${emp.id}_${dateStr}`) || [];
+    const existing = existingList[0];
+    setSelectedCell({
+      emp,
+      date: dateStr,
+      isSunday: dateObj.getDay() === 0,
+      existing,
+    });
     setSelectedShiftId(existing ? String(existing.shiftId) : shifts[0] ? String(shifts[0].id) : '');
     setCellNote(existing?.note || '');
     setCellModalOpen(true);
@@ -167,9 +281,16 @@ export default function ShiftScheduling() {
       });
 
       const assignedShift = shifts.find((s) => String(s.id) === String(selectedShiftId));
+      const cleanName = cleanShiftTitle(assignedShift?.name);
       emitSystemNotification({
-        title: 'Cập nhật ca làm việc',
-        message: `Bạn được phân ${assignedShift?.name || 'ca làm việc'} (${assignedShift?.startTime || ''} - ${assignedShift?.endTime || ''}) ngày ${selectedCell.date}.`,
+        title: selectedCell.isSunday ? 'Phân công Tăng ca Chủ Nhật (OT)' : 'Cập nhật ca làm việc tuần tới',
+        message: selectedCell.isSunday
+          ? `Bạn được xếp làm thêm ${cleanName} (${assignedShift?.startTime || ''} - ${
+              assignedShift?.endTime || ''
+            }) ngày Chủ Nhật ${formatVNFullDate(selectedCell.date)} (tính Tăng ca OT 200%).`
+          : `Bạn được phân ${cleanName} (${assignedShift?.startTime || ''} - ${
+              assignedShift?.endTime || ''
+            }) ngày ${formatVNFullDate(selectedCell.date)}.`,
         type: 'attendance',
         link: '/my-schedule',
         targetUserId: selectedCell.emp.accountId || selectedCell.emp.id,
@@ -186,7 +307,10 @@ export default function ShiftScheduling() {
 
   const handleDeleteCell = async () => {
     if (!selectedCell?.existing) return;
-    if (!window.confirm('Bạn có chắc muốn hủy ca làm việc này?')) return;
+    const confirmMsg = selectedCell.isSunday
+      ? 'Hủy ca Chủ Nhật này? (Lệnh Tăng ca OT tương ứng cũng sẽ tự động hủy)'
+      : 'Bạn có chắc muốn hủy ca làm việc này?';
+    if (!window.confirm(confirmMsg)) return;
     try {
       await deleteSchedule(selectedCell.existing.id);
       setCellModalOpen(false);
@@ -197,12 +321,15 @@ export default function ShiftScheduling() {
   };
 
   const handleOpenBulkModal = () => {
-    setBulkStartDate(startDateStr);
-    // Mặc định kết thúc vào Thứ Bảy (weekDays[5]), vì Chủ Nhật nghỉ làm việc theo quy chế
-    setBulkEndDate(formatDate(weekDays[5]));
-    // Mặc định chọn tất cả nhân viên trong danh sách hiển thị
+    // Nếu đang ở tuần hiện tại hoặc quá khứ, tự động gợi ý khoảng ngày của Tuần sau (T2 -> T7)
+    const targetMonday = startDateStr >= nextMondayStr ? new Date(currentMonday) : new Date(nextMonday);
+    const targetSaturday = new Date(targetMonday);
+    targetSaturday.setDate(targetMonday.getDate() + 5);
+
+    setBulkStartDate(formatDate(targetMonday));
+    setBulkEndDate(formatDate(targetSaturday));
     setBulkEmpIds(filteredEmployees.map((e) => e.id));
-    setBulkNote('Phân ca theo tuần (Thứ 2 - Thứ 7)');
+    setBulkNote('Phân ca chuẩn tuần mới (Thứ 2 - Thứ 7)');
     setBulkModalOpen(true);
   };
 
@@ -210,6 +337,10 @@ export default function ShiftScheduling() {
     e.preventDefault();
     if (!bulkEmpIds.length || !bulkShiftId || !bulkStartDate || !bulkEndDate) {
       alert('Vui lòng chọn nhân viên, ca làm và khoảng ngày.');
+      return;
+    }
+    if (bulkStartDate < nextMondayStr) {
+      alert(`Chỉ được phép phân lịch cho tuần kế tiếp (từ ngày ${formatVNFullDate(nextMondayStr)} trở đi).`);
       return;
     }
     setSavingBulk(true);
@@ -225,7 +356,9 @@ export default function ShiftScheduling() {
       const assignedShift = shifts.find((s) => String(s.id) === String(bulkShiftId));
       emitSystemNotification({
         title: 'Lịch phân ca tuần mới',
-        message: `Lịch làm việc từ ${bulkStartDate} đến ${bulkEndDate} (${assignedShift?.name || 'Ca làm'}) đã được phân công. Vui lòng kiểm tra lịch làm việc của bạn.`,
+        message: `Lịch làm việc từ ${formatVNFullDate(bulkStartDate)} đến ${formatVNFullDate(
+          bulkEndDate
+        )} (${cleanShiftTitle(assignedShift?.name)}) đã được ban hành.`,
         type: 'attendance',
         link: '/my-schedule',
         targetRole: ['employee', 'manager', 'user'],
@@ -233,6 +366,10 @@ export default function ShiftScheduling() {
 
       alert(res.message);
       setBulkModalOpen(false);
+
+      // Chuyển ngay ma trận sang tuần vừa phân ca để thấy kết quả trực tiếp
+      const [sy, sm, sd] = bulkStartDate.split('-').map(Number);
+      setCurrentMonday(getMonday(new Date(sy, sm - 1, sd, 12, 0, 0)));
       loadAll();
     } catch (err: any) {
       alert(err?.response?.data?.message || 'Phân ca hàng loạt thất bại.');
@@ -253,8 +390,13 @@ export default function ShiftScheduling() {
     setBulkEmpIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const selectedModalShift = shifts.find((s) => String(s.id) === String(selectedShiftId));
+  const previewOtHours = selectedModalShift
+    ? calcShiftHours(selectedModalShift.startTime, selectedModalShift.endTime)
+    : 4;
+
   return (
-    <div style={{ maxWidth: 1250, margin: '0 auto', paddingBottom: 40 }}>
+    <div style={{ maxWidth: 1320, margin: '0 auto', paddingBottom: 28 }}>
       {/* Top Banner */}
       <div
         style={{
@@ -262,56 +404,78 @@ export default function ShiftScheduling() {
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: 16,
-          marginBottom: 20,
+          gap: 12,
+          marginBottom: 14,
         }}
       >
         <div>
-          <h1 style={{ fontSize: 24, fontWeight: 700, color: '#0f172a', margin: '0 0 6px 0' }}>
-            Phân Lịch Làm Việc (Shift Scheduling)
+          <h1 style={{ fontSize: 22, fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>
+            Phân Lịch Làm Việc & Xếp Ca Tuần
           </h1>
-          <p style={{ fontSize: 13.5, color: '#64748b', margin: 0 }}>
-            {isManager
-              ? 'Xếp ca làm việc và phân công nhân sự trực thuộc phòng ban của bạn theo tuần.'
-              : 'Quản trị và điều phối ca làm việc cho toàn bộ nhân sự công ty.'}
+          <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
+            Lịch chuẩn từ Thứ 2 – Thứ 7 (26 công/tháng). Chỉ mở xếp lịch & phân thêm ca cuối tuần (tính Tăng ca OT) cho{' '}
+            <strong style={{ color: '#1e40af' }}>Tuần sau trở đi</strong>.
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          {!isEditableWeek && (
+            <button
+              type="button"
+              onClick={() => setCurrentMonday(new Date(nextMonday))}
+              style={{
+                padding: '9px 14px',
+                borderRadius: 8,
+                border: '1px solid #bfdbfe',
+                background: '#eff6ff',
+                color: '#1d4ed8',
+                fontSize: 13,
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <CalendarCheck2 size={15} />
+              <span>Chuyển sang Tuần sau để xếp ca →</span>
+            </button>
+          )}
           <Button onClick={handleOpenBulkModal} style={{ background: '#184a8c', color: '#ffffff' }}>
             <Sparkles size={15} />
-            <span>Phân ca nhanh hàng loạt</span>
+            <span>Phân ca nhanh tuần tới</span>
           </Button>
         </div>
       </div>
 
-      {/* Control Bar: Tuần & Phòng ban */}
+      {/* Control Bar: Chọn tuần + Trạng thái mở khóa + Tìm kiếm + Phòng ban */}
       <div
         style={{
           background: '#ffffff',
           borderRadius: 12,
-          padding: '14px 18px',
+          padding: '12px 16px',
           border: '1px solid #e2e8f0',
           boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: 14,
-          marginBottom: 18,
+          gap: 12,
+          marginBottom: 14,
         }}
       >
-        {/* Chọn tuần */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        {/* Nhóm điều hướng tuần */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button
             onClick={() => {
               const p = new Date(currentMonday);
               p.setDate(currentMonday.getDate() - 7);
               setCurrentMonday(p);
             }}
+            title="Tuần trước"
             style={{
-              padding: '6px 10px',
-              borderRadius: 6,
+              padding: '6px 9px',
+              borderRadius: 7,
               border: '1px solid #cbd5e1',
               background: '#ffffff',
               cursor: 'pointer',
@@ -322,8 +486,8 @@ export default function ShiftScheduling() {
             <ChevronLeft size={16} />
           </button>
 
-          <span style={{ fontSize: 13.5, fontWeight: 700, color: '#1e293b' }}>
-            📅 Tuần: {formatDisplayDate(weekDays[0])} - {formatDisplayDate(weekDays[6])}
+          <span style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a', minWidth: 148, textAlign: 'center' }}>
+            📅 {formatDisplayDate(weekDays[0])} - {formatDisplayDate(weekDays[6])}/{weekDays[6].getFullYear()}
           </span>
 
           <button
@@ -332,9 +496,10 @@ export default function ShiftScheduling() {
               n.setDate(currentMonday.getDate() + 7);
               setCurrentMonday(n);
             }}
+            title="Tuần kế tiếp"
             style={{
-              padding: '6px 10px',
-              borderRadius: 6,
+              padding: '6px 9px',
+              borderRadius: 7,
               border: '1px solid #cbd5e1',
               background: '#ffffff',
               cursor: 'pointer',
@@ -346,71 +511,149 @@ export default function ShiftScheduling() {
           </button>
 
           <button
-            onClick={() => setCurrentMonday(getMonday(new Date()))}
+            onClick={() => setCurrentMonday(new Date(thisMonday))}
             style={{
-              padding: '6px 12px',
-              borderRadius: 6,
-              border: '1px solid #cbd5e1',
-              background: '#f8fafc',
+              padding: '6px 11px',
+              borderRadius: 7,
+              border: formatDate(currentMonday) === formatDate(thisMonday) ? '1px solid #184a8c' : '1px solid #cbd5e1',
+              background: formatDate(currentMonday) === formatDate(thisMonday) ? '#184a8c' : '#f8fafc',
+              color: formatDate(currentMonday) === formatDate(thisMonday) ? '#ffffff' : '#334155',
               cursor: 'pointer',
               fontSize: 12.5,
               fontWeight: 600,
-              color: '#184a8c',
             }}
           >
-            Hôm nay
+            Tuần này
           </button>
-        </div>
 
-        {/* Lọc phòng ban */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Filter size={15} color="#64748b" />
-          <span style={{ fontSize: 13, color: '#475569', fontWeight: 600 }}>Phòng ban:</span>
-          {isManager ? (
+          <button
+            onClick={() => setCurrentMonday(new Date(nextMonday))}
+            style={{
+              padding: '6px 11px',
+              borderRadius: 7,
+              border: formatDate(currentMonday) === nextMondayStr ? '1px solid #15803d' : '1px solid #86efac',
+              background: formatDate(currentMonday) === nextMondayStr ? '#15803d' : '#f0fdf4',
+              color: formatDate(currentMonday) === nextMondayStr ? '#ffffff' : '#15803d',
+              cursor: 'pointer',
+              fontSize: 12.5,
+              fontWeight: 700,
+            }}
+          >
+            Tuần sau (Xếp ca)
+          </button>
+
+          {/* Nhãn trạng thái khóa / mở của tuần đang xem */}
+          {isEditableWeek ? (
             <span
               style={{
-                padding: '6px 14px',
-                borderRadius: 8,
-                background: '#e0f2fe',
-                color: '#0369a1',
-                fontSize: 13,
-                fontWeight: 600,
-                border: '1px solid #bae6fd',
+                fontSize: 11.5,
+                fontWeight: 700,
+                color: '#15803d',
+                background: '#dcfce7',
+                border: '1px solid #86efac',
+                padding: '4px 10px',
+                borderRadius: 999,
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 6,
+                gap: 5,
               }}
             >
-              <Building2 size={14} />
-              {departments.find((d) => String(d.id) === String(selectedDeptId))?.name || user?.departmentName || 'Phòng ban của tôi'}
+              ✓ Đang mở xếp lịch & thêm ca CN (OT)
             </span>
           ) : (
-            <select
-              value={selectedDeptId}
-              onChange={(e) => setSelectedDeptId(e.target.value)}
+            <span
               style={{
-                padding: '7px 12px',
+                fontSize: 11.5,
+                fontWeight: 600,
+                color: '#64748b',
+                background: '#f1f5f9',
+                border: '1px solid #cbd5e1',
+                padding: '4px 10px',
+                borderRadius: 999,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+              }}
+              title="Không được xếp ca ngay ngày hôm nay hoặc tuần hiện tại. Hãy bấm 'Tuần sau (Xếp ca)'."
+            >
+              <Lock size={12} /> Đã chốt lịch (Chỉ xem)
+            </span>
+          )}
+        </div>
+
+        {/* Nhóm Tìm kiếm & Lọc phòng ban */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', width: 220 }}>
+            <Search
+              size={14}
+              style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}
+            />
+            <input
+              type="text"
+              placeholder="Tìm tên, mã NV, phòng..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              style={{
+                width: '100%',
+                padding: '7px 10px 7px 30px',
                 borderRadius: 8,
                 border: '1px solid #cbd5e1',
-                fontSize: 13,
-                color: '#0f172a',
-                background: '#ffffff',
+                fontSize: 12.5,
                 outline: 'none',
-                minWidth: 180,
               }}
-            >
-              <option value="">-- Tất cả phòng ban --</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </select>
-          )}
+            />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Filter size={14} color="#64748b" />
+            {isManager ? (
+              <span
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  background: '#e0f2fe',
+                  color: '#0369a1',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  border: '1px solid #bae6fd',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <Building2 size={13} />
+                {departments.find((d) => String(d.id) === String(selectedDeptId))?.name ||
+                  user?.departmentName ||
+                  'Phòng ban của tôi'}
+              </span>
+            ) : (
+              <select
+                value={selectedDeptId}
+                onChange={(e) => setSelectedDeptId(e.target.value)}
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  fontSize: 12.5,
+                  color: '#0f172a',
+                  background: '#ffffff',
+                  outline: 'none',
+                  minWidth: 185,
+                }}
+              >
+                <option value="">-- Tất cả phòng ban --</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Ma trận phân ca tuần */}
+      {/* Ma trận phân ca tuần: Cố định cả Header Thứ/Ngày (top: 0) và Cột Nhân viên (left: 0) */}
       <div
         style={{
           background: '#ffffff',
@@ -418,33 +661,79 @@ export default function ShiftScheduling() {
           border: '1px solid #e2e8f0',
           boxShadow: '0 4px 12px rgba(0,0,0,0.04)',
           overflowX: 'auto',
+          overflowY: 'auto',
+          maxHeight: 'calc(100vh - 235px)',
+          minHeight: 340,
+          position: 'relative',
         }}
       >
-        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: 900 }}>
+        <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, textAlign: 'left', minWidth: 980 }}>
           <thead>
-            <tr style={{ background: '#f8fafc', borderBottom: '2px solid #e2e8f0' }}>
-              <th style={{ padding: '14px 16px', fontSize: 13, fontWeight: 700, color: '#475569', width: 220 }}>
-                Nhân viên ({filteredEmployees.length})
+            <tr>
+              <th
+                style={{
+                  padding: '11px 14px',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                  color: '#334155',
+                  width: 240,
+                  minWidth: 240,
+                  position: 'sticky',
+                  top: 0,
+                  left: 0,
+                  background: '#f8fafc',
+                  borderBottom: '2px solid #cbd5e1',
+                  borderRight: '1px solid #cbd5e1',
+                  zIndex: 30,
+                }}
+              >
+                Nhân sự & Phòng ban ({filteredEmployees.length})
               </th>
-              {weekDays.map((d, idx) => {
+              {weekDays.map((d) => {
                 const dateKey = formatDate(d);
                 const isToday = dateKey === formatDate(new Date());
-                const isWeekend = d.getDay() === 0 || d.getDay() === 6;
+                const isSunday = d.getDay() === 0;
+                const isSaturday = d.getDay() === 6;
                 return (
                   <th
                     key={dateKey}
                     style={{
-                      padding: '12px 10px',
-                      fontSize: 12.5,
+                      padding: '9px 8px',
+                      fontSize: 12,
                       fontWeight: 700,
-                      color: isToday ? '#1d4ed8' : isWeekend ? '#e11d48' : '#334155',
-                      background: isToday ? '#eff6ff' : undefined,
+                      color: isToday ? '#1d4ed8' : isSunday ? '#dc2626' : isSaturday ? '#0369a1' : '#334155',
+                      position: 'sticky',
+                      top: 0,
+                      zIndex: 20,
+                      background: isToday ? '#eff6ff' : isSunday ? '#fff5f5' : '#f8fafc',
+                      borderBottom: '2px solid #cbd5e1',
                       borderLeft: '1px solid #e2e8f0',
                       textAlign: 'center',
+                      minWidth: 105,
                     }}
                   >
-                    <div>{VIETNAMESE_DAYS[d.getDay()]}</div>
-                    <div style={{ fontSize: 13, marginTop: 2 }}>{formatDisplayDate(d)}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+                      <span>{VIETNAMESE_DAYS[d.getDay()]}</span>
+                      {isToday && (
+                        <span
+                          style={{
+                            fontSize: 9,
+                            background: '#2563eb',
+                            color: '#fff',
+                            padding: '1px 5px',
+                            borderRadius: 99,
+                          }}
+                        >
+                          Hôm nay
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12.5, marginTop: 2, fontWeight: 800 }}>{formatDisplayDate(d)}</div>
+                    {isSunday && (
+                      <div style={{ fontSize: 9.5, color: '#ea580c', fontWeight: 600, marginTop: 1 }}>
+                        Nghỉ / OT CN
+                      </div>
+                    )}
                   </th>
                 );
               })}
@@ -453,24 +742,56 @@ export default function ShiftScheduling() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: 40, color: '#64748b' }}>
+                <td colSpan={8} style={{ textAlign: 'center', padding: 44, color: '#64748b' }}>
                   Đang tải ma trận phân ca...
                 </td>
               </tr>
             ) : filteredEmployees.length === 0 ? (
               <tr>
-                <td colSpan={8} style={{ textAlign: 'center', padding: 40, color: '#94a3b8' }}>
-                  Không tìm thấy nhân viên nào trong phòng ban này.
+                <td colSpan={8} style={{ textAlign: 'center', padding: 44, color: '#94a3b8' }}>
+                  Không tìm thấy nhân viên phù hợp với bộ lọc hiện tại.
                 </td>
               </tr>
             ) : (
               filteredEmployees.map((emp) => (
-                <tr key={emp.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                  {/* Cột nhân viên */}
-                  <td style={{ padding: '12px 16px', borderRight: '1px solid #e2e8f0' }}>
-                    <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 13.5 }}>{emp.name}</div>
-                    <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
-                      <span style={{ color: '#2563eb', fontWeight: 600 }}>{emp.code}</span> • {emp.position || 'Nhân viên'}
+                <tr key={emp.id}>
+                  {/* Cột nhân viên cố định bên trái + Hiển thị đầy đủ Phòng ban */}
+                  <td
+                    style={{
+                      padding: '9px 14px',
+                      borderRight: '1px solid #cbd5e1',
+                      borderBottom: '1px solid #f1f5f9',
+                      position: 'sticky',
+                      left: 0,
+                      background: '#ffffff',
+                      zIndex: 10,
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 13, lineHeight: 1.3 }}>{emp.name}</div>
+                    <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                      <span style={{ color: '#2563eb', fontWeight: 700 }}>{emp.code}</span> • {emp.position || 'Nhân viên'}
+                    </div>
+                    <div
+                      style={{
+                        marginTop: 4,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        color: '#475569',
+                        background: '#f1f5f9',
+                        border: '1px solid #e2e8f0',
+                        padding: '1px 7px',
+                        borderRadius: 5,
+                        maxWidth: '100%',
+                      }}
+                      title={emp.department || 'Chưa phân phòng ban'}
+                    >
+                      <Building2 size={10} color="#64748b" style={{ flexShrink: 0 }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {emp.department || 'Chưa gắn phòng ban'}
+                      </span>
                     </div>
                   </td>
 
@@ -478,82 +799,149 @@ export default function ShiftScheduling() {
                   {weekDays.map((d) => {
                     const dateStr = formatDate(d);
                     const isToday = dateStr === formatDate(new Date());
-                    const shiftItem = scheduleMap.get(`${emp.id}_${dateStr}`);
+                    const isSunday = d.getDay() === 0;
+                    const isLockedCell = dateStr < nextMondayStr;
+                    const cellShifts = scheduleListMap.get(`${emp.id}_${dateStr}`) || [];
 
                     return (
                       <td
                         key={dateStr}
-                        onClick={() => handleOpenCell(emp, dateStr)}
+                        onClick={() => !isLockedCell && handleOpenCell(emp, d)}
+                        title={
+                          isLockedCell
+                            ? 'Lịch đã khóa (Chỉ được xếp ca hoặc thêm ca cuối tuần cho Tuần sau trở đi)'
+                            : isSunday
+                            ? 'Bấm để xếp thêm ca làm việc Chủ Nhật (tự động tính Tăng ca OT)'
+                            : 'Bấm để phân ca / điều chỉnh ca làm việc'
+                        }
                         style={{
-                          padding: 8,
+                          padding: 6,
                           borderLeft: '1px solid #f1f5f9',
-                          background: isToday ? 'rgba(239, 246, 255, 0.4)' : undefined,
-                          cursor: 'pointer',
-                          verticalAlign: 'top',
-                          transition: 'background 0.2s ease',
+                          borderBottom: '1px solid #f1f5f9',
+                          background: isToday
+                            ? 'rgba(239, 246, 255, 0.45)'
+                            : isSunday
+                            ? 'rgba(255, 250, 245, 0.45)'
+                            : '#ffffff',
+                          cursor: isLockedCell ? 'default' : 'pointer',
+                          verticalAlign: 'middle',
+                          transition: 'background 0.15s ease',
                         }}
                         onMouseEnter={(e) => {
-                          e.currentTarget.style.backgroundColor = '#f1f5f9';
+                          if (!isLockedCell) {
+                            e.currentTarget.style.backgroundColor = isSunday ? '#ffedd5' : '#eff6ff';
+                          }
                         }}
                         onMouseLeave={(e) => {
                           e.currentTarget.style.backgroundColor = isToday
-                            ? 'rgba(239, 246, 255, 0.4)'
-                            : 'transparent';
+                            ? 'rgba(239, 246, 255, 0.45)'
+                            : isSunday
+                            ? 'rgba(255, 250, 245, 0.45)'
+                            : '#ffffff';
                         }}
                       >
-                        {shiftItem ? (
-                          <div
-                            style={{
-                              background: '#eff6ff',
-                              border: '1px solid #bfdbfe',
-                              borderRadius: 6,
-                              padding: '6px 8px',
-                              fontSize: 11,
-                              color: '#1e40af',
-                              minHeight: 46,
-                              display: 'flex',
-                              flexDirection: 'column',
-                              justifyContent: 'space-between',
-                            }}
-                          >
-                            <div style={{ fontWeight: 700, lineHeight: 1.2 }}>{shiftItem.shiftName}</div>
-                            <div style={{ fontSize: 10, color: '#3b82f6', marginTop: 3 }}>
-                              {shiftItem.startTime} - {shiftItem.endTime}
-                            </div>
+                        {cellShifts.length > 0 ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            {cellShifts.map((shiftItem) => {
+                              const palette = getShiftPalette(shiftItem.shiftName, isSunday);
+                              const shortTitle = cleanShiftTitle(shiftItem.shiftName);
+                              const otHrs = calcShiftHours(shiftItem.startTime, shiftItem.endTime);
+
+                              return (
+                                <div
+                                  key={shiftItem.id}
+                                  style={{
+                                    background: palette.bg,
+                                    border: `1px solid ${palette.border}`,
+                                    borderRadius: 7,
+                                    padding: '5px 7px',
+                                    minHeight: 44,
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    justifyContent: 'center',
+                                    gap: 2,
+                                  }}
+                                >
+                                  {isSunday && (
+                                    <div
+                                      style={{
+                                        fontSize: 9.5,
+                                        fontWeight: 800,
+                                        color: '#c2410c',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 2,
+                                      }}
+                                    >
+                                      <Flame size={10} /> Tăng ca (+{otHrs}h OT)
+                                    </div>
+                                  )}
+                                  <div
+                                    style={{
+                                      fontWeight: 700,
+                                      fontSize: 11.5,
+                                      color: palette.titleColor,
+                                      lineHeight: 1.2,
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 4,
+                                    }}
+                                  >
+                                    <span
+                                      style={{
+                                        width: 6,
+                                        height: 6,
+                                        borderRadius: '50%',
+                                        background: palette.dotColor,
+                                        flexShrink: 0,
+                                      }}
+                                    />
+                                    <span>{shortTitle}</span>
+                                  </div>
+                                  <div style={{ fontSize: 10.5, fontWeight: 600, color: palette.timeColor, paddingLeft: 10 }}>
+                                    {shiftItem.startTime} - {shiftItem.endTime}
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                        ) : d.getDay() === 0 ? (
+                        ) : isSunday ? (
                           <div
                             style={{
-                              border: '1px dashed #e2e8f0',
-                              background: '#fafafa',
-                              borderRadius: 6,
-                              minHeight: 46,
+                              border: isLockedCell ? '1px dashed #e2e8f0' : '1px dashed #fdba74',
+                              background: isLockedCell ? '#fafafa' : '#fffaf5',
+                              borderRadius: 7,
+                              minHeight: 44,
                               display: 'flex',
                               flexDirection: 'column',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              color: '#94a3b8',
-                              fontSize: 11,
+                              color: isLockedCell ? '#94a3b8' : '#ea580c',
+                              fontSize: 10.5,
                               fontWeight: 600,
+                              gap: 1,
                             }}
-                            title="Chủ Nhật nghỉ tuần (Bấm để xếp ca trực nếu cần)"
                           >
                             <span>Nghỉ tuần</span>
+                            {!isLockedCell && (
+                              <span style={{ fontSize: 9.5, fontWeight: 700, color: '#f97316' }}>+ Xếp OT</span>
+                            )}
                           </div>
                         ) : (
                           <div
                             style={{
                               border: '1px dashed #cbd5e1',
-                              borderRadius: 6,
-                              minHeight: 46,
+                              background: isLockedCell ? '#f8fafc' : '#ffffff',
+                              borderRadius: 7,
+                              minHeight: 44,
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
                               color: '#94a3b8',
-                              fontSize: 12,
+                              fontSize: 11,
                             }}
                           >
-                            <Plus size={14} />
+                            {isLockedCell ? <span style={{ fontSize: 10 }}>Trống</span> : <Plus size={14} />}
                           </div>
                         )}
                       </td>
@@ -570,14 +958,51 @@ export default function ShiftScheduling() {
       <Modal
         open={cellModalOpen}
         onClose={() => setCellModalOpen(false)}
-        title={selectedCell?.existing ? 'Chỉnh sửa Ca Làm Việc' : 'Gán Ca Làm Việc'}
+        title={
+          selectedCell?.isSunday
+            ? 'Xếp Ca Làm Thêm Chủ Nhật (Tính Tăng Ca OT)'
+            : selectedCell?.existing
+            ? 'Điều Chỉnh Ca Làm Việc Tuần Tới'
+            : 'Gán Ca Làm Việc Tuần Tới'
+        }
       >
         {selectedCell && (
           <form onSubmit={handleSaveCell} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ background: '#f8fafc', padding: 12, borderRadius: 8, fontSize: 13, border: '1px solid #e2e8f0' }}>
-              <div><strong>Nhân viên:</strong> {selectedCell.emp.name} ({selectedCell.emp.code})</div>
-              <div style={{ marginTop: 4 }}><strong>Ngày:</strong> {selectedCell.date}</div>
+              <div>
+                <strong>Nhân viên:</strong> {selectedCell.emp.name} ({selectedCell.emp.code})
+              </div>
+              <div style={{ marginTop: 4, color: '#475569' }}>
+                <strong>Phòng ban:</strong> {selectedCell.emp.department || 'Chưa gắn phòng ban'}
+              </div>
+              <div style={{ marginTop: 4 }}>
+                <strong>Ngày áp dụng:</strong> {formatVNFullDate(selectedCell.date)}{' '}
+                {selectedCell.isSunday && (
+                  <span style={{ color: '#c2410c', fontWeight: 700 }}>(Chủ Nhật - Ngày nghỉ tuần)</span>
+                )}
+              </div>
             </div>
+
+            {selectedCell.isSunday && (
+              <div
+                style={{
+                  background: '#fff7ed',
+                  border: '1px solid #fdba74',
+                  borderRadius: 8,
+                  padding: '10px 12px',
+                  fontSize: 12.5,
+                  color: '#9a3412',
+                  lineHeight: 1.5,
+                }}
+              >
+                <strong style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#c2410c', marginBottom: 2 }}>
+                  <Flame size={14} /> Tự động ghi nhận Tăng ca (OT 200% lương)
+                </strong>
+                Chủ Nhật là ngày nghỉ hàng tuần theo quy chế công ty. Khi xếp ca này, hệ thống sẽ tự động cộng{' '}
+                <strong>+{previewOtHours} giờ OT</strong> vào mục <em>Quản lý Tăng ca</em> và tính hệ số{' '}
+                <strong>200%</strong> trong Bảng lương của nhân viên.
+              </div>
+            )}
 
             <div>
               <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 6 }}>
@@ -591,7 +1016,7 @@ export default function ShiftScheduling() {
               >
                 {shifts.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name} ({s.startTime} - {s.endTime})
+                    {cleanShiftTitle(s.name)} ({s.startTime} - {s.endTime})
                   </option>
                 ))}
               </select>
@@ -599,10 +1024,14 @@ export default function ShiftScheduling() {
 
             <div>
               <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                Ghi chú (tùy chọn):
+                Ghi chú công việc (tùy chọn):
               </label>
               <input
-                placeholder="VD: Đổi ca trực, phân công theo dự án..."
+                placeholder={
+                  selectedCell.isSunday
+                    ? 'VD: Trực dự án / hỗ trợ khách hàng cuối tuần...'
+                    : 'VD: Đổi sang ca sáng tuần tới...'
+                }
                 value={cellNote}
                 onChange={(e) => setCellNote(e.target.value)}
                 style={{ width: '100%', padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
@@ -627,16 +1056,18 @@ export default function ShiftScheduling() {
                     gap: 6,
                   }}
                 >
-                  <Trash2 size={14} /> Xóa ca
+                  <Trash2 size={14} /> Hủy ca này
                 </button>
-              ) : <div />}
+              ) : (
+                <div />
+              )}
 
               <div style={{ display: 'flex', gap: 10 }}>
                 <Button variant="secondary" onClick={() => setCellModalOpen(false)}>
-                  Hủy
+                  Đóng
                 </Button>
                 <Button type="submit" disabled={savingCell}>
-                  {savingCell ? 'Đang lưu...' : 'Lưu phân ca'}
+                  {savingCell ? 'Đang lưu...' : selectedCell.isSunday ? 'Lưu ca & Tính OT' : 'Lưu phân ca'}
                 </Button>
               </div>
             </div>
@@ -644,13 +1075,26 @@ export default function ShiftScheduling() {
         )}
       </Modal>
 
-      {/* Modal Phân ca nhanh hàng loạt */}
+      {/* Modal Phân ca nhanh hàng loạt cho tuần kế tiếp */}
       <Modal
         open={bulkModalOpen}
         onClose={() => setBulkModalOpen(false)}
-        title="Phân Ca Hàng Loạt Cho Phòng Ban"
+        title="Phân Ca Hàng Loạt Cho Tuần Kế Tiếp (Thứ 2 - Thứ 7)"
       >
         <form onSubmit={handleSaveBulk} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div
+            style={{
+              background: '#eff6ff',
+              border: '1px solid #bfdbfe',
+              borderRadius: 8,
+              padding: '9px 12px',
+              fontSize: 12.5,
+              color: '#1e40af',
+            }}
+          >
+            📌 Lịch phân ca hàng loạt chỉ áp dụng từ <strong>Tuần sau ({formatVNFullDate(nextMondayStr)} trở đi)</strong> và mặc định bỏ qua Chủ Nhật. Nếu cần điều động nhân sự trực Chủ Nhật (tính OT), hãy bấm trực tiếp vào ô Chủ Nhật của nhân viên đó.
+          </div>
+
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div>
               <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#334155', marginBottom: 4 }}>
@@ -658,6 +1102,7 @@ export default function ShiftScheduling() {
               </label>
               <input
                 type="date"
+                min={nextMondayStr}
                 value={bulkStartDate}
                 onChange={(e) => setBulkStartDate(e.target.value)}
                 required
@@ -670,6 +1115,7 @@ export default function ShiftScheduling() {
               </label>
               <input
                 type="date"
+                min={bulkStartDate || nextMondayStr}
                 value={bulkEndDate}
                 onChange={(e) => setBulkEndDate(e.target.value)}
                 required
@@ -690,7 +1136,7 @@ export default function ShiftScheduling() {
             >
               {shifts.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name} ({s.startTime} - {s.endTime})
+                  {cleanShiftTitle(s.name)} ({s.startTime} - {s.endTime})
                 </option>
               ))}
             </select>
@@ -749,7 +1195,7 @@ export default function ShiftScheduling() {
                     onChange={() => toggleSelectEmp(emp.id)}
                   />
                   <span>
-                    <strong>{emp.name}</strong> ({emp.code}) - {emp.position || 'Nhân viên'}
+                    <strong>{emp.name}</strong> ({emp.code}) • {emp.department || 'Chưa phân phòng'}
                   </span>
                 </label>
               ))}
@@ -761,7 +1207,7 @@ export default function ShiftScheduling() {
               Ghi chú chung:
             </label>
             <input
-              placeholder="VD: Phân ca hành chính tháng này..."
+              placeholder="VD: Phân ca hành chính tuần mới..."
               value={bulkNote}
               onChange={(e) => setBulkNote(e.target.value)}
               style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid #cbd5e1', fontSize: 13 }}
@@ -773,7 +1219,7 @@ export default function ShiftScheduling() {
               Hủy
             </Button>
             <Button type="submit" disabled={savingBulk}>
-              {savingBulk ? 'Đang phân ca...' : 'Áp dụng phân ca'}
+              {savingBulk ? 'Đang phân ca...' : 'Áp dụng cho tuần tới'}
             </Button>
           </div>
         </form>

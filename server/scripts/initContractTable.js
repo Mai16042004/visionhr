@@ -47,14 +47,14 @@ async function initContractTable() {
         [`HDLD-2026/${emp1.ma_so || '001'}`, emp1.ma_nhan_vien, emp1.chuc_vu || 'Lập trình viên']
       );
 
-      // 2. Nhân viên 2 (nếu có): HĐ Không thời hạn
+      // 2. Nhân viên 2 (nếu có): HĐ Xác định thời hạn (1 năm)
       if (employees.length > 1) {
         const emp2 = employees[1];
         await pool.query(
           `INSERT INTO hop_dong_lao_dong 
           (so_hop_dong, ma_nhan_vien, loai_hop_dong, ngay_ky, ngay_hieu_luc, ngay_het_han, luong_co_ban, luong_dong_bao_hiem, so_cong_chuan, so_ngay_phep_nam, phan_tram_luong, chuc_danh, trang_thai)
-          VALUES (?, ?, 'khong_xac_dinh_thoi_han', '2025-01-10', '2025-01-10', NULL, 25000000, 6000000, 26, 14, 100, ?, 'hieu_luc')`,
-          [`HDLD-VC/${emp2.ma_so || '002'}`, emp2.ma_nhan_vien, emp2.chuc_vu || 'Trưởng phòng']
+          VALUES (?, ?, 'xac_dinh_thoi_han', '2026-01-01', '2026-01-01', '2026-12-31', 25000000, 6000000, 26, 14, 100, ?, 'hieu_luc')`,
+          [`HDLD-2026/${emp2.ma_so || '002'}`, emp2.ma_nhan_vien, emp2.chuc_vu || 'Trưởng phòng']
         );
       }
 
@@ -81,7 +81,7 @@ async function initContractTable() {
           `INSERT INTO hop_dong_lao_dong 
           (so_hop_dong, ma_nhan_vien, loai_hop_dong, ngay_ky, ngay_hieu_luc, ngay_het_han, luong_co_ban, luong_dong_bao_hiem, so_cong_chuan, so_ngay_phep_nam, phan_tram_luong, chuc_danh, ghi_chu, trang_thai)
           VALUES (?, ?, 'thu_viec', CURDATE(), CURDATE(), DATE_ADD(CURDATE(), INTERVAL 2 MONTH), 12000000, 0, 26, 0, 85, ?, 'Hợp đồng thử việc 02 tháng, hưởng 85% lương', 'hieu_luc')`,
-          [`HDTV-2026/${maiEmp.ma_so || '014'}`, maiEmp.ma_nhan_vien, maiEmp.chuc_vu || 'Nhân viên mới']
+          [`HDTV-2026/${maiEmp.ma_so || '014'}`, maiEmp.ma_nhan_vien, maiEmp.chuc_vu || 'Thực tập sinh']
         );
       }
 

@@ -25,13 +25,24 @@ import {
   PieChart as PieIcon,
   ArrowRight,
   Info,
+  CalendarCheck,
+  CalendarDays,
+  CheckCircle2,
+  AlertCircle,
+  FileText,
+  UserCheck,
+  Calendar,
+  Sparkles,
 } from 'lucide-react';
+import { useAuthStore } from '../../store/authStore';
 import { getDashboardOverview, DashboardOverview } from '../../services/dashboardApi';
+import { canAccessKiosk } from '../../config/featureFlags';
 import './Dashboard.css';
 
 const DEPT_COLORS = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#64748b', '#06b6d4'];
 
 export default function Dashboard() {
+  const currentUser = useAuthStore((s) => s.user);
   const [data, setData] = useState<DashboardOverview | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -48,7 +59,359 @@ export default function Dashboard() {
   }, []);
 
   const d = data || MOCK_DATA;
+
+  // =========================================================================
+  // GIAO DIỆN 1: DASHBOARD DÀNH CHO NHÂN VIÊN THƯỜNG (Cá nhân hóa 100%)
+  // =========================================================================
+  if (d.isPersonal || currentUser?.role === 'employee') {
+    const emp = d.employee || {
+      name: currentUser?.name || 'Nhân viên',
+      code: (currentUser as any)?.employeeCode || 'NV',
+      position: 'Nhân viên chính thức',
+      department: currentUser?.departmentName || 'Công ty',
+    };
+    const today = d.myTodayCheckIn;
+    const workDays = d.myWorkDays || 0;
+    const otHours = d.myOtHours || 0;
+    const remainingLeaves = d.myRemainingLeaves !== undefined ? d.myRemainingLeaves : 12;
+    const weeklySchedule = d.weeklySchedule || [];
+    const recentLogs = d.recentLogs || [];
+
+    const getDayName = (dayOfWeekNum: number) => {
+      const map: Record<number, string> = {
+        1: 'Chủ Nhật',
+        2: 'Thứ Hai',
+        3: 'Thứ Ba',
+        4: 'Thứ Tư',
+        5: 'Thứ Năm',
+        6: 'Thứ Sáu',
+        7: 'Thứ Bảy',
+      };
+      return map[dayOfWeekNum] || 'Ngày làm việc';
+    };
+
+    return (
+      <div className="vhr-dashboard-page">
+        {/* Header section */}
+        <div className="vhr-dash-header">
+          <div className="vhr-dash-title-wrap">
+            <div className="vhr-dash-pill">
+              <Zap size={13} />
+              <span>Cổng Thông Tin Nhân Viên • Cá Nhân Hóa</span>
+            </div>
+            <h1 className="vhr-dash-title">Xin chào, {emp.name}! 👋</h1>
+            <p className="vhr-dash-subtitle">
+              Mã NV: <strong>{emp.code}</strong> • Chức vụ: <strong>{emp.position}</strong> • Bộ phận:{' '}
+              <strong>{emp.department}</strong>
+            </p>
+          </div>
+
+          <div className="vhr-dash-actions">
+            <button
+              type="button"
+              onClick={fetchOverview}
+              disabled={loading}
+              className="vhr-dash-btn vhr-dash-btn-outline"
+              title="Tải lại chỉ số mới nhất"
+            >
+              <RefreshCw size={14} className={loading ? 'spin' : ''} />
+              <span>{loading ? 'Đang tải...' : 'Làm mới'}</span>
+            </button>
+            <Link to="/ai-agent" className="vhr-dash-btn vhr-dash-btn-primary">
+              <Bot size={14} />
+              <span>Hỏi AI HR</span>
+            </Link>
+          </div>
+        </div>
+
+        {/* 4 Personal Stat Cards */}
+        <div className="vhr-dash-stats-grid">
+          <StatCard
+            label="Ngày công tháng này"
+            value={workDays}
+            icon={<CalendarCheck size={20} />}
+            iconBg="#eff6ff"
+            iconColor="#2563eb"
+            tag={`Đạt ${Math.round((workDays / 22) * 100)}%`}
+            tagBg="#eff6ff"
+            tagColor="#2563eb"
+            footerText="Chỉ tiêu tiêu chuẩn: 22 ngày công / tháng"
+          />
+          <StatCard
+            label="Giờ làm thêm (OT) đã duyệt"
+            value={otHours}
+            icon={<Clock size={20} />}
+            iconBg="#ecfdf5"
+            iconColor="#10b981"
+            tag="Đã phê duyệt"
+            tagBg="#ecfdf5"
+            tagColor="#059669"
+            footerText="Tính lương ngoài giờ theo Điều 98 Luật LĐ"
+          />
+          <StatCard
+            label="Quỹ phép năm còn lại"
+            value={remainingLeaves}
+            icon={<UserCheck size={20} />}
+            iconBg="#f5f3ff"
+            iconColor="#7c3aed"
+            tag="Quỹ 12 ngày"
+            tagBg="#f5f3ff"
+            tagColor="#7c3aed"
+            footerText="Nghỉ phép năm hưởng nguyên lương"
+          />
+          <StatCard
+            label="Điểm danh hôm nay"
+            value={today ? (today.gio_vao ? 1 : 0) : 0}
+            icon={<Sparkles size={20} />}
+            iconBg={today ? (today.trang_thai === 'dung_gio' ? '#ecfdf5' : '#fffbeb') : '#f8fafc'}
+            iconColor={today ? (today.trang_thai === 'dung_gio' ? '#16a34a' : '#d97706') : '#94a3b8'}
+            tag={
+              today
+                ? today.trang_thai === 'dung_gio'
+                  ? '🟢 Đúng giờ'
+                  : '🟡 Đi muộn'
+                : '⚪ Chưa điểm danh'
+            }
+            tagBg={today ? (today.trang_thai === 'dung_gio' ? '#f0fdf4' : '#fefce8') : '#f1f5f9'}
+            tagColor={today ? (today.trang_thai === 'dung_gio' ? '#166534' : '#854d0e') : '#475569'}
+            footerText={
+              today
+                ? `Vào: ${(today.gio_vao || '').slice(0, 5)}${
+                    today.gio_ra ? ` • Ra: ${(today.gio_ra || '').slice(0, 5)}` : ' (Đang làm việc)'
+                  }`
+                : 'Ca sáng bắt đầu 08:00 (Ân hạn 15p: đến 08:15)'
+            }
+          />
+        </div>
+
+        {/* 2 Table Cards: Lịch tuần này & Lịch sử chấm công gần đây */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(450px, 1fr))', gap: 20, marginBottom: 24 }}>
+          {/* Card 1: Lịch phân ca tuần này */}
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: 14,
+              border: '1px solid #e2e8f0',
+              padding: '20px 22px',
+              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.03)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ padding: 8, borderRadius: 8, background: '#eff6ff', color: '#2563eb' }}>
+                  <CalendarDays size={18} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                    Lịch Phân Ca Làm Việc Tuần Này
+                  </h3>
+                  <p style={{ margin: '2px 0 0 0', fontSize: 12, color: '#64748b' }}>
+                    Áp dụng từ Thứ 2 đến Thứ 7 theo quy chế bộ phận
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/my-schedule"
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#2563eb',
+                  textDecoration: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <span>Xem chi tiết</span>
+                <ArrowRight size={13} />
+              </Link>
+            </div>
+
+            {weeklySchedule.length === 0 ? (
+              <div style={{ padding: '24px 0', textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>
+                <Clock size={24} style={{ margin: '0 auto 6px auto', display: 'block', opacity: 0.5 }} />
+                <span>Bạn đang áp dụng Ca Hành chính tiêu chuẩn (08:00 - 17:00, Thứ 2 - Thứ 7)</span>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {weeklySchedule.map((s: any) => (
+                  <div
+                    key={s.id || s.date}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '10px 14px',
+                      borderRadius: 8,
+                      background: '#f8fafc',
+                      border: '1px solid #f1f5f9',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>
+                        {getDayName(s.dayOfWeek)} ({s.date ? s.date.slice(5) : ''})
+                      </div>
+                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                        {s.ghi_chu || 'Ca làm việc tiêu chuẩn'}
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        background: '#e0f2fe',
+                        color: '#0369a1',
+                      }}
+                    >
+                      {s.shiftName || 'Ca Hành chính (08:00 - 17:00)'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Card 2: Lịch sử chấm công gần đây */}
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: 14,
+              border: '1px solid #e2e8f0',
+              padding: '20px 22px',
+              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.03)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ padding: 8, borderRadius: 8, background: '#f0fdf4', color: '#16a34a' }}>
+                  <Clock size={18} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
+                    Lịch Sử Chấm Công Gần Đây
+                  </h3>
+                  <p style={{ margin: '2px 0 0 0', fontSize: 12, color: '#64748b' }}>
+                    5 ngày làm việc gần nhất ghi nhận trên hệ thống
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/attendance"
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#2563eb',
+                  textDecoration: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <span>Xem tất cả</span>
+                <ArrowRight size={13} />
+              </Link>
+            </div>
+
+            {recentLogs.length === 0 ? (
+              <div style={{ padding: '24px 0', textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>
+                Chưa có dữ liệu chấm công gần đây.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {recentLogs.map((log: any) => (
+                  <div
+                    key={log.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '10px 14px',
+                      borderRadius: 8,
+                      background: '#f8fafc',
+                      border: '1px solid #f1f5f9',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b' }}>
+                        📅 Ngày: {log.date}
+                      </div>
+                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                        Vào: <strong>{(log.checkIn || '--').slice(0, 5)}</strong> • Ra:{' '}
+                        <strong>{(log.checkOut || '--').slice(0, 5)}</strong> • PT:{' '}
+                        {log.method === 'nhan_dien_khuon_mat' ? 'Camera AI' : 'Thủ công bù'}
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: '3px 8px',
+                        borderRadius: 6,
+                        background: log.status === 'dung_gio' ? '#dcfce7' : '#fef3c7',
+                        color: log.status === 'dung_gio' ? '#15803d' : '#b45309',
+                      }}
+                    >
+                      {log.status === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Quick Portal Cards */}
+        <div className="vhr-dash-portals-grid">
+          <div className="vhr-dash-portal-item">
+            <div className="vhr-dash-portal-top">
+              <div className="vhr-portal-icon-box" style={{ background: '#dbeafe', color: '#2563eb' }}>
+                <Calendar size={20} />
+              </div>
+              <div>
+                <div className="vhr-portal-tag">Chế độ đãi ngộ</div>
+                <h4 className="vhr-portal-title">Đơn Xin Nghỉ Phép</h4>
+              </div>
+            </div>
+            <p className="vhr-portal-desc">
+              Tạo đơn xin nghỉ phép năm, nghỉ ốm, việc riêng và theo dõi tiến trình phê duyệt của Quản lý.
+            </p>
+            <Link to="/leave" className="vhr-portal-link">
+              <span>Tạo Đơn Nghỉ Phép</span>
+              <ArrowRight size={14} />
+            </Link>
+          </div>
+
+          <div className="vhr-dash-portal-item">
+            <div className="vhr-dash-portal-top">
+              <div className="vhr-portal-icon-box" style={{ background: '#f3e8ff', color: '#9333ea' }}>
+                <Clock size={20} />
+              </div>
+              <div>
+                <div className="vhr-portal-tag">Làm thêm giờ</div>
+                <h4 className="vhr-portal-title">Đăng Ký Tăng Ca (OT)</h4>
+              </div>
+            </div>
+            <p className="vhr-portal-desc">
+              Gửi yêu cầu hoặc xác nhận phân công làm thêm ngoài giờ để tính lương tăng ca đúng quy chuẩn.
+            </p>
+            <Link to="/overtime" className="vhr-portal-link">
+              <span>Đăng Ký / Tra Cứu OT</span>
+              <ArrowRight size={14} />
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // GIAO DIỆN 2: DASHBOARD DÀNH CHO MANAGER (Quản lý bộ phận) & ADMIN/HR (Toàn công ty)
+  // =========================================================================
+  const isManager = currentUser?.role === 'manager' || d.isManager;
   const attendanceRate = d.totalEmployees > 0 ? Math.round((d.workingToday / d.totalEmployees) * 100) : 0;
+  const departmentName = d.departmentName || currentUser?.departmentName || 'Bộ phận quản lý';
 
   return (
     <div className="vhr-dashboard-page">
@@ -57,11 +420,21 @@ export default function Dashboard() {
         <div className="vhr-dash-title-wrap">
           <div className="vhr-dash-pill">
             <Zap size={13} />
-            <span>Giám sát Hiện diện • Thời gian thực</span>
+            <span>
+              {isManager
+                ? `Giám sát Hiện diện • ${departmentName}`
+                : 'Giám sát Hiện diện • Toàn Doanh Nghiệp'}
+            </span>
           </div>
-          <h1 className="vhr-dash-title">Tổng quan Quản trị Nhân sự</h1>
+          <h1 className="vhr-dash-title">
+            {isManager
+              ? `Tổng quan Bộ phận: ${departmentName}`
+              : 'Tổng quan Quản trị Nhân sự'}
+          </h1>
           <p className="vhr-dash-subtitle">
-            Giám sát hiện diện, chấm công thời gian thực và chỉ số nhân sự toàn doanh nghiệp
+            {isManager
+              ? `Theo dõi tình hình quân số, chấm công và hiệu suất làm việc của nhân sự thuộc ${departmentName}`
+              : 'Giám sát hiện diện, chấm công thời gian thực và chỉ số nhân sự toàn doanh nghiệp'}
           </p>
         </div>
 
@@ -76,10 +449,12 @@ export default function Dashboard() {
             <RefreshCw size={14} className={loading ? 'spin' : ''} />
             <span>{loading ? 'Đang tải...' : 'Làm mới'}</span>
           </button>
-          <Link to="/attendance/terminal" className="vhr-dash-btn vhr-dash-btn-kiosk">
-            <Camera size={14} />
-            <span>Mở Kiosk Chấm công</span>
-          </Link>
+          {canAccessKiosk(currentUser?.role) && (
+            <Link to="/attendance/terminal" className="vhr-dash-btn vhr-dash-btn-kiosk">
+              <Camera size={14} />
+              <span>Mở Kiosk Chấm công</span>
+            </Link>
+          )}
           <Link to="/ai-agent" className="vhr-dash-btn vhr-dash-btn-primary">
             <Bot size={14} />
             <span>Hỏi AI HR</span>
@@ -90,15 +465,15 @@ export default function Dashboard() {
       {/* 4 Stat Cards */}
       <div className="vhr-dash-stats-grid">
         <StatCard
-          label="Tổng số nhân viên"
+          label={isManager ? 'Quân số phòng ban' : 'Tổng số nhân viên'}
           value={d.totalEmployees}
           icon={<Users size={20} />}
           iconBg="#eff6ff"
           iconColor="#2563eb"
-          tag="Toàn công ty"
+          tag={isManager ? departmentName : 'Toàn công ty'}
           tagBg="#eff6ff"
           tagColor="#2563eb"
-          footerText="Dữ liệu nhân sự đã kích hoạt"
+          footerText="Dữ liệu nhân sự đang làm việc"
         />
         <StatCard
           label="Đang làm việc tại cty"
@@ -128,10 +503,10 @@ export default function Dashboard() {
           icon={<Clock size={20} />}
           iconBg="#fffbeb"
           iconColor="#f59e0b"
-          tag="Sau giờ chuẩn"
+          tag="Sau 08:15"
           tagBg="#fffbeb"
           tagColor="#d97706"
-          footerText="Check-in sau 08:30 sáng"
+          footerText="Check-in sau ân hạn 15 phút (08:15)"
         />
       </div>
 
@@ -216,8 +591,12 @@ export default function Dashboard() {
                 <PieIcon size={18} />
               </div>
               <div>
-                <h3 className="vhr-chart-title">Cơ cấu Phòng ban</h3>
-                <p className="vhr-chart-desc">Tỷ trọng nhân sự phân bổ theo các khối bộ phận</p>
+                <h3 className="vhr-chart-title">
+                  {isManager ? 'Quy mô Nhân sự Bộ phận' : 'Cơ cấu Phòng ban'}
+                </h3>
+                <p className="vhr-chart-desc">
+                  {isManager ? `Tổng hợp nhân viên trực thuộc ${departmentName}` : 'Tỷ trọng nhân sự phân bổ theo các khối bộ phận'}
+                </p>
               </div>
             </div>
             <span
@@ -230,7 +609,7 @@ export default function Dashboard() {
                 color: '#475569',
               }}
             >
-              {(d.departmentBreakdown.length > 0 ? d.departmentBreakdown : MOCK_DATA.departmentBreakdown).length} Phòng ban
+              {(d.departmentBreakdown.length > 0 ? d.departmentBreakdown : MOCK_DATA.departmentBreakdown).length} Khối
             </span>
           </div>
 
@@ -281,7 +660,7 @@ export default function Dashboard() {
                       {item.name}
                     </span>
                   </div>
-                  <span className="vhr-dept-item-val">{item.value}%</span>
+                  <span className="vhr-dept-item-val">{item.value} NV</span>
                 </div>
               )
             )}
@@ -304,10 +683,16 @@ export default function Dashboard() {
           <p className="vhr-portal-desc">
             Điểm danh nhận diện khuôn mặt tự động với công nghệ chống giả mạo Face Liveness và cảnh báo trực tiếp.
           </p>
-          <Link to="/attendance/terminal" className="vhr-portal-link">
-            <span>Mở Kiosk Điểm Danh</span>
-            <ArrowRight size={14} />
-          </Link>
+          {canAccessKiosk(currentUser?.role) ? (
+            <Link to="/attendance/terminal" className="vhr-portal-link">
+              <span>Mở Kiosk Điểm Danh</span>
+              <ArrowRight size={14} />
+            </Link>
+          ) : (
+            <span className="vhr-portal-link" style={{ opacity: 0.7, cursor: 'default' }}>
+              <span>Thiết bị đặt tại cổng công ty</span>
+            </span>
+          )}
         </div>
 
         <div className="vhr-dash-portal-item">
@@ -317,7 +702,9 @@ export default function Dashboard() {
             </div>
             <div>
               <div className="vhr-portal-tag">Sinh trắc học</div>
-              <h4 className="vhr-portal-title">Quản lý Nhân sự & Khuôn mặt</h4>
+              <h4 className="vhr-portal-title">
+                {isManager ? 'Nhân sự Bộ phận' : 'Quản lý Nhân sự & Khuôn mặt'}
+              </h4>
             </div>
           </div>
           <p className="vhr-portal-desc">
@@ -400,24 +787,21 @@ function StatCard({
 }
 
 const MOCK_DATA: DashboardOverview = {
-  totalEmployees: 1280,
-  workingToday: 1142,
-  absentToday: 48,
-  lateToday: 26,
+  totalEmployees: 22,
+  workingToday: 21,
+  absentToday: 1,
+  lateToday: 2,
   attendanceTrend: [
-    { time: '07:30', onTime: 10, late: 0 },
-    { time: '07:50', onTime: 60, late: 2 },
-    { time: '08:15', onTime: 95, late: 5 },
-    { time: '08:30', onTime: 40, late: 30 },
-    { time: '08:45', onTime: 10, late: 20 },
-    { time: '09:30', onTime: 2, late: 4 },
+    { time: '07:45', onTime: 5, late: 0 },
+    { time: '08:00', onTime: 12, late: 0 },
+    { time: '08:15', onTime: 4, late: 0 },
+    { time: '08:30', onTime: 0, late: 2 },
   ],
   departmentBreakdown: [
-    { name: 'Kỹ thuật Công nghệ', value: 38 },
-    { name: 'Kinh doanh (Sales)', value: 25 },
-    { name: 'Sản xuất (Factory)', value: 20 },
-    { name: 'Marketing & Branding', value: 10 },
-    { name: 'Khối văn phòng & HR', value: 7 },
+    { name: 'Kỹ thuật Công nghệ', value: 6 },
+    { name: 'Kinh doanh (Sales)', value: 5 },
+    { name: 'Marketing', value: 4 },
+    { name: 'Hành chính Nhân sự', value: 4 },
+    { name: 'Tài chính Kế toán', value: 3 },
   ],
 };
-

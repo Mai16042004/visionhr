@@ -5,6 +5,7 @@ import Button from '../../components/Button/Button';
 import { AttendanceRecord } from '../../types';
 import { AttendanceBadge } from './AttendanceBadges';
 import { formatDisplayDate, getDayOfWeek, calculateWorkDuration } from '../../utils/formatters';
+import { resolveAssetUrl } from '../../utils/axiosClient';
 
 interface AttendanceDetailModalProps {
   open: boolean;
@@ -25,6 +26,7 @@ export default function AttendanceDetailModal({
     <Modal
       open={open}
       title="Chi tiết bản ghi chấm công"
+      width={680}
       onClose={onClose}
       footer={
         <div style={{ display: 'flex', justifyContent: 'flex-end', width: '100%' }}>
@@ -104,7 +106,7 @@ export default function AttendanceDetailModal({
             }}
           >
             <img
-              src={record.snapshotImage || record.inImage || record.outImage || (record as any).avatar || '/default-avatar.png'}
+              src={resolveAssetUrl(record.snapshotImage || record.inImage || record.outImage || (record as any).avatar) || '/default-avatar.png'}
               alt="Ảnh chấm công"
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
               onError={(e) => {
@@ -216,7 +218,7 @@ export default function AttendanceDetailModal({
           <div>
             <span style={{ color: '#64748b', display: 'block', marginBottom: 2 }}>Ca làm việc áp dụng:</span>
             <strong style={{ color: '#184a8c' }}>
-              Sáng 08:00 - 11:30 | Chiều 13:30 - 17:00
+              Sáng 08:00 - 12:00 | Chiều 13:00 - 17:00
             </strong>
           </div>
 

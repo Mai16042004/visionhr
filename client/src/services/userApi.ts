@@ -23,6 +23,7 @@ export interface CreateUserPayload {
   password?: string;
   role: string;
   employeeId?: number | null;
+  departmentId?: number | null;
 }
 
 export interface UpdateUserPayload {
@@ -31,6 +32,7 @@ export interface UpdateUserPayload {
   password?: string;
   role?: string;
   employeeId?: number | null;
+  departmentId?: number | null;
 }
 
 export const createUser = async (payload: CreateUserPayload): Promise<User> => {

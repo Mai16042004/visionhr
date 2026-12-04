@@ -19,9 +19,12 @@ import {
 import Button from '../../components/Button/Button';
 import { getMyWorkHistory, WorkHistoryData } from '../../services/employeeApi';
 import WorkHistoryTimeline from './WorkHistoryTimeline';
+import { useAuthStore } from '../../store/authStore';
+import { canAccessKiosk } from '../../config/featureFlags';
 
 export default function WorkHistory() {
   const navigate = useNavigate();
+  const role = useAuthStore((s) => s.user?.role);
   const [data, setData] = useState<WorkHistoryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -81,7 +84,9 @@ export default function WorkHistory() {
           Chưa tìm thấy dữ liệu công tác
         </h2>
         <p style={{ color: '#64748b', fontSize: 14, margin: '0 0 24px 0' }}>{errorMsg}</p>
-        <Button onClick={() => navigate('/attendance/terminal')}>Đến Kiosk Chấm công AI</Button>
+        {canAccessKiosk(role) && (
+          <Button onClick={() => navigate('/attendance/terminal')}>Đến Kiosk Chấm công AI</Button>
+        )}
       </div>
     );
   }
@@ -137,9 +142,11 @@ export default function WorkHistory() {
           <Button variant="secondary" onClick={() => navigate('/my-profile')}>
             <User size={15} style={{ marginRight: 6 }} /> Hồ sơ của tôi
           </Button>
-          <Button onClick={() => navigate('/attendance/terminal')}>
-            <Camera size={15} style={{ marginRight: 6 }} /> Điểm danh Kiosk AI
-          </Button>
+          {canAccessKiosk(role) && (
+            <Button onClick={() => navigate('/attendance/terminal')}>
+              <Camera size={15} style={{ marginRight: 6 }} /> Điểm danh Kiosk AI
+            </Button>
+          )}
         </div>
       </div>
 
@@ -384,14 +391,14 @@ export default function WorkHistory() {
             }}
           >
             <h3 style={{ margin: '0 0 14px 0', fontSize: 15, fontWeight: 700, color: '#184a8c' }}>
-              Danh sách Đơn làm thêm giờ / Tăng ca OT ({overtimes.length})
+              Lịch sử Phân công Làm thêm giờ / Tăng ca (OT) ({overtimes.length})
             </h3>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead>
                 <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
                   <th style={{ padding: '10px 14px', textAlign: 'left' }}>Ngày OT</th>
                   <th style={{ padding: '10px 14px', textAlign: 'left' }}>Số giờ làm thêm</th>
-                  <th style={{ padding: '10px 14px', textAlign: 'left' }}>Lý do</th>
+                  <th style={{ padding: '10px 14px', textAlign: 'left' }}>Lý do / Công việc</th>
                   <th style={{ padding: '10px 14px', textAlign: 'right' }}>Trạng thái</th>
                 </tr>
               </thead>
@@ -399,7 +406,7 @@ export default function WorkHistory() {
                 {overtimes.length === 0 ? (
                   <tr>
                     <td colSpan={4} style={{ padding: 24, textAlign: 'center', color: '#94a3b8' }}>
-                      Chưa có đơn đăng ký tăng ca OT nào.
+                      Chưa có lịch phân công tăng ca (OT) nào.
                     </td>
                   </tr>
                 ) : (

@@ -9,13 +9,14 @@ import {
   AlertCircle,
   AlertTriangle,
   Coffee,
-  Sun,
-  Sunset,
+  Flame,
   Camera,
   CalendarOff,
 } from 'lucide-react';
 import Button from '../../components/Button/Button';
 import { getMySchedule, MyScheduleResponse, ScheduleItem } from '../../services/scheduleApi';
+import { useAuthStore } from '../../store/authStore';
+import { canAccessKiosk } from '../../config/featureFlags';
 
 const VIETNAMESE_DAYS = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
 
@@ -41,8 +42,27 @@ function formatDisplayDate(d: Date) {
   return `${day}/${month}/${d.getFullYear()}`;
 }
 
+function cleanShiftTitle(rawName?: string) {
+  if (!rawName) return 'Ca làm việc';
+  return rawName.replace(/\s*\([^)]*\)\s*/g, '').trim() || rawName;
+}
+
+function calcShiftHours(startTime?: string, endTime?: string) {
+  if (!startTime || !endTime) return 4;
+  const [sh, sm] = startTime.split(':').map(Number);
+  const [eh, em] = endTime.split(':').map(Number);
+  if (Number.isNaN(sh) || Number.isNaN(eh)) return 4;
+  const startMin = sh * 60 + (sm || 0);
+  const endMin = eh * 60 + (em || 0);
+  let hrs = (endMin - startMin) / 60;
+  if (hrs <= 0) hrs += 24;
+  if (startMin <= 12 * 60 && endMin >= 13 * 60 && hrs > 5) hrs -= 1;
+  return Math.max(0.5, Math.round(hrs * 2) / 2);
+}
+
 export default function MySchedule() {
   const navigate = useNavigate();
+  const role = useAuthStore((s) => s.user?.role);
   const [currentMonday, setCurrentMonday] = useState<Date>(() => getMonday(new Date()));
   const [data, setData] = useState<MyScheduleResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -109,16 +129,20 @@ export default function MySchedule() {
   // Thống kê tiến độ tuần
   let completedCount = 0;
   let missedCount = 0;
+  let sundayOtCount = 0;
 
   for (const dayDate of weekDays) {
     const dateKey = formatDate(dayDate);
-    if (dayDate.getDay() === 0) continue; // Bỏ qua Chủ Nhật
-
     const shifts = scheduleByDate[dateKey] || [];
+    if (dayDate.getDay() === 0) {
+      if (shifts.length > 0) sundayOtCount += shifts.length;
+      else continue; // Chủ Nhật không xếp ca -> nghỉ tuần
+    }
+
     const hasAtt = shifts.some((s) => s.checkInTime);
     if (hasAtt) {
       completedCount++;
-    } else if (dateKey < todayStr && !shifts.some((s) => s.leaveType)) {
+    } else if (shifts.length > 0 && dateKey < todayStr && !shifts.some((s) => s.leaveType)) {
       missedCount++;
     }
   }
@@ -128,20 +152,23 @@ export default function MySchedule() {
     shift,
     dateKey,
     isToday,
+    isSunday,
   }: {
     shift: ScheduleItem;
     dateKey: string;
     isToday: boolean;
+    isSunday: boolean;
   }) => {
     const isPast = dateKey < todayStr;
-    const label = shift.shiftName || 'Ca làm việc';
+    const label = cleanShiftTitle(shift.shiftName);
     const timeRange = `${shift.startTime} - ${shift.endTime}`;
+    const otHrs = calcShiftHours(shift.startTime, shift.endTime);
     const hasCheckedIn = Boolean(shift.checkInTime);
     const hasLeave = Boolean(shift.leaveType);
     const isLate = shift.attendanceStatus === 'di_muon';
 
-    let boxBg = '#f8fafc';
-    let boxBorder = '1px solid #e2e8f0';
+    let boxBg = isSunday ? '#fff7ed' : '#f8fafc';
+    let boxBorder = isSunday ? '1px solid #fdba74' : '1px solid #e2e8f0';
     let statusBadge = null;
 
     if (hasLeave) {
@@ -212,8 +239,8 @@ export default function MySchedule() {
         </span>
       );
     } else {
-      boxBg = '#ffffff';
-      boxBorder = '1px solid #e2e8f0';
+      boxBg = isSunday ? '#fff7ed' : '#ffffff';
+      boxBorder = isSunday ? '1px solid #fdba74' : '1px solid #e2e8f0';
       statusBadge = (
         <span style={{ fontSize: 9.5, background: '#f1f5f9', color: '#475569', padding: '2px 5px', borderRadius: 4, fontWeight: 600 }}>
           SẮP TỚI
@@ -231,23 +258,43 @@ export default function MySchedule() {
           padding: '10px 8px',
           display: 'flex',
           flexDirection: 'column',
-          gap: 4,
-          minHeight: 82,
+          gap: 5,
+          minHeight: 86,
           justifyContent: 'space-between',
         }}
       >
+        {isSunday && (
+          <div
+            style={{
+              fontSize: 10,
+              fontWeight: 800,
+              color: '#c2410c',
+              background: '#ffedd5',
+              border: '1px solid #fed7aa',
+              padding: '2px 6px',
+              borderRadius: 4,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 3,
+              width: 'fit-content',
+            }}
+          >
+            <Flame size={10} /> Tăng ca CN (+{otHrs}h OT)
+          </div>
+        )}
+
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
           <span
             style={{
               fontSize: 11.5,
               fontWeight: 700,
-              color: '#1e40af',
+              color: isSunday ? '#c2410c' : '#1e40af',
               display: 'flex',
               alignItems: 'center',
               gap: 3,
             }}
           >
-            <Clock size={12} color="#2563eb" />
+            <Clock size={12} color={isSunday ? '#ea580c' : '#2563eb'} />
             {label}
           </span>
           {statusBadge}
@@ -334,7 +381,7 @@ export default function MySchedule() {
               }}
             >
               <CalendarDays size={14} />
-              Lịch làm việc ca Sáng & Chiều (Thứ 2 - Thứ 7)
+              Lịch làm việc chuẩn (Thứ 2 - Thứ 7) & Ca Tăng ca Chủ Nhật
             </span>
             {data?.employee && (
               <span
@@ -356,7 +403,7 @@ export default function MySchedule() {
           </h1>
           <p style={{ margin: '6px 0 0', fontSize: 13.5, color: 'rgba(255, 255, 255, 0.85)' }}>
             {data?.employee
-              ? `Bộ phận: ${data.employee.department || 'Công ty'} • Chức vụ: ${data.employee.position || 'Nhân viên'} • Ca Sáng (08:00 - 11:30) & Ca Chiều (13:30 - 17:00)`
+              ? `Bộ phận: ${data.employee.department || 'Công ty'} • Chức vụ: ${data.employee.position || 'Nhân viên'} • Theo dõi ca làm việc tuần & lịch trực OT`
               : 'Theo dõi ca làm việc được phân công hàng tuần và chấm công đúng giờ.'}
           </p>
         </div>
@@ -370,13 +417,15 @@ export default function MySchedule() {
             <CalendarOff size={15} />
             <span>Xin nghỉ phép</span>
           </Button>
-          <Button
-            onClick={() => navigate('/attendance/terminal')}
-            style={{ background: '#ffffff', color: '#184a8c', fontWeight: 600 }}
-          >
-            <Camera size={15} />
-            <span>Điểm danh Kiosk AI</span>
-          </Button>
+          {canAccessKiosk(role) && (
+            <Button
+              onClick={() => navigate('/attendance/terminal')}
+              style={{ background: '#ffffff', color: '#184a8c', fontWeight: 600 }}
+            >
+              <Camera size={15} />
+              <span>Điểm danh Kiosk AI</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -471,7 +520,14 @@ export default function MySchedule() {
             </>
           )}
           <span>•</span>
-          <span style={{ color: '#64748b', fontWeight: 600 }}>Chủ Nhật nghỉ</span>
+          {sundayOtCount > 0 ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#c2410c', fontWeight: 700 }}>
+              <Flame size={14} />
+              Tăng ca Chủ Nhật: <strong>{sundayOtCount} ca</strong>
+            </span>
+          ) : (
+            <span style={{ color: '#64748b', fontWeight: 600 }}>Chủ Nhật nghỉ</span>
+          )}
         </div>
       </div>
 
@@ -545,9 +601,11 @@ export default function MySchedule() {
               <div
                 key={dateKey}
                 style={{
-                  background: isSunday ? '#fafafa' : isToday ? '#f0f7ff' : '#ffffff',
+                  background: isSunday && shiftsInDay.length > 0 ? '#fffaf5' : isSunday ? '#fafafa' : isToday ? '#f0f7ff' : '#ffffff',
                   border: isToday
                     ? '2px solid #2563eb'
+                    : isSunday && shiftsInDay.length > 0
+                    ? '1.5px solid #fdba74'
                     : isSunday
                     ? '1px dashed #cbd5e1'
                     : '1px solid #e2e8f0',
@@ -606,9 +664,20 @@ export default function MySchedule() {
                   </div>
                 </div>
 
-                {/* Nội dung ca làm việc */}
-                {isSunday ? (
-                  /* CỘT CHỦ NHẬT: NGHỈ LÀM */
+                {/* Nội dung ca làm việc (Ưu tiên hiển thị ca thực tế kể cả ngày Chủ Nhật tăng ca) */}
+                {shiftsInDay.length > 0 ? (
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {shiftsInDay.map((s) =>
+                      renderActualShiftBox({
+                        shift: s,
+                        dateKey,
+                        isToday,
+                        isSunday,
+                      })
+                    )}
+                  </div>
+                ) : isSunday ? (
+                  /* CỘT CHỦ NHẬT: NGHỈ LÀM (KHI KHÔNG CÓ CA TĂNG CA) */
                   <div
                     style={{
                       flex: 1,
@@ -640,17 +709,6 @@ export default function MySchedule() {
                     <span style={{ fontSize: 11, color: '#94a3b8', marginTop: 4 }}>
                       Ngày nghỉ tuần cố định
                     </span>
-                  </div>
-                ) : shiftsInDay.length > 0 ? (
-                  /* CÁC CA ĐƯỢC HR PHÂN CÔNG THỰC TẾ */
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {shiftsInDay.map((s) =>
-                      renderActualShiftBox({
-                        shift: s,
-                        dateKey,
-                        isToday,
-                      })
-                    )}
                   </div>
                 ) : (
                   /* NẾU NGÀY THƯỜNG MÀ CHƯA PHÂN CA */

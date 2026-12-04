@@ -29,7 +29,7 @@ const Contract = {
         c.ghi_chu AS note,
         c.trang_thai AS status,
         c.ngay_tao AS createdAt,
-        DATEDIFF(c.ngay_het_han, CURDATE()) AS daysRemaining
+        ${pool.isPostgres ? '(c.ngay_het_han::date - CURRENT_DATE)' : 'DATEDIFF(c.ngay_het_han, CURDATE())'} AS daysRemaining
       FROM hop_dong_lao_dong c
       JOIN nhan_vien e ON e.ma_nhan_vien = c.ma_nhan_vien
       LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
@@ -94,7 +94,7 @@ const Contract = {
         c.ghi_chu AS note,
         c.trang_thai AS status,
         c.ngay_tao AS createdAt,
-        DATEDIFF(c.ngay_het_han, CURDATE()) AS daysRemaining
+        ${pool.isPostgres ? '(c.ngay_het_han::date - CURRENT_DATE)' : 'DATEDIFF(c.ngay_het_han, CURDATE())'} AS daysRemaining
       FROM hop_dong_lao_dong c
       JOIN nhan_vien e ON e.ma_nhan_vien = c.ma_nhan_vien
       LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
@@ -106,15 +106,27 @@ const Contract = {
 
   // Thống kê nhanh: tổng số, đang hiệu lực, sắp hết hạn (trong vòng 30 ngày), đã hết hạn
   async getStats() {
-    const [rows] = await pool.query(`
-      SELECT
-        COUNT(*) AS total,
-        SUM(CASE WHEN trang_thai = 'hieu_luc' AND (ngay_het_han IS NULL OR ngay_het_han >= CURDATE()) THEN 1 ELSE 0 END) AS active,
-        SUM(CASE WHEN ngay_het_han IS NOT NULL AND DATEDIFF(ngay_het_han, CURDATE()) BETWEEN 0 AND 30 AND trang_thai != 'da_cham_dut' THEN 1 ELSE 0 END) AS expiringSoon,
-        SUM(CASE WHEN (ngay_het_han IS NOT NULL AND ngay_het_han < CURDATE()) OR trang_thai = 'het_han' THEN 1 ELSE 0 END) AS expired,
-        SUM(CASE WHEN trang_thai = 'da_cham_dut' THEN 1 ELSE 0 END) AS \`terminated\`
-      FROM hop_dong_lao_dong
-    `);
+    // [MySQL Workbench gốc]: dùng CURDATE() và DATEDIFF(ngay_het_han, CURDATE())
+    const statsSql = pool.isPostgres
+      ? `
+        SELECT
+          COUNT(*) AS total,
+          SUM(CASE WHEN trang_thai = 'hieu_luc' AND (ngay_het_han IS NULL OR ngay_het_han >= CURRENT_DATE) THEN 1 ELSE 0 END) AS active,
+          SUM(CASE WHEN ngay_het_han IS NOT NULL AND (ngay_het_han::date - CURRENT_DATE) BETWEEN 0 AND 30 AND trang_thai != 'da_cham_dut' THEN 1 ELSE 0 END) AS "expiringSoon",
+          SUM(CASE WHEN (ngay_het_han IS NOT NULL AND ngay_het_han < CURRENT_DATE) OR trang_thai = 'het_han' THEN 1 ELSE 0 END) AS expired,
+          SUM(CASE WHEN trang_thai = 'da_cham_dut' THEN 1 ELSE 0 END) AS "terminated"
+        FROM hop_dong_lao_dong
+      `
+      : `
+        SELECT
+          COUNT(*) AS total,
+          SUM(CASE WHEN trang_thai = 'hieu_luc' AND (ngay_het_han IS NULL OR ngay_het_han >= CURDATE()) THEN 1 ELSE 0 END) AS active,
+          SUM(CASE WHEN ngay_het_han IS NOT NULL AND DATEDIFF(ngay_het_han, CURDATE()) BETWEEN 0 AND 30 AND trang_thai != 'da_cham_dut' THEN 1 ELSE 0 END) AS expiringSoon,
+          SUM(CASE WHEN (ngay_het_han IS NOT NULL AND ngay_het_han < CURDATE()) OR trang_thai = 'het_han' THEN 1 ELSE 0 END) AS expired,
+          SUM(CASE WHEN trang_thai = 'da_cham_dut' THEN 1 ELSE 0 END) AS \`terminated\`
+        FROM hop_dong_lao_dong
+      `;
+    const [rows] = await pool.query(statsSql);
     return rows[0];
   },
 
@@ -223,12 +235,15 @@ const Contract = {
 
   // Chấm dứt/thanh lý hợp đồng
   async terminate(id, note) {
-    await pool.query(
-      `UPDATE hop_dong_lao_dong 
-       SET trang_thai = 'da_cham_dut', ghi_chu = CONCAT(IFNULL(ghi_chu, ''), '\n[Đã chấm dứt: ', CURDATE(), '] ', ?)
-       WHERE ma_hop_dong = ?`,
-      [note || 'Thanh lý hợp đồng', id]
-    );
+    // [MySQL Workbench gốc]: CONCAT(IFNULL(ghi_chu, ''), '\n[Đã chấm dứt: ', CURDATE(), '] ', ?)
+    const sql = pool.isPostgres
+      ? `UPDATE hop_dong_lao_dong 
+         SET trang_thai = 'da_cham_dut', ghi_chu = COALESCE(ghi_chu, '') || E'\\n[Đã chấm dứt: ' || CURRENT_DATE::text || '] ' || ?
+         WHERE ma_hop_dong = ?`
+      : `UPDATE hop_dong_lao_dong 
+         SET trang_thai = 'da_cham_dut', ghi_chu = CONCAT(IFNULL(ghi_chu, ''), '\n[Đã chấm dứt: ', CURDATE(), '] ', ?)
+         WHERE ma_hop_dong = ?`;
+    await pool.query(sql, [note || 'Thanh lý hợp đồng', id]);
   },
 
   // Kiểm tra trùng số hợp đồng

@@ -1,8 +1,29 @@
 const Overtime = require('../models/Overtime');
+const Employee = require('../models/Employee');
+const User = require('../models/User');
+const { sendOvertimeAssignmentEmail } = require('../services/emailService');
 
 async function getOvertimeRequests(req, res) {
   try {
-    const requests = await Overtime.findAll();
+    // Nếu là nhân viên thường: chỉ xem lịch phân công tăng ca của chính mình
+    if (req.user && req.user.role === 'employee') {
+      let empId = req.user.employeeId;
+      if (!empId && req.user.id) {
+        const emp = await Employee.findByAccountId(req.user.id);
+        empId = emp?.id;
+      }
+      if (!empId) return res.json([]);
+      const myRequests = await Overtime.findByEmployeeId(empId);
+      return res.json(myRequests);
+    }
+
+    let requests = await Overtime.findAll();
+    if (req.user && req.user.role === 'manager') {
+      const mgrDept = await User.resolveManagerDepartment(req.user);
+      if (mgrDept && mgrDept.departmentId) {
+        requests = requests.filter((r) => Number(r.departmentId) === Number(mgrDept.departmentId));
+      }
+    }
     res.json(requests);
   } catch (err) {
     console.error('[OvertimeController] getOvertimeRequests error:', err);
@@ -12,10 +33,16 @@ async function getOvertimeRequests(req, res) {
 
 async function createOvertimeRequest(req, res) {
   try {
-    const { employeeId, date, hours, reason, status } = req.body;
-    const targetEmployeeId = employeeId || req.user.employeeId;
-    if (!targetEmployeeId) {
-      return res.status(400).json({ message: 'Vui lòng chọn nhân viên cần ghi nhận tăng ca.' });
+    // Chỉ Quản lý / HR / Admin mới được phép phân công tăng ca cho nhân viên
+    if (req.user && req.user.role === 'employee') {
+      return res.status(403).json({
+        message: 'Chỉ Quản lý bộ phận / HR mới có quyền ban hành lệnh phân công tăng ca cho nhân viên.',
+      });
+    }
+
+    const { employeeId, date, hours, reason } = req.body;
+    if (!employeeId) {
+      return res.status(400).json({ message: 'Vui lòng chọn nhân viên nhận phân công tăng ca.' });
     }
     if (!date) {
       return res.status(400).json({ message: 'Vui lòng chọn ngày tăng ca.' });
@@ -24,43 +51,109 @@ async function createOvertimeRequest(req, res) {
       return res.status(400).json({ message: 'Số giờ tăng ca không hợp lệ.' });
     }
 
+    const emp = await Employee.findById(Number(employeeId));
+    if (!emp) {
+      return res.status(404).json({ message: 'Không tìm thấy nhân viên được chọn.' });
+    }
+
+    // Nếu là Quản lý bộ phận, chỉ được giao việc tăng ca cho nhân viên thuộc phòng ban của mình
+    if (req.user && req.user.role === 'manager') {
+      const mgrDept = await User.resolveManagerDepartment(req.user);
+      if (mgrDept && mgrDept.departmentId && Number(emp.department_id) !== Number(mgrDept.departmentId)) {
+        return res.status(403).json({
+          message: 'Bạn chỉ được phép phân công tăng ca cho nhân viên thuộc bộ phận mình quản lý.',
+        });
+      }
+    }
+
+    const cleanReason = reason || 'Thực hiện công việc tăng ca theo phân công của Quản lý bộ phận';
+
+    // Do Quản lý trực tiếp giao việc tăng ca nên trạng thái mặc định là 'da_duyet' (Đã phân công)
     const id = await Overtime.create({
-      employeeId: Number(targetEmployeeId),
+      employeeId: Number(employeeId),
       date,
       hours: Number(hours),
-      reason: reason || 'Tăng ca theo phân công công việc',
-      status: status || 'da_duyet', // Do HR/Quản lý ghi nhận thực tế nên mặc định là đã duyệt
+      reason: cleanReason,
+      status: 'da_duyet',
     });
 
-    res.status(201).json({ id, message: 'Đã ghi nhận tăng ca thành công!' });
+    // Tự động gửi Email thông báo lệnh phân công tăng ca về hòm thư của nhân viên
+    let emailDelivery = null;
+    const recipientEmail = emp.email || emp.accountEmail;
+    const assignedBy = req.user?.name
+      ? `${req.user.name} (${req.user.role === 'manager' ? 'Quản lý bộ phận' : req.user.role === 'hr' ? 'Quản lý Nhân sự' : 'Ban Quản trị'})`
+      : 'Ban Quản lý bộ phận';
+
+    if (recipientEmail) {
+      emailDelivery = await sendOvertimeAssignmentEmail({
+        to: recipientEmail,
+        employeeName: emp.name,
+        employeeCode: emp.code,
+        department: emp.department || 'Phòng ban',
+        date,
+        hours: Number(hours),
+        reason: cleanReason,
+        assignedBy,
+      });
+    }
+
+    res.status(201).json({
+      id,
+      message: `Đã phân công tăng ca cho nhân viên ${emp.name} (${emp.code}) và gửi thông báo thành công!`,
+      emailDelivery,
+    });
   } catch (err) {
     console.error('[OvertimeController] createOvertimeRequest error:', err);
-    res.status(500).json({ message: 'Lỗi khi ghi nhận tăng ca: ' + err.message });
+    res.status(500).json({ message: 'Lỗi khi phân công tăng ca: ' + err.message });
   }
 }
 
-async function approveOvertimeRequest(req, res) {
+async function notifyOvertimeByEmail(req, res) {
   try {
-    await Overtime.approve(req.params.id);
-    res.json({ message: 'Đã duyệt yêu cầu tăng ca.' });
+    const record = await Overtime.findById(req.params.id);
+    if (!record) {
+      return res.status(404).json({ message: 'Không tìm thấy bản ghi phân công tăng ca.' });
+    }
+
+    const toEmail = req.body?.to || record.employeeEmail;
+    if (!toEmail) {
+      return res.status(400).json({ message: 'Nhân viên này chưa có địa chỉ email để gửi thông báo.' });
+    }
+
+    const assignedBy = req.user?.name
+      ? `${req.user.name} (${req.user.role === 'manager' ? 'Quản lý bộ phận' : 'Ban Quản trị'})`
+      : 'Quản lý bộ phận';
+
+    const emailRes = await sendOvertimeAssignmentEmail({
+      to: toEmail,
+      employeeName: record.employeeName,
+      employeeCode: record.employeeCode,
+      department: record.department || 'Phòng ban',
+      date: record.date,
+      hours: record.hours,
+      reason: record.reason,
+      assignedBy,
+    });
+
+    res.json(emailRes);
   } catch (err) {
-    res.status(500).json({ message: 'Lỗi khi duyệt tăng ca: ' + err.message });
+    console.error('[OvertimeController] notifyOvertimeByEmail error:', err);
+    res.status(500).json({ message: 'Lỗi khi gửi email thông báo tăng ca: ' + err.message });
   }
 }
 
-async function rejectOvertimeRequest(req, res) {
+async function deleteOvertimeRequest(req, res) {
   try {
-    const { reason } = req.body;
-    await Overtime.reject(req.params.id, reason);
-    res.json({ message: 'Đã từ chối yêu cầu tăng ca.' });
+    await Overtime.delete(req.params.id);
+    res.json({ message: 'Đã xóa lệnh phân công tăng ca.' });
   } catch (err) {
-    res.status(500).json({ message: 'Lỗi khi từ chối tăng ca: ' + err.message });
+    res.status(500).json({ message: 'Lỗi khi xóa phân công tăng ca: ' + err.message });
   }
 }
 
 module.exports = {
   getOvertimeRequests,
   createOvertimeRequest,
-  approveOvertimeRequest,
-  rejectOvertimeRequest,
+  notifyOvertimeByEmail,
+  deleteOvertimeRequest,
 };

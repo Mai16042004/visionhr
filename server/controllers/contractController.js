@@ -1,5 +1,7 @@
 const Contract = require('../models/Contract');
 const Employee = require('../models/Employee');
+const User = require('../models/User');
+const pool = require('../config/db');
 
 // Lấy danh sách hợp đồng
 async function getContracts(req, res) {
@@ -15,9 +17,12 @@ async function getContracts(req, res) {
       }
       filter.employeeId = req.user.employeeId;
     } else if (req.user.role === 'manager') {
-      // Trưởng phòng xem hợp đồng của nhân viên trong phòng mình (nếu chưa chỉ định departmentId)
-      if (req.user.department && !filter.departmentId) {
-        filter.departmentId = req.user.department;
+      const mgrDept = await User.resolveManagerDepartment(req.user);
+      const isHRDept = (mgrDept?.departmentName || req.user.departmentName || '').toLowerCase().includes('nhân sự');
+      // Trưởng phòng các phòng ban khác (IT, Sales, MKT) chỉ xem nhân sự bộ phận mình.
+      // Riêng Trưởng phòng Hành chính - Nhân sự (HR) có thẩm quyền xem và quản lý hợp đồng toàn công ty.
+      if (!isHRDept && mgrDept && mgrDept.departmentId) {
+        filter.departmentId = mgrDept.departmentId;
       }
     }
 
@@ -221,6 +226,13 @@ async function renewContract(req, res) {
     // Tự sinh mã nếu không có
     const code = newContractCode || (await Contract.generateNextCode(newContractType));
 
+    // Nếu chuyển từ Hợp đồng thử việc lên Hợp đồng chính thức: Tự động cập nhật chức vụ thành 'Nhân viên'
+    let newPosition = oldContract.position;
+    if (oldContract.contractType === 'thu_viec' && (oldContract.position === 'Thực tập sinh' || !oldContract.position || oldContract.position === 'Nhân viên')) {
+      newPosition = 'Nhân viên';
+      await pool.query("UPDATE nhan_vien SET chuc_vu = 'Nhân viên' WHERE ma_nhan_vien = ?", [oldContract.employeeId]);
+    }
+
     // 1. Tạo hợp đồng mới
     const newId = await Contract.create({
       contractCode: code,
@@ -234,7 +246,7 @@ async function renewContract(req, res) {
       standardWorkDays: oldContract.standardWorkDays || 26,
       annualLeaveDays: oldContract.annualLeaveDays || 12,
       salaryPercentage: 100,
-      position: oldContract.position,
+      position: newPosition,
       workLocation: oldContract.workLocation,
       note: note ? `Gia hạn từ ${oldContract.contractCode}. Ghi chú: ${note}` : `Gia hạn từ hợp đồng ${oldContract.contractCode}`,
       status: 'hieu_luc',

@@ -226,10 +226,10 @@ Phòng Nhân sự & Quản trị Tài năng VisionHR`;
             </div>
             <div>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
-                Gửi Email Cấp tài khoản tới Hòm thư thật nhân viên
+                Thư mời nhận việc & Thông tin tài khoản
               </h3>
               <p style={{ margin: 0, fontSize: 12, color: '#93c5fd' }}>
-                Gửi thông tin đăng nhập trực tiếp tới {targetEmail}
+                Hệ thống tự động gửi thông tin đăng nhập tới: {targetEmail}
               </p>
             </div>
           </div>
@@ -248,128 +248,6 @@ Phòng Nhân sự & Quản trị Tài năng VisionHR`;
             <X size={20} />
           </button>
         </div>
-
-        {/* Thông báo SMTP & Hỗ trợ cấu hình nhanh */}
-        <div
-          style={{
-            padding: '10px 20px',
-            backgroundColor: smtpStatus?.isConfigured ? '#f0fdf4' : '#fffbeb',
-            borderBottom: `1px solid ${smtpStatus?.isConfigured ? '#bbf7d0' : '#fde68a'}`,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            fontSize: 12.5,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {smtpStatus?.isConfigured ? (
-              <>
-                <Check size={16} color="#16a34a" />
-                <span style={{ color: '#166534', fontWeight: 600 }}>
-                  Máy chủ Gmail SMTP đã kết nối ({smtpStatus.user}) - Thư sẽ gửi trực tiếp đến hộp thư thật!
-                </span>
-              </>
-            ) : (
-              <>
-                <AlertCircle size={16} color="#d97706" />
-                <span style={{ color: '#92400e' }}>
-                  Chưa cài đặt Gmail SMTP gửi thư thật (EMAIL_USER / EMAIL_PASS).
-                </span>
-              </>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowSmtpConfig(!showSmtpConfig)}
-            style={{
-              background: '#ffffff',
-              border: '1px solid #cbd5e1',
-              borderRadius: 6,
-              padding: '4px 10px',
-              cursor: 'pointer',
-              fontSize: 12,
-              fontWeight: 600,
-              color: '#1e40af',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-            }}
-          >
-            <Settings size={13} />
-            {showSmtpConfig ? 'Thu gọn' : 'Cấu hình Gmail SMTP'}
-            {showSmtpConfig ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-          </button>
-        </div>
-
-        {/* Accordion form cấu hình SMTP */}
-        {showSmtpConfig && (
-          <form
-            onSubmit={handleSaveSmtp}
-            style={{
-              padding: '14px 20px',
-              backgroundColor: '#f8fafc',
-              borderBottom: '1px solid #e2e8f0',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-            }}
-          >
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
-              Thiết lập Gmail SMTP gửi thư thật:
-            </div>
-            <div style={{ fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>
-              Sử dụng tài khoản Gmail và <strong>Mật khẩu ứng dụng (App Password)</strong> gồm 16 ký tự của Google
-              (Tạo tại: Google Account &gt; Bảo mật &gt; Mật khẩu ứng dụng).
-            </div>
-            {smtpError && (
-              <div style={{ color: '#dc2626', fontSize: 12, fontWeight: 600 }}>⚠️ {smtpError}</div>
-            )}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 10 }}>
-              <input
-                type="email"
-                placeholder="Địa chỉ Gmail gửi (vd: hr.company@gmail.com)"
-                value={smtpUser}
-                onChange={(e) => setSmtpUser(e.target.value)}
-                required
-                style={{
-                  padding: '7px 10px',
-                  borderRadius: 6,
-                  border: '1px solid #cbd5e1',
-                  fontSize: 13,
-                }}
-              />
-              <input
-                type="password"
-                placeholder="Mật khẩu ứng dụng 16 ký tự (App Password)"
-                value={smtpPass}
-                onChange={(e) => setSmtpPass(e.target.value)}
-                required
-                style={{
-                  padding: '7px 10px',
-                  borderRadius: 6,
-                  border: '1px solid #cbd5e1',
-                  fontSize: 13,
-                }}
-              />
-              <button
-                type="submit"
-                disabled={savingSmtp}
-                style={{
-                  padding: '7px 14px',
-                  backgroundColor: '#2563eb',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: 6,
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                {savingSmtp ? 'Đang kiểm tra...' : 'Lưu & Kết nối'}
-              </button>
-            </div>
-          </form>
-        )}
 
         {/* Thông báo kết quả gửi email thật */}
         {emailSendResult && (

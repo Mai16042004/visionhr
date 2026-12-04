@@ -1,12 +1,28 @@
 import base64
 import json
+import os
 import cv2
 import numpy as np
+import onnxruntime as ort
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
+
+# ─── MiniFASNetV2 ONNX (Passive PAD Anti-Spoofing) ───────────────────────────
+PAD_MODEL_PATH = os.path.join(os.path.dirname(__file__), "models", "2.7_80x80_MiniFASNetV2.onnx")
+PAD_THRESHOLD = 0.78
+_pad_session = None
+try:
+    if os.path.exists(PAD_MODEL_PATH):
+        _pad_session = ort.InferenceSession(PAD_MODEL_PATH, providers=["CPUExecutionProvider"])
+        print(f"[VisionHR] [OK] MiniFASNetV2 PAD ONNX loaded: {PAD_MODEL_PATH}")
+    else:
+        print(f"[VisionHR] [WARN] MiniFASNetV2 ONNX not found at {PAD_MODEL_PATH}")
+except Exception as e:
+    _pad_session = None
+    print(f"[VisionHR] [WARN] Failed to load MiniFASNetV2 ONNX: {e}")
 
 # ─── InsightFace / ArcFace ───────────────────────────────────────────────────
 try:
@@ -35,9 +51,14 @@ app.add_middleware(
 class ImagePayload(BaseModel):
     imageBase64: str
 
+class LivenessPayload(BaseModel):
+    imageBase64: str
+    secondImageBase64: Optional[str] = None
+
 class MatchPayload(BaseModel):
     croppedFace: str
     candidates: Optional[List[Dict[str, Any]]] = None
+    embedding: Optional[List[float]] = None
 
 class CheckDuplicatePayload(BaseModel):
     imageBase64: str
@@ -74,12 +95,45 @@ def extract_faces(img: np.ndarray):
             faces = _app.get(resized)
     return faces
 
-def get_embedding(img: np.ndarray) -> Optional[np.ndarray]:
+def enhance_low_light(img: np.ndarray) -> np.ndarray:
+    """Tăng cường ánh sáng thông minh (Gamma thích ứng + CLAHE) cho phòng tối và giảm lóa kính cận."""
+    if img is None or img.size == 0:
+        return img
+    try:
+        ycrcb = cv2.cvtColor(img, cv2.COLOR_BGR2YCrCb)
+        y_chan = ycrcb[:, :, 0]
+        mean_y = float(np.mean(y_chan))
+
+        # 1. Bù sáng Gamma thích ứng khi môi trường thiếu sáng (mean_y < 130)
+        if mean_y < 130.0:
+            gamma = float(np.clip(np.log(128.0 / 255.0) / np.log(max(mean_y, 18.0) / 255.0), 0.42, 0.92))
+            lut = np.array([((i / 255.0) ** gamma) * 255 for i in range(256)]).astype("uint8")
+            y_chan = cv2.LUT(y_chan, lut)
+
+        # 2. Cân bằng tương phản cục bộ CLAHE giúp rõ nét vùng mắt đeo kính
+        clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+        ycrcb[:, :, 0] = clahe.apply(y_chan)
+        enhanced = cv2.cvtColor(ycrcb, cv2.COLOR_YCrCb2BGR)
+        return enhanced
+    except Exception:
+        return img
+
+def get_embedding(img: np.ndarray, try_enhance: bool = True) -> Optional[np.ndarray]:
     """Lấy ArcFace embedding 512-dim cho khuôn mặt lớn nhất trong ảnh."""
     if not USE_INSIGHTFACE or img is None:
         return None
     try:
-        faces = extract_faces(img)
+        # Nếu ảnh tối (mean luminance < 110), ưu tiên cân bằng sáng trước khi trích xuất để tăng độ chính xác
+        gray_check = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        mean_lum = float(np.mean(gray_check))
+        work_img = enhance_low_light(img) if (try_enhance and mean_lum < 110.0) else img
+
+        faces = extract_faces(work_img)
+        if not faces and try_enhance:
+            enhanced = enhance_low_light(img)
+            faces = extract_faces(enhanced)
+        if not faces and work_img is not img:
+            faces = extract_faces(img)
         if not faces:
             return None
         face = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
@@ -154,6 +208,7 @@ def health():
         "status": "ok",
         "service": "VisionHR AI Face Recognition v3",
         "engine": "InsightFace ArcFace (buffalo_sc)" if USE_INSIGHTFACE else "OpenCV Haar+Histogram (fallback)",
+        "padModel": "MiniFASNetV2 (ONNX)" if _pad_session is not None else "unavailable",
     }
 
 @app.post("/detect-face")
@@ -164,14 +219,20 @@ def detect_face(payload: ImagePayload):
             return {"faceDetected": False, "boundingBox": None, "croppedFace": None, "message": "Ảnh không hợp lệ"}
 
         if USE_INSIGHTFACE:
-            faces = extract_faces(image)
+            gray_check = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            mean_lum = float(np.mean(gray_check))
+            work_img = enhance_low_light(image) if mean_lum < 115.0 else image
+
+            faces = extract_faces(work_img)
+            if not faces and work_img is image:
+                faces = extract_faces(enhance_low_light(image))
             if not faces:
                 return {"faceDetected": False, "boundingBox": None, "croppedFace": None,
                         "message": "Không phát hiện khuôn mặt. Hãy hướng thẳng mặt vào camera."}
             face = max(faces, key=lambda f: (f.bbox[2]-f.bbox[0])*(f.bbox[3]-f.bbox[1]))
             x1, y1, x2, y2 = [int(v) for v in face.bbox]
-            # Thêm padding 10%
-            pw, ph = int((x2-x1)*0.10), int((y2-y1)*0.10)
+            # Thêm padding 25% để giữ đầy đủ ngữ cảnh khuôn mặt cho so khớp nâng cao
+            pw, ph = int((x2-x1)*0.25), int((y2-y1)*0.25)
             x1c, y1c = max(0, x1-pw), max(0, y1-ph)
             x2c, y2c = min(image.shape[1], x2+pw), min(image.shape[0], y2+ph)
             cropped = image[y1c:y2c, x1c:x2c]
@@ -195,19 +256,144 @@ def detect_face(payload: ImagePayload):
     except Exception as e:
         return {"faceDetected": False, "error": str(e)}
 
+def _softmax(logits: np.ndarray) -> np.ndarray:
+    """Compute numerically stable softmax probabilities."""
+    e = np.exp(logits - np.max(logits))
+    return e / np.sum(e)
+
+
+def _crop_pad_patch(img: np.ndarray, bbox, scale: float = 2.7, out_w: int = 80, out_h: int = 80) -> np.ndarray:
+    """Crop face region with Silent-Face scale (2.7x) and resize to 80x80."""
+    src_h, src_w = img.shape[:2]
+    x1, y1, x2, y2 = [float(v) for v in bbox]
+    bw, bh = max(1.0, x2 - x1), max(1.0, y2 - y1)
+    s = min((src_h - 1) / bh, min((src_w - 1) / bw, scale))
+    nw, nh = bw * s, bh * s
+    cx, cy = x1 + bw / 2.0, y1 + bh / 2.0
+    nx1 = max(0, int(cx - nw / 2.0))
+    ny1 = max(0, int(cy - nh / 2.0))
+    nx2 = min(src_w - 1, int(cx + nw / 2.0))
+    ny2 = min(src_h - 1, int(cy + nh / 2.0))
+    crop = img[ny1 : ny2 + 1, nx1 : nx2 + 1]
+    return cv2.resize(crop, (out_w, out_h))
+
+
+def evaluate_pad_minifasnet(img: np.ndarray, bbox) -> Optional[float]:
+    """Run MiniFASNetV2 ONNX PAD inference and return real-face probability [0, 1]."""
+    if _pad_session is None or img is None:
+        return None
+    patch = _crop_pad_patch(img, bbox, scale=2.7, out_w=80, out_h=80)
+    inp = patch.astype(np.float32).transpose(2, 0, 1)[None, ...]
+    in_name = _pad_session.get_inputs()[0].name
+    logits = _pad_session.run(None, {in_name: inp})[0][0]
+    probs = _softmax(logits)
+    return float(probs[1]) if len(probs) >= 2 else float(probs[0])
+
+
+def _validate_face_in_frame(image: np.ndarray, bbox) -> Optional[str]:
+    """Kiểm tra khuôn mặt nằm gọn trong khung trung tâm, không bị cắt mép hoặc quá nhỏ."""
+    h, w = image.shape[:2]
+    x1, y1, x2, y2 = [float(v) for v in bbox]
+    face_w = x2 - x1
+    face_h = y2 - y1
+    cx = (x1 + x2) / 2.0
+    cy = (y1 + y2) / 2.0
+
+    margin = 8.0
+    if x1 < margin or y1 < margin or x2 > (w - margin) or y2 > (h - margin):
+        return "Khuôn mặt đang bị cắt mép khung hình. Vui lòng đưa toàn bộ khuôn mặt vào chính giữa khung quét."
+    if face_w < (0.16 * w) or face_h < (0.18 * h):
+        return "Khuôn mặt quá nhỏ hoặc đứng quá xa camera. Vui lòng tiến lại gần khung quét."
+    if not (0.22 * w <= cx <= 0.78 * w and 0.15 * h <= cy <= 0.85 * h):
+        return "Vui lòng đưa khuôn mặt vào chính giữa khung quét trước khi chấm công."
+    return None
+
+
 @app.post("/liveness-check")
-def liveness_check(payload: ImagePayload):
+def liveness_check(payload: LivenessPayload):
+    """Kiểm tra thực thể sống bằng mô hình AI Passive PAD (MiniFASNetV2 ONNX), vị trí khung hình, độ nét và tính động 2 khung hình."""
     try:
+        if _pad_session is None:
+            return {
+                "isLive": False,
+                "score": 0.0,
+                "message": "Mô hình chống giả mạo PAD (MiniFASNetV2) chưa sẵn sàng. Từ chối chấm công để bảo đảm an toàn.",
+            }
+
         image = decode_base64_image(payload.imageBase64)
         if image is None:
-            return {"isLive": False, "score": 0.0}
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        laplacian_var = cv2.Laplacian(gray, cv2.CV_64F).var()
-        score = min(1.0, max(0.65, laplacian_var / 300.0))
-        is_live = laplacian_var > 15.0
-        return {"isLive": bool(is_live), "score": round(float(score), 2)}
-    except Exception:
-        return {"isLive": True, "score": 0.90}
+            return {"isLive": False, "score": 0.0, "message": "Ảnh không hợp lệ"}
+
+        faces = extract_faces(image)
+        if not faces:
+            return {
+                "isLive": False,
+                "score": 0.0,
+                "message": "Không phát hiện khuôn mặt trong khung hình. Vui lòng đứng trước camera.",
+            }
+
+        face = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+
+        # 0. Kiểm tra khuôn mặt nằm gọn trong khung quét trung tâm và không bị cắt mép
+        frame_err = _validate_face_in_frame(image, face.bbox)
+        if frame_err:
+            return {"isLive": False, "score": 0.0, "message": frame_err}
+        x1, y1, x2, y2 = [max(0, int(v)) for v in face.bbox]
+        gray_img = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        face_gray = gray_img[y1:y2, x1:x2]
+
+        # 1. Kiểm tra độ sắc nét tối thiểu của ảnh khuôn mặt (chất lượng ảnh)
+        if face_gray.size == 0 or cv2.Laplacian(face_gray, cv2.CV_64F).var() < 8.0:
+            return {
+                "isLive": False,
+                "score": 0.0,
+                "message": "Hình ảnh bị mờ hoặc camera bị nhòe. Vui lòng giữ thẳng khuôn mặt.",
+            }
+
+        # 2. Kiểm tra tính động giữa 2 khung hình (chuẩn hóa cùng kích thước trước khi absdiff)
+        if payload.secondImageBase64:
+            img2 = decode_base64_image(payload.secondImageBase64)
+            if img2 is not None:
+                faces2 = extract_faces(img2)
+                if faces2:
+                    face2 = max(faces2, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+                    x2_1, y2_1, x2_2, y2_2 = [max(0, int(v)) for v in face2.bbox]
+                    face2_gray = cv2.cvtColor(img2, cv2.COLOR_BGR2GRAY)[y2_1:y2_2, x2_1:x2_2]
+                    if face2_gray.size > 0:
+                        face2_resized = cv2.resize(face2_gray, (face_gray.shape[1], face_gray.shape[0]))
+                        diff = float(np.mean(cv2.absdiff(face_gray, face2_resized)))
+                        if diff < 1.1:
+                            return {
+                                "isLive": False,
+                                "score": 0.0,
+                                "message": "Cảnh báo: Phát hiện ảnh tĩnh bất động! Hệ thống chỉ chấp nhận người thật quét trực tiếp.",
+                            }
+
+        # 3. Đánh giá thật/giả bằng mô hình AI MiniFASNetV2 ONNX (trả về xác suất thực)
+        pad_score = evaluate_pad_minifasnet(image, face.bbox)
+        if pad_score is None:
+            return {
+                "isLive": False,
+                "score": 0.0,
+                "message": "Không thể đánh giá thực thể sống từ mô hình PAD. Vui lòng thử lại.",
+            }
+
+        pad_score_rounded = round(pad_score, 4)
+        if pad_score < PAD_THRESHOLD:
+            return {
+                "isLive": False,
+                "score": pad_score_rounded,
+                "message": f"Cảnh báo giả mạo (PAD={pad_score_rounded:.2f} < {PAD_THRESHOLD}): Phát hiện dấu hiệu màn hình thiết bị hoặc ảnh in!",
+            }
+
+        return {
+            "isLive": True,
+            "score": pad_score_rounded,
+            "message": "Xác thực thực thể sống (MiniFASNetV2 PAD) hợp lệ.",
+        }
+    except Exception as e:
+        print(f"[VisionHR AI] liveness_check error: {e}")
+        return {"isLive": False, "score": 0.0, "message": "Không thể xác thực tính sống khuôn mặt. Vui lòng quét lại."}
 
 @app.post("/check-duplicate-face")
 def check_duplicate_face(payload: CheckDuplicatePayload):
@@ -306,51 +492,92 @@ def check_duplicate_face(payload: CheckDuplicatePayload):
 @app.post("/match-face")
 def match_face(payload: MatchPayload):
     try:
-        probe_img = decode_base64_image(payload.croppedFace)
         candidates = payload.candidates or []
-        if probe_img is None or not candidates:
+        if not candidates:
+            return {"employeeId": None, "employeeName": None, "confidence": 0.0}
+
+        probe_img = decode_base64_image(payload.croppedFace)
+        if probe_img is None and not payload.embedding:
             return {"employeeId": None, "employeeName": None, "confidence": 0.0}
 
         if USE_INSIGHTFACE:
-            # ── ArcFace path ─────────────────────────────────────────────────
-            probe_emb = get_embedding(probe_img)
-            if probe_emb is None:
-                return {"employeeId": None, "employeeName": None, "confidence": 0.0}
+            # ── ArcFace Fast-Path + Fallback bù sáng Gamma/CLAHE cho phòng tối & đeo kính ──
+            MATCH_THRESHOLD = 0.40 if len(candidates) == 1 else 0.42
 
-            MATCH_THRESHOLD = 0.35  # cosine similarity >= 0.35 → nhận diện được
+            # Tầng 1 (Fast-Path < 1ms): So khớp trực tiếp bằng vector đã trích xuất sẵn nếu đủ sáng
+            fast_probe_emb = np.array(payload.embedding, dtype=np.float32) if payload.embedding else None
+            if fast_probe_emb is None and probe_img is not None:
+                fast_probe_emb = get_embedding(probe_img, try_enhance=False)
 
             best_match = None
             best_score = -1.0
 
+            if fast_probe_emb is not None:
+                for cand in candidates:
+                    saved_emb = None
+                    raw = cand.get("face_data") or cand.get("du_lieu_khuon_mat")
+                    if isinstance(raw, dict) and raw.get("embedding"):
+                        saved_emb = np.array(raw["embedding"], dtype=np.float32)
+                    elif isinstance(raw, str):
+                        try:
+                            parsed = json.loads(raw)
+                            if parsed.get("embedding"):
+                                saved_emb = np.array(parsed["embedding"], dtype=np.float32)
+                        except Exception:
+                            pass
+                    if saved_emb is not None:
+                        sim = cosine_similarity(fast_probe_emb, saved_emb)
+                        if sim > best_score:
+                            best_score = sim
+                            best_match = cand
+
+            # Nếu Fast-Path đã vượt ngưỡng tin cậy thì trả kết quả tức thì (0 lần chạy lại mạng nơ-ron)
+            if best_match and best_score >= MATCH_THRESHOLD:
+                return {
+                    "employeeId": best_match.get("id") or best_match.get("ma_nhan_vien"),
+                    "employeeName": best_match.get("name") or best_match.get("ho_ten"),
+                    "confidence": round(best_score, 3),
+                }
+
+            # Tầng 2 (Fallback thông minh khi phòng tối / lóa kính cận hoặc ảnh cũ chưa có sẵn embedding)
+            probe_embs = [fast_probe_emb] if fast_probe_emb is not None else []
+            if probe_img is not None:
+                enh_p = get_embedding(enhance_low_light(probe_img), try_enhance=False)
+                if enh_p is not None:
+                    probe_embs.append(enh_p)
+
+            if not probe_embs:
+                return {"employeeId": None, "employeeName": None, "confidence": 0.0}
+
             for cand in candidates:
-                # Thử lấy embedding đã lưu
-                saved_emb = None
+                cand_embs = []
                 raw = cand.get("face_data") or cand.get("du_lieu_khuon_mat")
-                if isinstance(raw, dict):
-                    emb_list = raw.get("embedding")
-                    if emb_list:
-                        saved_emb = np.array(emb_list, dtype=np.float32)
+                if isinstance(raw, dict) and raw.get("embedding"):
+                    cand_embs.append(np.array(raw["embedding"], dtype=np.float32))
                 elif isinstance(raw, str):
                     try:
                         parsed = json.loads(raw)
-                        emb_list = parsed.get("embedding")
-                        if emb_list:
-                            saved_emb = np.array(emb_list, dtype=np.float32)
+                        if parsed.get("embedding"):
+                            cand_embs.append(np.array(parsed["embedding"], dtype=np.float32))
                     except Exception:
                         pass
 
-                if saved_emb is None:
-                    cand_img_str = get_candidate_image_str(cand)
-                    if not cand_img_str:
-                        continue
+                cand_img_str = get_candidate_image_str(cand)
+                if cand_img_str and (not cand_embs or len(candidates) == 1):
                     cand_img = decode_base64_image(cand_img_str)
-                    if cand_img is None:
-                        continue
-                    saved_emb = get_embedding(cand_img)
-                    if saved_emb is None:
-                        continue
+                    if cand_img is not None:
+                        if not cand_embs:
+                            c_raw = get_embedding(cand_img, try_enhance=False)
+                            if c_raw is not None:
+                                cand_embs.append(c_raw)
+                        c_enh = get_embedding(enhance_low_light(cand_img), try_enhance=False)
+                        if c_enh is not None:
+                            cand_embs.append(c_enh)
 
-                sim = cosine_similarity(probe_emb, saved_emb)
+                if not cand_embs:
+                    continue
+
+                sim = max(cosine_similarity(pe, ce) for pe in probe_embs for ce in cand_embs)
                 if sim > best_score:
                     best_score = sim
                     best_match = cand

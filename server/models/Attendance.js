@@ -1,24 +1,41 @@
 const pool = require('../config/db');
 const { saveAttendanceSnapshot, getAttendanceSnapshot } = require('../services/attendanceSnapshotService');
 
-function attachSnapshot(row) {
+// Hỗ trợ chuyển đổi hàm ngày/giờ giữa MySQL Workbench (CURDATE, CURTIME, HOUR) và Neon PostgreSQL
+const SQL_CURDATE = pool.isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
+const SQL_CURTIME = pool.isPostgres ? 'LOCALTIME(0)' : 'CURTIME()';
+const sqlDateFmt = (col) => (pool.isPostgres ? `TO_CHAR(${col}, 'YYYY-MM-DD')` : `DATE_FORMAT(${col}, '%Y-%m-%d')`);
+const sqlTimeHM = (col) => (pool.isPostgres ? `TO_CHAR(${col}, 'HH24:MI')` : `TIME_FORMAT(${col}, '%H:%i')`);
+const sqlDateCol = (col) => (pool.isPostgres ? `(${col})::date` : `DATE(${col})`);
+const sqlHour = (col) => (pool.isPostgres ? `EXTRACT(HOUR FROM ${col})::int` : `HOUR(${col})`);
+const sqlDiffMinutesFromIn = (col) =>
+  pool.isPostgres ? `FLOOR(EXTRACT(EPOCH FROM (LOCALTIME(0) - ${col})) / 60)::int` : `TIMESTAMPDIFF(MINUTE, ${col}, CURTIME())`;
+
+function parseAvatarFromFaceData(rawFaceData) {
+  if (!rawFaceData) return null;
+  try {
+    const parsed = typeof rawFaceData === 'string' ? JSON.parse(rawFaceData) : rawFaceData;
+    return parsed && parsed.image ? parsed.image : null;
+  } catch {
+    return null;
+  }
+}
+
+function attachSnapshot(row, avatarByEmpId = null) {
   if (!row) return null;
   const snapshot = getAttendanceSnapshot(row.id);
-  let fallbackImg = null;
-  if (row.face_data) {
-    try {
-      const parsed = typeof row.face_data === 'string' ? JSON.parse(row.face_data) : row.face_data;
-      if (parsed && parsed.image) fallbackImg = parsed.image;
-    } catch {}
-  }
+  const fallbackImg = avatarByEmpId
+    ? avatarByEmpId.get(Number(row.employeeId)) || null
+    : parseAvatarFromFaceData(row.face_data);
 
   // Ưu tiên đọc từ cột MySQL anh_vao/anh_ra, sau đó fallback sang file JSON snapshot, cuối cùng fallback sang ảnh khuôn mặt hồ sơ
   const inImg = row.anh_vao || snapshot?.inImage || fallbackImg;
   const outImg = row.anh_ra || snapshot?.outImage || inImg;
   const snapshotImage = inImg || outImg || fallbackImg;
 
+  const { face_data, ...cleanRow } = row;
   return {
-    ...row,
+    ...cleanRow,
     avatar: fallbackImg,
     snapshotImage,
     inImage: inImg,
@@ -39,10 +56,11 @@ function buildAttendanceResult({
   employeeId = null,
   employeeName = '',
 }) {
-  if (imageBase64 && id) {
+  // Chỉ lưu snapshot mới khi thực sự ghi nhận lượt Vào hoặc lượt Ra hợp lệ, không ghi đè ảnh cũ khi quét lại
+  if (imageBase64 && id && (action === 'check_in' || action === 'check_out')) {
     saveAttendanceSnapshot(id, {
       imageBase64,
-      action: action === 'already_checked_in' || action === 'already_completed' ? 'check_in' : action,
+      action,
       shiftName,
       employeeId,
       employeeName,
@@ -60,34 +78,68 @@ function buildAttendanceResult({
   };
 }
 
+const SHIFT_NAME_SELECT = `
+  COALESCE(
+    (SELECT c.ten_ca FROM lich_lam_viec l JOIN ca_lam_viec c ON c.ma_ca = l.ma_ca WHERE l.ma_nhan_vien = a.ma_nhan_vien AND ${sqlDateCol('l.ngay_lam_viec')} = ${sqlDateCol('a.ngay')} LIMIT 1),
+    CASE 
+      WHEN (${sqlHour('a.gio_vao')} < 12 AND (a.gio_ra IS NULL OR ${sqlHour('a.gio_ra')} >= 14)) THEN 'Ca Hành chính (08:00 - 17:00)'
+      WHEN (${sqlHour('a.gio_vao')} < 12 AND ${sqlHour('a.gio_ra')} < 13) THEN 'Ca Sáng (08:00 - 12:00)'
+      WHEN ${sqlHour('a.gio_vao')} >= 18 THEN 'Ca Tối / Trực đêm (18:00 - 22:00)'
+      ELSE 'Ca Chiều (13:00 - 17:00)'
+    END
+  ) AS shiftName
+`;
+
 const Attendance = {
-  async findAll(filterEmployeeId = null) {
+  async findAll(filterEmployeeId = null, filterDepartmentId = null) {
     let sql = `
       SELECT a.ma_cham_cong AS id, a.ma_nhan_vien AS employeeId,
              e.ho_ten AS employeeName, e.ma_so AS employeeCode,
+             e.ma_phong_ban AS departmentId,
              d.ten_phong_ban AS department, e.chuc_vu AS position,
-             e.du_lieu_khuon_mat AS face_data,
-             DATE_FORMAT(a.ngay, '%Y-%m-%d') AS date,
+             ${sqlDateFmt('a.ngay')} AS date,
              a.gio_vao AS checkIn, a.gio_ra AS checkOut,
              a.trang_thai AS status, a.phuong_thuc AS method,
              a.anh_vao, a.anh_ra,
-             CASE 
-               WHEN HOUR(a.gio_vao) < 12 THEN 'Ca Sáng (08:00 - 11:30)'
-               ELSE 'Ca Chiều (13:30 - 17:00)'
-             END AS shiftName
+             ${SHIFT_NAME_SELECT}
       FROM cham_cong a
       JOIN nhan_vien e ON e.ma_nhan_vien = a.ma_nhan_vien
       LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
     `;
+    const conditions = [];
     const params = [];
+    let avatarSql = 'SELECT ma_nhan_vien, du_lieu_khuon_mat FROM nhan_vien WHERE du_lieu_khuon_mat IS NOT NULL';
+    const avatarParams = [];
+
     if (filterEmployeeId) {
-      sql += ' WHERE a.ma_nhan_vien = ?';
+      conditions.push('a.ma_nhan_vien = ?');
       params.push(filterEmployeeId);
+      avatarSql += ' AND ma_nhan_vien = ?';
+      avatarParams.push(filterEmployeeId);
+    }
+    if (filterDepartmentId) {
+      conditions.push('e.ma_phong_ban = ?');
+      params.push(filterDepartmentId);
+      avatarSql += ' AND ma_phong_ban = ?';
+      avatarParams.push(filterDepartmentId);
+    }
+    if (conditions.length > 0) {
+      sql += ' WHERE ' + conditions.join(' AND ');
     }
     sql += ' ORDER BY a.ngay DESC, a.gio_vao DESC';
 
-    const [rows] = await pool.query(sql, params);
-    return rows.map(attachSnapshot);
+    const [[rows], [avatarRows]] = await Promise.all([
+      pool.query(sql, params),
+      pool.query(avatarSql, avatarParams),
+    ]);
+
+    const avatarByEmpId = new Map();
+    for (const ar of avatarRows) {
+      const img = parseAvatarFromFaceData(ar.du_lieu_khuon_mat);
+      if (img) avatarByEmpId.set(Number(ar.ma_nhan_vien), img);
+    }
+
+    return rows.map((r) => attachSnapshot(r, avatarByEmpId));
   },
 
   async findById(id) {
@@ -96,14 +148,11 @@ const Attendance = {
               e.ho_ten AS employeeName, e.ma_so AS employeeCode,
               d.ten_phong_ban AS department, e.chuc_vu AS position,
               e.du_lieu_khuon_mat AS face_data,
-              DATE_FORMAT(a.ngay, '%Y-%m-%d') AS date,
+              ${sqlDateFmt('a.ngay')} AS date,
               a.gio_vao AS checkIn, a.gio_ra AS checkOut,
               a.trang_thai AS status, a.phuong_thuc AS method,
               a.anh_vao, a.anh_ra,
-              CASE 
-                WHEN HOUR(a.gio_vao) < 12 THEN 'Ca Sáng (08:00 - 11:30)'
-                ELSE 'Ca Chiều (13:30 - 17:00)'
-              END AS shiftName
+              ${SHIFT_NAME_SELECT}
        FROM cham_cong a
        JOIN nhan_vien e ON e.ma_nhan_vien = a.ma_nhan_vien
        LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
@@ -130,13 +179,129 @@ const Attendance = {
     const currentMinute = now.getMinutes();
     const currentTotalMin = currentHour * 60 + currentMinute;
 
+    // 0. Lấy lịch phân ca thực tế hôm nay của nhân viên từ bảng lich_lam_viec
+    const [scheduledTodayRows] = await pool.query(
+      `SELECT l.id, l.ma_ca AS shiftId, c.ten_ca AS shiftName,
+              ${sqlTimeHM('c.gio_bat_dau')} AS startTime,
+              ${sqlTimeHM('c.gio_ket_thuc')} AS endTime
+       FROM lich_lam_viec l
+       JOIN ca_lam_viec c ON c.ma_ca = l.ma_ca
+       WHERE l.ma_nhan_vien = ? AND ${sqlDateCol('l.ngay_lam_viec')} = ${SQL_CURDATE}
+       ORDER BY c.gio_bat_dau ASC`,
+      [employeeId]
+    );
+
+    const dayOfWeek = now.getDay(); // 0 = Chủ Nhật
+    if (dayOfWeek === 0) {
+      const [approvedOt] = await pool.query(
+        `SELECT ma_don FROM don_tang_ca 
+         WHERE ma_nhan_vien = ? AND ${sqlDateCol('ngay')} = ${SQL_CURDATE} AND trang_thai = 'da_duyet'`,
+        [employeeId]
+      );
+
+      if ((!scheduledTodayRows || scheduledTodayRows.length === 0) && (!approvedOt || approvedOt.length === 0)) {
+        const err = new Error(
+          'Hôm nay (Chủ Nhật) là ngày nghỉ theo quy định công ty. Bạn không có lịch phân ca làm việc hôm nay. Vui lòng liên hệ Quản lý nếu cần làm việc ngoài giờ / tăng ca!'
+        );
+        err.statusCode = 403;
+        err.isSundayRestDay = true;
+        throw err;
+      }
+    }
+
+    // Helper phân tích ca được phân công thực tế trong ngày (nếu có)
+    const parseTimeToMin = (tStr, fallbackMin) => {
+      if (!tStr || !tStr.includes(':')) return fallbackMin;
+      const [hh, mm] = tStr.split(':').map(Number);
+      return hh * 60 + (mm || 0);
+    };
+    const formatShiftLabel = (s) => {
+      if (!s || !s.shiftName) return null;
+      if (s.shiftName.includes('(')) return s.shiftName;
+      if (s.startTime && s.endTime) return `${s.shiftName} (${s.startTime} - ${s.endTime})`;
+      return s.shiftName;
+    };
+    const formatMinToHHMM = (totalMin) => {
+      const m = ((totalMin % 1440) + 1440) % 1440;
+      const hh = String(Math.floor(m / 60)).padStart(2, '0');
+      const mm = String(m % 60).padStart(2, '0');
+      return `${hh}:${mm}`;
+    };
+    // Chỉ mở cổng điểm danh vào ca trước giờ bắt đầu tối đa 60 phút (cho phép đúng giờ đến +15 phút)
+    const checkTooEarly = (shiftStartMin, shiftName) => {
+      const openMin = shiftStartMin - 60;
+      if (currentTotalMin < openMin) {
+        return buildAttendanceResult({
+          action: 'rejected',
+          message: `Chưa đến giờ mở điểm danh ${shiftName} (chỉ mở từ ${formatMinToHHMM(openMin)}, tức trước giờ vào ca tối đa 1 tiếng)!`,
+          shiftName,
+        });
+      }
+      return null;
+    };
+    const buildExistingResult = (rec, action, shiftName, message) =>
+      buildAttendanceResult({
+        id: rec.ma_cham_cong,
+        action,
+        message,
+        checkIn: rec.gio_vao,
+        checkOut: rec.gio_ra,
+        status: rec.trang_thai,
+        shiftName,
+        imageBase64,
+        employeeId,
+        employeeName,
+      });
+    const insertCheckIn = async (statusVal, shiftName, msgFn) => {
+      const [ins] = await pool.query(
+        `INSERT INTO cham_cong (ma_nhan_vien, ngay, gio_vao, trang_thai, phuong_thuc)
+         VALUES (?, ${SQL_CURDATE}, ${SQL_CURTIME}, ?, ?)`,
+        [employeeId, statusVal, method]
+      );
+      const [rec] = await pool.query('SELECT gio_vao FROM cham_cong WHERE ma_cham_cong = ?', [ins.insertId]);
+      const formattedIn = (rec[0]?.gio_vao || '').slice(0, 5);
+      const statusLabel = statusVal === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn';
+      return buildAttendanceResult({
+        id: ins.insertId,
+        action: 'check_in',
+        message: msgFn(formattedIn, statusLabel),
+        checkIn: rec[0]?.gio_vao,
+        checkOut: null,
+        status: statusVal,
+        shiftName,
+        imageBase64,
+        employeeId,
+        employeeName,
+      });
+    };
+    const updateCheckOut = async (rec, shiftName, msgFn) => {
+      await pool.query(`UPDATE cham_cong SET gio_ra = ${SQL_CURTIME} WHERE ma_cham_cong = ?`, [rec.ma_cham_cong]);
+      const [upd] = await pool.query('SELECT gio_ra FROM cham_cong WHERE ma_cham_cong = ?', [rec.ma_cham_cong]);
+      const formattedOut = (upd[0]?.gio_ra || '').slice(0, 5);
+      return buildAttendanceResult({
+        id: rec.ma_cham_cong,
+        action: 'check_out',
+        message: msgFn(formattedOut),
+        checkIn: rec.gio_vao,
+        checkOut: upd[0]?.gio_ra,
+        status: rec.trang_thai,
+        shiftName,
+        imageBase64,
+        employeeId,
+        employeeName,
+      });
+    };
+
+    const morningAssignedShift = (scheduledTodayRows || []).find((s) => parseTimeToMin(s.startTime, 480) < 12 * 60);
+    const afternoonAssignedShift = (scheduledTodayRows || []).find((s) => parseTimeToMin(s.startTime, 780) >= 12 * 60);
+
     // 1. Lấy danh sách các bản ghi chấm công trong ngày của nhân viên
     const [existingToday] = await pool.query(
       `SELECT ma_cham_cong, gio_vao, gio_ra, trang_thai,
-              TIMESTAMPDIFF(MINUTE, gio_vao, CURTIME()) AS diffMinutes,
-              HOUR(gio_vao) AS inHour
+              ${sqlDiffMinutesFromIn('gio_vao')} AS diffMinutes,
+              ${sqlHour('gio_vao')} AS inHour
        FROM cham_cong 
-       WHERE ma_nhan_vien = ? AND DATE_FORMAT(ngay, '%Y-%m-%d') = CURDATE() 
+       WHERE ma_nhan_vien = ? AND ${sqlDateCol('ngay')} = ${SQL_CURDATE} 
        ORDER BY ma_cham_cong ASC`,
       [employeeId]
     );
@@ -145,55 +310,47 @@ const Attendance = {
     const afternoonRecord = existingToday.find((r) => Number(r.inHour) >= 12);
 
     // =========================================================================
-    // XỬ LÝ 1: CA SÁNG - VÀO (morning_in)
+    // XỬ LÝ 1: CA SÁNG - VÀO (morning_in) [08:00 - 12:00, ân hạn 15 phút: <= 08:15 đúng giờ]
     // =========================================================================
     if (shiftMode === 'morning_in') {
-      const shiftName = 'Ca Sáng (08:00 - 11:30)';
-      const isLate = currentTotalMin > 8 * 60;
-      const statusMorning = isLate ? 'di_muon' : 'dung_gio';
+      const shiftName = 'Ca Sáng (08:00 - 12:00)';
 
-      if (morningRecord) {
+      const earlyMorning = checkTooEarly(8 * 60, shiftName);
+      if (earlyMorning) return earlyMorning;
+
+      // Nếu đã qua 12:00 trưa thì chặn không cho vào ca sáng nữa
+      if (currentTotalMin >= 12 * 60) {
         return buildAttendanceResult({
-          id: morningRecord.ma_cham_cong,
-          action: 'already_checked_in',
-          message: `Bạn đã điểm danh Vào Ca Sáng lúc ${(morningRecord.gio_vao || '').slice(0, 5)} (${morningRecord.trang_thai === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn'}).`,
-          checkIn: morningRecord.gio_vao,
-          checkOut: morningRecord.gio_ra,
-          status: morningRecord.trang_thai,
+          action: 'rejected',
+          message: 'Đã hết thời gian Ca Sáng (08:00 - 12:00). Vui lòng chuyển sang Ca Chiều (13:00 - 17:00) để điểm danh!',
           shiftName,
-          imageBase64,
-          employeeId,
-          employeeName,
         });
       }
 
-      const [ins] = await pool.query(
-        `INSERT INTO cham_cong (ma_nhan_vien, ngay, gio_vao, trang_thai, phuong_thuc)
-         VALUES (?, CURDATE(), CURTIME(), ?, ?)`,
-        [employeeId, statusMorning, method]
-      );
+      if (morningRecord) {
+        const formattedIn = (morningRecord.gio_vao || '').slice(0, 5);
+        const statusText = morningRecord.trang_thai === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn';
+        return buildExistingResult(
+          morningRecord,
+          'already_checked_in',
+          shiftName,
+          `Bạn đã điểm danh Vào Ca Sáng lúc ${formattedIn} (${statusText}) rồi! Sau 12:00 mới được phép quét ra ca sáng.`
+        );
+      }
 
-      const [rec] = await pool.query('SELECT gio_vao FROM cham_cong WHERE ma_cham_cong = ?', [ins.insertId]);
-      const formattedIn = (rec[0]?.gio_vao || '').slice(0, 5);
-      return buildAttendanceResult({
-        id: ins.insertId,
-        action: 'check_in',
-        message: `Vào Ca Sáng thành công lúc ${formattedIn} (${statusMorning === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn'}). Chúc bạn buổi sáng làm việc hiệu quả!`,
-        checkIn: rec[0]?.gio_vao,
-        checkOut: null,
-        status: statusMorning,
+      const statusMorning = currentTotalMin > 8 * 60 + 15 ? 'di_muon' : 'dung_gio';
+      return insertCheckIn(
+        statusMorning,
         shiftName,
-        imageBase64,
-        employeeId,
-        employeeName,
-      });
+        (formattedIn, statusLabel) => `Vào Ca Sáng thành công lúc ${formattedIn} (${statusLabel}). Chúc bạn làm việc hiệu quả!`
+      );
     }
 
     // =========================================================================
-    // XỬ LÝ 2: CA SÁNG - RA NGHỈ TRƯA (morning_out)
+    // XỬ LÝ 2: CA SÁNG - RA NGHỈ TRƯA (morning_out) [từ 12:00]
     // =========================================================================
     if (shiftMode === 'morning_out') {
-      const shiftName = 'Ca Sáng (08:00 - 11:30)';
+      const shiftName = 'Ca Sáng (08:00 - 12:00)';
       if (!morningRecord) {
         return buildAttendanceResult({
           action: 'not_checked_in_yet',
@@ -202,73 +359,61 @@ const Attendance = {
         });
       }
 
-      await pool.query('UPDATE cham_cong SET gio_ra = CURTIME() WHERE ma_cham_cong = ?', [morningRecord.ma_cham_cong]);
-      const [upd] = await pool.query('SELECT gio_ra FROM cham_cong WHERE ma_cham_cong = ?', [morningRecord.ma_cham_cong]);
-      const formattedOut = (upd[0]?.gio_ra || '').slice(0, 5);
-      return buildAttendanceResult({
-        id: morningRecord.ma_cham_cong,
-        action: 'check_out',
-        message: `Ghi nhận Ra Ca Sáng (nghỉ trưa) thành công lúc ${formattedOut}. Ca chiều bắt đầu lúc 13:30!`,
-        checkIn: morningRecord.gio_vao,
-        checkOut: upd[0]?.gio_ra,
-        status: morningRecord.trang_thai,
+      if (morningRecord.gio_ra) {
+        const formattedOut = (morningRecord.gio_ra || '').slice(0, 5);
+        return buildExistingResult(
+          morningRecord,
+          'already_completed',
+          shiftName,
+          `Bạn đã ghi nhận Ra Ca Sáng lúc ${formattedOut} rồi! Ca Chiều bắt đầu lúc 13:00.`
+        );
+      }
+
+      return updateCheckOut(
+        morningRecord,
         shiftName,
-        imageBase64,
-        employeeId,
-        employeeName,
-      });
+        (formattedOut) => `Ghi nhận Ra Ca Sáng thành công lúc ${formattedOut}. Ca Chiều bắt đầu lúc 13:00!`
+      );
     }
 
     // =========================================================================
-    // XỬ LÝ 3: CA CHIỀU - VÀO (afternoon_in)
+    // XỬ LÝ 3: CA CHIỀU - VÀO (afternoon_in) [13:00 - 17:00, ân hạn 15 phút: <= 13:15 đúng giờ]
     // =========================================================================
     if (shiftMode === 'afternoon_in') {
-      const shiftName = 'Ca Chiều (13:30 - 17:00)';
-      const isLateAfternoon = currentTotalMin > 13 * 60 + 30;
-      const statusAfternoon = isLateAfternoon ? 'di_muon' : 'dung_gio';
+      const shiftName = 'Ca Chiều (13:00 - 17:00)';
 
-      if (afternoonRecord) {
+      if (currentTotalMin < 12 * 60) {
         return buildAttendanceResult({
-          id: afternoonRecord.ma_cham_cong,
-          action: 'already_checked_in',
-          message: `Bạn đã điểm danh Vào Ca Chiều lúc ${(afternoonRecord.gio_vao || '').slice(0, 5)} (${afternoonRecord.trang_thai === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn'}).`,
-          checkIn: afternoonRecord.gio_vao,
-          checkOut: afternoonRecord.gio_ra,
-          status: afternoonRecord.trang_thai,
+          action: 'rejected',
+          message: 'Hiện tại đang trong thời gian Ca Sáng (08:00 - 12:00). Ca Chiều bắt đầu từ 13:00 (mở điểm danh từ 12:00)!',
           shiftName,
-          imageBase64,
-          employeeId,
-          employeeName,
         });
       }
 
-      const [ins] = await pool.query(
-        `INSERT INTO cham_cong (ma_nhan_vien, ngay, gio_vao, trang_thai, phuong_thuc)
-         VALUES (?, CURDATE(), CURTIME(), ?, ?)`,
-        [employeeId, statusAfternoon, method]
-      );
+      if (afternoonRecord) {
+        const formattedIn = (afternoonRecord.gio_vao || '').slice(0, 5);
+        const statusText = afternoonRecord.trang_thai === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn';
+        return buildExistingResult(
+          afternoonRecord,
+          'already_checked_in',
+          shiftName,
+          `Bạn đã điểm danh Vào Ca Chiều lúc ${formattedIn} (${statusText}) rồi! Sau 17:00 mới được phép quét ra ca chiều.`
+        );
+      }
 
-      const [rec] = await pool.query('SELECT gio_vao FROM cham_cong WHERE ma_cham_cong = ?', [ins.insertId]);
-      const formattedIn = (rec[0]?.gio_vao || '').slice(0, 5);
-      return buildAttendanceResult({
-        id: ins.insertId,
-        action: 'check_in',
-        message: `Vào Ca Chiều thành công lúc ${formattedIn} (${statusAfternoon === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn'}). Chúc bạn buổi chiều làm việc hiệu quả!`,
-        checkIn: rec[0]?.gio_vao,
-        checkOut: null,
-        status: statusAfternoon,
+      const statusAfternoon = currentTotalMin > 13 * 60 + 15 ? 'di_muon' : 'dung_gio';
+      return insertCheckIn(
+        statusAfternoon,
         shiftName,
-        imageBase64,
-        employeeId,
-        employeeName,
-      });
+        (formattedIn, statusLabel) => `Vào Ca Chiều thành công lúc ${formattedIn} (${statusLabel}). Chúc bạn làm việc hiệu quả!`
+      );
     }
 
     // =========================================================================
     // XỬ LÝ 4: CA CHIỀU - RA TAN SỞ (afternoon_out)
     // =========================================================================
     if (shiftMode === 'afternoon_out') {
-      const shiftName = 'Ca Chiều (13:30 - 17:00)';
+      const shiftName = 'Ca Chiều (13:00 - 17:00)';
       if (!afternoonRecord) {
         return buildAttendanceResult({
           action: 'not_checked_in_yet',
@@ -277,196 +422,222 @@ const Attendance = {
         });
       }
 
-      await pool.query('UPDATE cham_cong SET gio_ra = CURTIME() WHERE ma_cham_cong = ?', [afternoonRecord.ma_cham_cong]);
-      const [upd] = await pool.query('SELECT gio_ra FROM cham_cong WHERE ma_cham_cong = ?', [afternoonRecord.ma_cham_cong]);
-      const formattedOut = (upd[0]?.gio_ra || '').slice(0, 5);
-      return buildAttendanceResult({
-        id: afternoonRecord.ma_cham_cong,
-        action: 'check_out',
-        message: `Ghi nhận Ra Ca Chiều (tan sở) thành công lúc ${formattedOut}. Tạm biệt và hẹn gặp lại!`,
-        checkIn: afternoonRecord.gio_vao,
-        checkOut: upd[0]?.gio_ra,
-        status: afternoonRecord.trang_thai,
+      if (afternoonRecord.gio_ra) {
+        const formattedOut = (afternoonRecord.gio_ra || '').slice(0, 5);
+        return buildExistingResult(
+          afternoonRecord,
+          'already_completed',
+          shiftName,
+          `Bạn đã ghi nhận Ra Ca Chiều lúc ${formattedOut} rồi! Tạm biệt và hẹn gặp lại!`
+        );
+      }
+
+      return updateCheckOut(
+        afternoonRecord,
         shiftName,
-        imageBase64,
-        employeeId,
-        employeeName,
-      });
+        (formattedOut) => `Ghi nhận Ra Ca Chiều (tan sở) thành công lúc ${formattedOut}. Tạm biệt và hẹn gặp lại!`
+      );
     }
 
     // =========================================================================
-    // XỬ LÝ 5: CHẾ ĐỘ TỰ ĐỘNG THEO THỜI GIAN THỰC (shiftMode === 'auto')
+    // XỬ LÝ 5: CHẾ ĐỘ TỰ ĐỘNG THEO THỜI GIAN THỰC & LỊCH PHÂN CA (shiftMode === 'auto')
     // =========================================================================
-    const isAfternoon = currentTotalMin >= 12 * 60; // từ 12:00 trở đi là chiều
+    const isAfternoon = currentTotalMin >= 12 * 60; // từ 12:00 trở đi
 
     if (isAfternoon) {
-      const shiftName = 'Ca Chiều (13:30 - 17:00)';
-      const isLateAfternoon = currentTotalMin > 13 * 60 + 30;
-      const statusAfternoon = isLateAfternoon ? 'di_muon' : 'dung_gio';
+      // Nếu nhân viên hôm nay CHỈ được phân Ca Sáng (ví dụ Chủ Nhật làm Ca Sáng 08:00 - 12:00)
+      const isOnlyMorningScheduled = Boolean(morningAssignedShift && !afternoonAssignedShift && parseTimeToMin(morningAssignedShift.endTime, 1020) <= 13 * 60);
+      const fullDayOrMorningLabel = formatShiftLabel(morningAssignedShift) || 'Ca Hành chính (08:00 - 17:00)';
+      const morningShiftEndMin = morningAssignedShift ? parseTimeToMin(morningAssignedShift.endTime, 17 * 60) : 17 * 60;
 
-      // Nếu chưa có lượt vào chiều
+      // Trường hợp 1a: Nhân viên chỉ có lịch Ca Sáng (kết thúc 12:00) và quét ra sau 12:00
+      if (isOnlyMorningScheduled && morningRecord && !morningRecord.gio_ra) {
+        return updateCheckOut(
+          morningRecord,
+          fullDayOrMorningLabel,
+          (formattedOut) => `Ghi nhận Ra ${fullDayOrMorningLabel} thành công lúc ${formattedOut}. Tạm biệt và hẹn gặp lại!`
+        );
+      }
+
+      if (isOnlyMorningScheduled && morningRecord && morningRecord.gio_ra) {
+        const formattedIn = (morningRecord.gio_vao || '').slice(0, 5);
+        const formattedOut = (morningRecord.gio_ra || '').slice(0, 5);
+        return buildExistingResult(
+          morningRecord,
+          'already_completed',
+          fullDayOrMorningLabel,
+          `Hôm nay bạn đã hoàn thành điểm danh ${fullDayOrMorningLabel} (Vào: ${formattedIn} - Ra: ${formattedOut}).`
+        );
+      }
+
+      // Trường hợp 1b: Nhân viên làm Ca Hành chính (đã có lượt vào sáng morningRecord và chưa có giờ ra)
+      if (morningRecord && !morningRecord.gio_ra && (actionType === 'check_out' || currentTotalMin >= Math.max(12 * 60, morningShiftEndMin - 60))) {
+        const isEarly = currentTotalMin < morningShiftEndMin;
+        const earlyMins = isEarly ? morningShiftEndMin - currentTotalMin : 0;
+        const earlyNote = isEarly ? ` (Về sớm ${earlyMins} phút)` : ' (Đúng giờ)';
+        return updateCheckOut(
+          morningRecord,
+          fullDayOrMorningLabel,
+          (formattedOut) => `Ghi nhận Ra ${fullDayOrMorningLabel} (tan sở) thành công lúc ${formattedOut}${earlyNote}. Tạm biệt và hẹn gặp lại!`
+        );
+      }
+
+      // Đã có đủ cả giờ vào và giờ ra Ca Hành chính hôm nay
+      if (morningRecord && morningRecord.gio_ra && actionType !== 'check_in' && !afternoonRecord && currentTotalMin >= 16 * 60) {
+        const formattedIn = (morningRecord.gio_vao || '').slice(0, 5);
+        const formattedOut = (morningRecord.gio_ra || '').slice(0, 5);
+        return buildExistingResult(
+          morningRecord,
+          'already_completed',
+          fullDayOrMorningLabel,
+          `Hôm nay bạn đã hoàn thành điểm danh ${fullDayOrMorningLabel} (Vào: ${formattedIn} - Ra: ${formattedOut}).`
+        );
+      }
+
+      const shiftName = formatShiftLabel(afternoonAssignedShift) || 'Ca Chiều (13:00 - 17:00)';
+      const aftStartMin = afternoonAssignedShift ? parseTimeToMin(afternoonAssignedShift.startTime, 13 * 60) : 13 * 60;
+      const aftEndMin = afternoonAssignedShift ? parseTimeToMin(afternoonAssignedShift.endTime, 17 * 60) : 17 * 60;
+      const aftEndStr = afternoonAssignedShift?.endTime || '17:00';
+      const statusAfternoon = currentTotalMin > aftStartMin + 15 ? 'di_muon' : 'dung_gio';
+
+      // 1. Chưa có lượt vào chiều
       if (!afternoonRecord) {
         if (actionType === 'check_out') {
           return buildAttendanceResult({
             action: 'not_checked_in_yet',
-            message: 'Bạn chưa có lượt Chấm công Vào Ca Chiều hôm nay nên không thể ghi nhận Giờ Ra!',
+            message: `Bạn chưa có lượt Chấm công Vào ${shiftName} hôm nay nên không thể ghi nhận Giờ Ra!`,
             shiftName,
           });
         }
 
-        const [insertRes] = await pool.query(
-          `INSERT INTO cham_cong (ma_nhan_vien, ngay, gio_vao, trang_thai, phuong_thuc)
-           VALUES (?, CURDATE(), CURTIME(), ?, ?)`,
-          [employeeId, statusAfternoon, method]
+        const earlyAft = checkTooEarly(aftStartMin, shiftName);
+        if (earlyAft) return earlyAft;
+
+        return insertCheckIn(
+          statusAfternoon,
+          shiftName,
+          (formattedIn, statusLabel) => `Ghi nhận Vào ${shiftName} thành công lúc ${formattedIn} (${statusLabel}).`
         );
-
-        const [created] = await pool.query('SELECT gio_vao FROM cham_cong WHERE ma_cham_cong = ?', [insertRes.insertId]);
-        const formattedIn = (created[0]?.gio_vao || '').slice(0, 5);
-        return buildAttendanceResult({
-          id: insertRes.insertId,
-          action: 'check_in',
-          message: `Ghi nhận Vào Ca Chiều thành công lúc ${formattedIn} (${statusAfternoon === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn'}).`,
-          checkIn: created[0]?.gio_vao,
-          checkOut: null,
-          status: statusAfternoon,
-          shiftName,
-          imageBase64,
-          employeeId,
-          employeeName,
-        });
       }
 
-      // Đã có giờ vào chiều nhưng chưa có giờ ra -> ghi nhận giờ ra
-      if (!afternoonRecord.gio_ra || actionType === 'check_out') {
-        const diffMin = afternoonRecord.diffMinutes != null ? Number(afternoonRecord.diffMinutes) : 0;
-        if (actionType !== 'check_out' && diffMin < 5) {
-          return buildAttendanceResult({
-            id: afternoonRecord.ma_cham_cong,
-            action: 'already_checked_in',
-            message: `Bạn vừa điểm danh vào ca chiều lúc ${(afternoonRecord.gio_vao || '').slice(0, 5)} rồi! Vui lòng không quét trùng liên tiếp.`,
-            checkIn: afternoonRecord.gio_vao,
-            checkOut: null,
-            status: afternoonRecord.trang_thai,
-            shiftName,
-            imageBase64,
-            employeeId,
-            employeeName,
-          });
-        }
+      // 2. Đã có giờ vào chiều
+      const formattedIn = (afternoonRecord.gio_vao || '').slice(0, 5);
+      const statusText = afternoonRecord.trang_thai === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn';
 
-        await pool.query('UPDATE cham_cong SET gio_ra = CURTIME() WHERE ma_cham_cong = ?', [afternoonRecord.ma_cham_cong]);
-        const [updated] = await pool.query('SELECT gio_ra FROM cham_cong WHERE ma_cham_cong = ?', [afternoonRecord.ma_cham_cong]);
-        const formattedOut = (updated[0]?.gio_ra || '').slice(0, 5);
-        return buildAttendanceResult({
-          id: afternoonRecord.ma_cham_cong,
-          action: 'check_out',
-          message: `Ghi nhận Ra về Ca Chiều thành công lúc ${formattedOut}. Tạm biệt và hẹn gặp lại!`,
-          checkIn: afternoonRecord.gio_vao,
-          checkOut: updated[0]?.gio_ra,
-          status: afternoonRecord.trang_thai,
+      if (afternoonRecord.gio_ra && actionType !== 'check_out') {
+        return buildExistingResult(
+          afternoonRecord,
+          'already_completed',
           shiftName,
-          imageBase64,
-          employeeId,
-          employeeName,
-        });
+          `Hôm nay bạn đã hoàn thành điểm danh ${shiftName} (Vào: ${formattedIn} - Ra: ${(afternoonRecord.gio_ra || '').slice(0, 5)}).`
+        );
       }
 
-      return buildAttendanceResult({
-        id: afternoonRecord.ma_cham_cong,
-        action: 'already_completed',
-        message: `Hôm nay bạn đã hoàn thành điểm danh Ca Chiều (Vào: ${(afternoonRecord.gio_vao || '').slice(0, 5)} - Ra: ${(afternoonRecord.gio_ra || '').slice(0, 5)}).`,
-        checkIn: afternoonRecord.gio_vao,
-        checkOut: afternoonRecord.gio_ra,
-        status: afternoonRecord.trang_thai,
+      if (actionType === 'check_out' || currentTotalMin >= aftEndMin) {
+        return updateCheckOut(
+          afternoonRecord,
+          shiftName,
+          (formattedOut) => `Ghi nhận Ra ${shiftName} (tan sở) thành công lúc ${formattedOut}. Tạm biệt và hẹn gặp lại!`
+        );
+      }
+
+      return buildExistingResult(
+        afternoonRecord,
+        'already_checked_in',
         shiftName,
-        imageBase64,
-        employeeId,
-        employeeName,
-      });
+        `Bạn đã điểm danh Vào ${shiftName} lúc ${formattedIn} (${statusText}) rồi! Từ ${aftEndStr} mới cần quét ra ca.`
+      );
     }
 
-    // Buổi sáng tự động
-    const shiftName = 'Ca Sáng (08:00 - 11:30)';
-    const isLateMorning = currentTotalMin > 8 * 60;
-    const statusMorning = isLateMorning ? 'di_muon' : 'dung_gio';
+    // =========================================================================
+    // BUỔI SÁNG TỰ ĐỘNG (currentTotalMin < 12 * 60) — KHỚP CHÍNH XÁC CA ĐƯỢC PHÂN LỊCH
+    // =========================================================================
+    const shiftName = formatShiftLabel(morningAssignedShift) || 'Ca Hành chính (08:00 - 17:00)';
+    const morningStartMin = morningAssignedShift ? parseTimeToMin(morningAssignedShift.startTime, 8 * 60) : 8 * 60;
+    const morningEndMin = morningAssignedShift ? parseTimeToMin(morningAssignedShift.endTime, 17 * 60) : 17 * 60;
+    const morningEndStr = morningAssignedShift?.endTime || '17:00';
+    const statusMorning = currentTotalMin > morningStartMin + 15 ? 'di_muon' : 'dung_gio';
 
+    // 1. Chưa có lượt vào sáng
     if (!morningRecord) {
       if (actionType === 'check_out') {
         return buildAttendanceResult({
           action: 'not_checked_in_yet',
-          message: 'Bạn chưa có lượt Chấm công Vào Ca Sáng hôm nay nên không thể ghi nhận Giờ Ra!',
+          message: `Bạn chưa có lượt Chấm công Vào ${shiftName} hôm nay nên không thể ghi nhận Giờ Ra!`,
           shiftName,
         });
       }
 
-      const [insertRes] = await pool.query(
-        `INSERT INTO cham_cong (ma_nhan_vien, ngay, gio_vao, trang_thai, phuong_thuc)
-         VALUES (?, CURDATE(), CURTIME(), ?, ?)`,
-        [employeeId, statusMorning, method]
+      const earlyAutoMorning = checkTooEarly(morningStartMin, shiftName);
+      if (earlyAutoMorning) return earlyAutoMorning;
+
+      return insertCheckIn(
+        statusMorning,
+        shiftName,
+        (formattedIn, statusLabel) => `Check-in Vào ${shiftName} thành công lúc ${formattedIn} (${statusLabel}). Chúc bạn làm việc hiệu quả!`
       );
-
-      const [created] = await pool.query('SELECT gio_vao FROM cham_cong WHERE ma_cham_cong = ?', [insertRes.insertId]);
-      const formattedIn = (created[0]?.gio_vao || '').slice(0, 5);
-      return buildAttendanceResult({
-        id: insertRes.insertId,
-        action: 'check_in',
-        message: `Check-in Ca Sáng thành công lúc ${formattedIn} (${statusMorning === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn'}).`,
-        checkIn: created[0]?.gio_vao,
-        checkOut: null,
-        status: statusMorning,
-        shiftName,
-        imageBase64,
-        employeeId,
-        employeeName,
-      });
     }
 
-    if (!morningRecord.gio_ra || actionType === 'check_out') {
-      const diffMin = morningRecord.diffMinutes != null ? Number(morningRecord.diffMinutes) : 0;
-      if (actionType !== 'check_out' && diffMin < 5) {
-        return buildAttendanceResult({
-          id: morningRecord.ma_cham_cong,
-          action: 'already_checked_in',
-          message: `Bạn vừa điểm danh vào ca sáng lúc ${(morningRecord.gio_vao || '').slice(0, 5)} rồi! Vui lòng không quét trùng liên tiếp.`,
-          checkIn: morningRecord.gio_vao,
-          checkOut: null,
-          status: morningRecord.trang_thai,
-          shiftName,
-          imageBase64,
-          employeeId,
-          employeeName,
-        });
-      }
+    // 2. Đã có giờ vào sáng
+    const formattedIn = (morningRecord.gio_vao || '').slice(0, 5);
+    const statusText = morningRecord.trang_thai === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn';
 
-      await pool.query('UPDATE cham_cong SET gio_ra = CURTIME() WHERE ma_cham_cong = ?', [morningRecord.ma_cham_cong]);
-      const [updated] = await pool.query('SELECT gio_ra FROM cham_cong WHERE ma_cham_cong = ?', [morningRecord.ma_cham_cong]);
-      const formattedOut = (updated[0]?.gio_ra || '').slice(0, 5);
-      return buildAttendanceResult({
-        id: morningRecord.ma_cham_cong,
-        action: 'check_out',
-        message: `Ghi nhận Giờ Ra nghỉ trưa Ca Sáng thành công lúc ${formattedOut}. Ca chiều bắt đầu lúc 13:30!`,
-        checkIn: morningRecord.gio_vao,
-        checkOut: updated[0]?.gio_ra,
-        status: morningRecord.trang_thai,
+    if (morningRecord.gio_ra && actionType !== 'check_out') {
+      return buildExistingResult(
+        morningRecord,
+        'already_completed',
         shiftName,
-        imageBase64,
-        employeeId,
-        employeeName,
-      });
+        `Bạn đã hoàn thành điểm danh ${shiftName} (Vào: ${formattedIn} - Ra: ${(morningRecord.gio_ra || '').slice(0, 5)}).`
+      );
     }
 
-    return buildAttendanceResult({
-      id: morningRecord.ma_cham_cong,
-      action: 'already_completed',
-      message: `Bạn đã điểm danh Ca Sáng (Vào: ${(morningRecord.gio_vao || '').slice(0, 5)} - Ra: ${(morningRecord.gio_ra || '').slice(0, 5)}). Ca chiều bắt đầu lúc 13:30!`,
-      checkIn: morningRecord.gio_vao,
-      checkOut: morningRecord.gio_ra,
-      status: morningRecord.trang_thai,
+    if (actionType === 'check_out' || currentTotalMin >= morningEndMin) {
+      return updateCheckOut(
+        morningRecord,
+        shiftName,
+        (formattedOut) => `Ghi nhận Giờ Ra ${shiftName} thành công lúc ${formattedOut}.`
+      );
+    }
+
+    const checkoutHint = morningEndMin <= 13 * 60
+      ? `Từ ${morningEndStr} mới cần quét ra ca.`
+      : `Buổi chiều từ ${morningEndStr} mới cần quét ra về.`;
+
+    return buildExistingResult(
+      morningRecord,
+      'already_checked_in',
       shiftName,
-      imageBase64,
-      employeeId,
-      employeeName,
-    });  },
+      `Bạn đã điểm danh Vào ${shiftName} lúc ${formattedIn} (${statusText}) rồi! ${checkoutHint}`
+    );
+  },
+
+  // Phương thức Chấm công bù / Điều chỉnh thủ công (Dành cho Admin / HR khi mất điện, mạng hoặc sự cố)
+  async createManual({ employeeId, date, checkIn, checkOut, status = 'dung_gio', method = 'thu_cong' }) {
+    const [existing] = await pool.query(
+      `SELECT ma_cham_cong FROM cham_cong WHERE ma_nhan_vien = ? AND DATE(ngay) = DATE(?) ORDER BY ma_cham_cong ASC LIMIT 1`,
+      [employeeId, date]
+    );
+    if (existing.length > 0) {
+      const existingId = existing[0].ma_cham_cong;
+      await pool.query(
+        `UPDATE cham_cong
+         SET gio_vao = COALESCE(?, gio_vao),
+             gio_ra = COALESCE(?, gio_ra),
+             trang_thai = ?,
+             phuong_thuc = ?
+         WHERE ma_cham_cong = ?`,
+        [checkIn || null, checkOut || null, status, method, existingId]
+      );
+      return { id: existingId, employeeId, date, checkIn, checkOut, status, method, updated: true };
+    }
+
+    const [result] = await pool.query(
+      `INSERT INTO cham_cong (ma_nhan_vien, ngay, gio_vao, gio_ra, trang_thai, phuong_thuc)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [employeeId, date, checkIn || null, checkOut || null, status, method]
+    );
+    return this.findById(result.insertId);
+  },
 };
 
 module.exports = Attendance;

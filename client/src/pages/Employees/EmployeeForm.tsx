@@ -22,8 +22,10 @@ import {
 import Button from '../../components/Button/Button';
 import OnboardingEmailModal from '../../components/OnboardingEmailModal/OnboardingEmailModal';
 import { Department, EmployeeStatus, UserRole } from '../../types';
+import { STANDARD_POSITIONS } from '../../constants/jobPositions';
 import EmployeeCvSection from './EmployeeCvSection';
 import EmployeeAccountSection from './EmployeeAccountSection';
+import { useAuthStore } from '../../store/authStore';
 
 interface UnlinkedAccount {
   id: number;
@@ -103,7 +105,7 @@ const initialForm: FormState = {
   linkAccountId: '',
   newAccountEmail: '',
   newAccountRole: 'employee',
-  newAccountPassword: 'VisionHR@2026',
+  newAccountPassword: generateRandomPassword(),
   currentAccountRole: 'employee',
   currentAccountPassword: '',
 };
@@ -119,7 +121,10 @@ export default function EmployeeForm() {
   const [errorMsg, setErrorMsg] = useState('');
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [createdEmpData, setCreatedEmpData] = useState<any | null>(null);
+  const [isCustomPosition, setIsCustomPosition] = useState(false);
   const navigate = useNavigate();
+  const currentUser = useAuthStore((s) => s.user);
+  const isManagerRole = currentUser?.role === 'manager';
 
   useEffect(() => {
     getDepartments().then(setDepartments).catch(() => {});
@@ -154,24 +159,34 @@ export default function EmployeeForm() {
             linkAccountId: '',
             newAccountEmail: emp.email || '',
             newAccountRole: 'employee',
-            newAccountPassword: 'VisionHR@2026',
+            newAccountPassword: generateRandomPassword(),
             currentAccountRole: (emp.accountRole as UserRole) || 'employee',
             currentAccountPassword: '',
           });
+          if (emp.position && !STANDARD_POSITIONS.includes(emp.position as any)) {
+            setIsCustomPosition(true);
+          }
         })
         .catch(() => navigate('/employees'))
         .finally(() => setLoading(false));
     } else {
       // Khi thêm mới: Tự động lấy mã nhân viên tăng dần tiếp theo từ database
+      if (isManagerRole && currentUser?.departmentId) {
+        setForm((prev) => ({ ...prev, departmentId: currentUser.departmentId! }));
+      }
       getNextEmployeeCode()
         .then((res) => {
           if (res?.nextCode) {
-            setForm((prev) => ({ ...prev, code: res.nextCode }));
+            setForm((prev) => ({
+              ...prev,
+              code: res.nextCode,
+              departmentId: isManagerRole && currentUser?.departmentId ? currentUser.departmentId : prev.departmentId,
+            }));
           }
         })
         .catch(() => {});
     }
-  }, [id, isEdit, navigate]);
+  }, [id, isEdit, navigate, isManagerRole, currentUser?.departmentId]);
 
   const handleChange = (field: keyof FormState) => (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
@@ -241,13 +256,12 @@ export default function EmployeeForm() {
         navigate('/employees');
       } else {
         const res = await createEmployee(form);
-        setCreatedEmpData(res);
         if (res?.emailDelivery?.success) {
-          alert(`Thêm nhân viên "${form.name}" thành công! Đã tự động gửi email cấp tài khoản đến ${form.newAccountEmail || form.email}!`);
+          alert(`Thêm nhân viên "${form.name}" thành công!\nHệ thống đã tự động gửi email thông tin tài khoản đến: ${form.newAccountEmail || form.email}`);
         } else {
           alert(`Thêm nhân viên "${form.name}" (${res?.code || form.code || ''}) thành công!`);
         }
-        setShowEmailModal(true);
+        navigate('/employees');
       }
     } catch (err: any) {
       setErrorMsg(err?.response?.data?.message || 'Có lỗi xảy ra khi lưu thông tin.');
@@ -422,7 +436,15 @@ export default function EmployeeForm() {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div>
               <label style={labelStyle}>Phòng ban</label>
-              <select style={inputStyle} value={form.departmentId} onChange={handleChange('departmentId')}>
+              <select
+                style={{
+                  ...inputStyle,
+                  background: isManagerRole && currentUser?.departmentId ? '#f1f5f9' : '#ffffff',
+                }}
+                value={form.departmentId}
+                onChange={handleChange('departmentId')}
+                disabled={Boolean(isManagerRole && currentUser?.departmentId)}
+              >
                 <option value="">-- Chọn phòng ban --</option>
                 {departments.map((d) => (
                   <option key={d.id} value={d.id}>
@@ -433,12 +455,38 @@ export default function EmployeeForm() {
             </div>
             <div>
               <label style={labelStyle}>Chức vụ</label>
-              <input
+              <select
                 style={inputStyle}
-                placeholder="Kỹ sư phần mềm, Chuyên viên HR..."
-                value={form.position}
-                onChange={handleChange('position')}
-              />
+                value={isCustomPosition ? '__custom__' : (form.position || '')}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '__custom__') {
+                    setIsCustomPosition(true);
+                    setForm((prev) => ({ ...prev, position: '' }));
+                  } else {
+                    setIsCustomPosition(false);
+                    setForm((prev) => ({ ...prev, position: val }));
+                  }
+                }}
+              >
+                <option value="">-- Chọn chức vụ --</option>
+                {STANDARD_POSITIONS.map((pos) => (
+                  <option key={pos} value={pos}>
+                    {pos}
+                  </option>
+                ))}
+                <option value="__custom__">Khác (Tự nhập chức danh)...</option>
+              </select>
+
+              {isCustomPosition && (
+                <input
+                  style={{ ...inputStyle, marginTop: 8 }}
+                  placeholder="Nhập tên chức vụ cụ thể..."
+                  value={form.position}
+                  onChange={handleChange('position')}
+                  autoFocus
+                />
+              )}
             </div>
           </div>
 
@@ -595,7 +643,7 @@ export default function EmployeeForm() {
         accountEmail: form.accountAction === 'create' ? form.newAccountEmail : form.email,
         accountRole: form.accountAction === 'create' ? form.newAccountRole : form.accountRole || 'employee',
       }}
-      tempPassword={form.newAccountPassword || 'VisionHR@2026'}
+      tempPassword={form.newAccountPassword || generateRandomPassword()}
     />
   </>
   );

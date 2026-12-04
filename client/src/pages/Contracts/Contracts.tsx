@@ -12,6 +12,7 @@ import {
   FileCheck2,
   Printer,
   Info,
+  Award,
 } from 'lucide-react';
 import {
   Contract,
@@ -29,7 +30,7 @@ import { getEmployees, getDepartments } from '../../services/employeeApi';
 import { useAuthStore } from '../../store/authStore';
 import { Employee, Department } from '../../types';
 import Button from '../../components/Button/Button';
-import { formatVND } from '../../utils/formatters';
+import { formatVND, formatDisplayDate } from '../../utils/formatters';
 import ContractFormModal from './ContractFormModal';
 import ContractRenewModal from './ContractRenewModal';
 import ContractDetailModal from './ContractDetailModal';
@@ -69,7 +70,8 @@ const emptyForm = {
 export default function Contracts() {
   const user = useAuthStore((s) => s.user);
   const role = user?.role || 'employee';
-  const isHRorAdmin = role === 'admin' || role === 'hr';
+  const isHRDept = Boolean(user?.departmentName && user.departmentName.toLowerCase().includes('nhân sự'));
+  const isHRorAdmin = role === 'admin' || role === 'hr' || (role === 'manager' && isHRDept);
 
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [stats, setStats] = useState<ContractStats | null>(null);
@@ -259,6 +261,12 @@ export default function Contracts() {
     const nextExpireDate = new Date(nextEffective);
     nextExpireDate.setFullYear(nextExpireDate.getFullYear() + 1);
 
+    const isProbation = c.contractType === 'thu_viec';
+    const nextSalary = isProbation && Number(c.baseSalary) ? String(Math.round(Number(c.baseSalary) / 0.85)) : String(c.baseSalary);
+    const defaultNote = isProbation
+      ? 'Đánh giá thử việc đạt yêu cầu -> Xét duyệt lên nhân viên chính thức, ký HĐ xác định thời hạn 01 năm.'
+      : 'Thành tích tốt, hoàn thành xuất sắc nhiệm vụ -> Ký gia hạn hợp đồng thêm 01 năm.';
+
     try {
       const { nextCode } = await getNextContractCode('xac_dinh_thoi_han');
       setRenewForm({
@@ -266,8 +274,8 @@ export default function Contracts() {
         newContractType: 'xac_dinh_thoi_han',
         newEffectiveDate: nextEffective,
         newExpireDate: nextExpireDate.toISOString().split('T')[0],
-        newBaseSalary: String(c.baseSalary),
-        note: `Gia hạn tiếp nối từ hợp đồng ${c.contractCode}`,
+        newBaseSalary: nextSalary,
+        note: defaultNote,
       });
     } catch {
       setRenewForm({
@@ -275,8 +283,8 @@ export default function Contracts() {
         newContractType: 'xac_dinh_thoi_han',
         newEffectiveDate: nextEffective,
         newExpireDate: nextExpireDate.toISOString().split('T')[0],
-        newBaseSalary: String(c.baseSalary),
-        note: '',
+        newBaseSalary: nextSalary,
+        note: defaultNote,
       });
     }
     setRenewModalOpen(true);
@@ -305,9 +313,13 @@ export default function Contracts() {
   };
 
   const handleTerminate = async (c: Contract) => {
-    if (window.confirm(`Bạn có chắc chắn muốn chấm dứt / thanh lý hợp đồng ${c.contractCode} của nhân viên ${c.employeeName}?`)) {
+    const reason = window.prompt(
+      `Xác nhận chấm dứt / thanh lý hợp đồng ${c.contractCode} của nhân viên ${c.employeeName}.\n\nNhập lý do chấm dứt hợp đồng:`,
+      'Vi phạm kỷ luật / nội quy công ty'
+    );
+    if (reason !== null && reason.trim()) {
       try {
-        await terminateContract(c.id, 'Chấm dứt hợp đồng theo quyết định nhân sự');
+        await terminateContract(c.id, reason.trim());
         loadData();
       } catch (err: any) {
         alert(err?.response?.data?.message || 'Lỗi khi chấm dứt hợp đồng.');
@@ -599,18 +611,18 @@ export default function Contracts() {
           boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
         }}
       >
-        <div style={{ overflowX: 'auto' }}>
+        <div style={{ overflowX: 'auto', overflowY: 'auto', maxHeight: 'calc(100vh - 330px)', minHeight: 260 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
-            <thead>
-              <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb', color: '#4b5563', fontWeight: 600 }}>
-                <th style={{ padding: '12px 16px' }}>Số Hợp Đồng</th>
-                <th style={{ padding: '12px 16px' }}>Nhân Viên</th>
-                <th style={{ padding: '12px 16px' }}>Loại Hợp Đồng</th>
-                <th style={{ padding: '12px 16px' }}>Thời Hạn</th>
-                <th style={{ padding: '12px 16px' }}>Lương Thỏa Thuận</th>
-                <th style={{ padding: '12px 16px', textAlign: 'center' }}>Công Chuẩn / Phép</th>
-                <th style={{ padding: '12px 16px', textAlign: 'center' }}>Trạng Thái</th>
-                <th style={{ padding: '12px 16px', textAlign: 'right' }}>Thao Tác</th>
+            <thead style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb' }}>
+              <tr style={{ background: '#f9fafb', borderBottom: '2px solid #e5e7eb', color: '#4b5563', fontWeight: 600, boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}>
+                <th style={{ padding: '12px 16px', background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>Số Hợp Đồng</th>
+                <th style={{ padding: '12px 16px', background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>Nhân Viên</th>
+                <th style={{ padding: '12px 16px', background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>Loại Hợp Đồng</th>
+                <th style={{ padding: '12px 16px', background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>Thời Hạn</th>
+                <th style={{ padding: '12px 16px', background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>Lương Thỏa Thuận</th>
+                <th style={{ padding: '12px 16px', textAlign: 'center', background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>Công Chuẩn / Phép</th>
+                <th style={{ padding: '12px 16px', textAlign: 'center', background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>Trạng Thái</th>
+                <th style={{ padding: '12px 16px', textAlign: 'right', background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>Thao Tác</th>
               </tr>
             </thead>
             <tbody>
@@ -638,16 +650,21 @@ export default function Contracts() {
                   return (
                     <tr
                       key={c.id}
-                      style={{ borderBottom: '1px solid #f3f4f6', transition: 'background 0.15s' }}
+                      onClick={() => {
+                        setSelectedContract(c);
+                        setDetailModalOpen(true);
+                      }}
+                      style={{ borderBottom: '1px solid #f3f4f6', transition: 'background 0.15s', cursor: 'pointer' }}
                       onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f8fafc')}
                       onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                      title="Nhấn vào dòng để xem chi tiết & in hợp đồng"
                     >
                       {/* Số HĐ */}
                       <td style={{ padding: '14px 16px' }}>
                         <span style={{ fontWeight: 700, color: '#2563eb', fontFamily: 'monospace', fontSize: 13 }}>
                           {c.contractCode}
                         </span>
-                        <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>Ký: {c.signDate}</div>
+                        <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>Ký: {formatDisplayDate(c.signDate)}</div>
                       </td>
 
                       {/* Nhân viên */}
@@ -680,10 +697,10 @@ export default function Contracts() {
                       {/* Thời hạn */}
                       <td style={{ padding: '14px 16px' }}>
                         <div style={{ fontSize: 12, color: '#374151' }}>
-                          <span style={{ color: '#9ca3af' }}>Từ:</span> {c.effectiveDate}
+                          <span style={{ color: '#9ca3af' }}>Từ:</span> {formatDisplayDate(c.effectiveDate)}
                         </div>
                         <div style={{ fontSize: 12, color: '#374151', marginTop: 2 }}>
-                          <span style={{ color: '#9ca3af' }}>Đến:</span> {c.expireDate || 'Vô thời hạn'}
+                          <span style={{ color: '#9ca3af' }}>Đến:</span> {c.expireDate ? formatDisplayDate(c.expireDate) : 'Vô thời hạn'}
                         </div>
                         {isExpiring && (
                           <div
@@ -754,11 +771,39 @@ export default function Contracts() {
                       </td>
 
                       {/* Thao tác */}
-                      <td style={{ padding: '14px 16px', textAlign: 'right' }}>
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                      <td style={{ padding: '14px 16px', textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
+                          {/* Nút Xét lên chính thức cho HĐ Thử việc */}
+                          {isHRorAdmin && c.contractType === 'thu_viec' && c.status !== 'da_cham_dut' && (
+                            <button
+                              title="Xét duyệt lên nhân viên chính thức (Ký HĐ 1 năm)"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenRenewModal(c);
+                              }}
+                              style={{
+                                border: '1px solid #93c5fd',
+                                background: '#eff6ff',
+                                borderRadius: 6,
+                                padding: '5px 9px',
+                                cursor: 'pointer',
+                                color: '#1d4ed8',
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                            >
+                              <Award size={13} />
+                              <span>Lên chính thức</span>
+                            </button>
+                          )}
+
                           <button
                             title="Xem chi tiết & In văn bản"
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setSelectedContract(c);
                               setDetailModalOpen(true);
                             }}
@@ -776,8 +821,11 @@ export default function Contracts() {
 
                           {isHRorAdmin && c.status !== 'da_cham_dut' && (
                             <button
-                              title="Gia hạn hợp đồng"
-                              onClick={() => handleOpenRenewModal(c)}
+                              title={c.contractType === 'thu_viec' ? 'Chuyển HĐ mới' : 'Gia hạn hợp đồng (Thành tích tốt)'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenRenewModal(c);
+                              }}
                               style={{
                                 border: '1px solid #a7f3d0',
                                 background: '#ecfdf5',
@@ -793,8 +841,11 @@ export default function Contracts() {
 
                           {isHRorAdmin && c.status !== 'da_cham_dut' && (
                             <button
-                              title="Thanh lý hợp đồng"
-                              onClick={() => handleTerminate(c)}
+                              title="Chấm dứt / Vi phạm kỷ luật"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleTerminate(c);
+                              }}
                               style={{
                                 border: '1px solid #fecaca',
                                 background: '#fef2f2',

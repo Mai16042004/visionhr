@@ -34,6 +34,8 @@ export default function App() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/login" element={<Login />} />
+        {/* Kiosk chấm công độc lập đặt tại cửa công ty (không cần đăng nhập tài khoản cá nhân) */}
+        <Route path="/attendance/terminal" element={<AttendanceTerminal />} />
 
         <Route
           element={
@@ -58,52 +60,53 @@ export default function App() {
           } />
           <Route path="/contracts" element={<Contracts />} />
           <Route path="/employees/new" element={
-            <ProtectedRoute allowedRoles={['admin', 'hr']}><EmployeeForm /></ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><EmployeeForm /></ProtectedRoute>
           } />
           <Route path="/employees/:id" element={
             <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><EmployeeDetail /></ProtectedRoute>
           } />
           <Route path="/employees/:id/edit" element={
-            <ProtectedRoute allowedRoles={['admin', 'hr']}><EmployeeForm /></ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><EmployeeForm /></ProtectedRoute>
           } />
           <Route path="/employees/face-enrollment" element={
-            <ProtectedRoute allowedRoles={['admin', 'hr']}><FaceEnrollment /></ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><FaceEnrollment /></ProtectedRoute>
           } />
           <Route path="/employees/:id/face-enrollment" element={
-            <ProtectedRoute allowedRoles={['admin', 'hr']}><FaceEnrollment /></ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><FaceEnrollment /></ProtectedRoute>
           } />
 
           <Route path="/departments" element={
-            <ProtectedRoute allowedRoles={['admin', 'hr']}><Departments /></ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><Departments /></ProtectedRoute>
           } />
           <Route path="/shifts" element={
             <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><Shifts /></ProtectedRoute>
           } />
           <Route path="/shift-scheduling" element={
-            <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><ShiftScheduling /></ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'manager']}><ShiftScheduling /></ProtectedRoute>
           } />
 
           <Route path="/attendance" element={<AttendanceList />} />
           <Route path="/attendance/:id" element={<AttendanceDetail />} />
-          <Route path="/attendance/terminal" element={<AttendanceTerminal />} />
 
           <Route path="/leave" element={<Leave />} />
-          <Route path="/overtime" element={<Overtime />} />
-
-          <Route path="/payroll" element={
-            <ProtectedRoute allowedRoles={['admin', 'hr']}><Payroll /></ProtectedRoute>
+          <Route path="/overtime" element={
+            <ProtectedRoute allowedRoles={['admin', 'hr', 'manager', 'employee']}><Overtime /></ProtectedRoute>
           } />
 
-          <Route path="/ai-agent" element={<AIHR />} />
+          <Route path="/payroll" element={
+            <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><Payroll /></ProtectedRoute>
+          } />
+
+          <Route path="/ai-agent" element={<Navigate to="/dashboard" replace />} />
 
           <Route path="/reports" element={
             <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><Reports /></ProtectedRoute>
           } />
           <Route path="/audit-log" element={
-            <ProtectedRoute allowedRoles={['admin']}><AuditLog /></ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><AuditLog /></ProtectedRoute>
           } />
           <Route path="/settings" element={
-            <ProtectedRoute allowedRoles={['admin']}><Settings /></ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'hr']}><Settings /></ProtectedRoute>
           } />
         </Route>
 

@@ -3,6 +3,7 @@ import Modal from '../../components/Modal/Modal';
 import Button from '../../components/Button/Button';
 import { Employee } from '../../types';
 import { ContractType, ContractStatus } from '../../services/contractApi';
+import { STANDARD_POSITIONS } from '../../constants/jobPositions';
 
 export interface ContractFormData {
   contractCode: string;
@@ -125,10 +126,8 @@ export default function ContractFormModal({
               value={formData.contractType}
               onChange={(e) => onTypeChange(e.target.value as ContractType)}
             >
-              <option value="thu_viec">HĐ Thử việc (85% lương)</option>
-              <option value="xac_dinh_thoi_han">HĐ Xác định thời hạn (1 năm)</option>
-              <option value="khong_xac_dinh_thoi_han">Không xác định thời hạn</option>
-              <option value="thoi_vu">Thời vụ / Cộng tác viên</option>
+              <option value="thu_viec">HĐ Thử việc (02 tháng, 85% lương)</option>
+              <option value="xac_dinh_thoi_han">HĐ Xác định thời hạn (01 năm, 100% lương)</option>
             </select>
           </div>
 
@@ -136,10 +135,16 @@ export default function ContractFormModal({
             <label style={labelStyle}>Chức Danh Công Việc</label>
             <input
               style={inputStyle}
+              list="contract-positions-list"
               value={formData.position}
               onChange={(e) => setFormData((prev) => ({ ...prev, position: e.target.value }))}
-              placeholder="Lập trình viên, Chuyên viên..."
+              placeholder="Chọn hoặc nhập chức vụ..."
             />
+            <datalist id="contract-positions-list">
+              {STANDARD_POSITIONS.map((pos) => (
+                <option key={pos} value={pos} />
+              ))}
+            </datalist>
           </div>
         </div>
 

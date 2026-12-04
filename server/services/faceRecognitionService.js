@@ -1,8 +1,16 @@
+const http = require('http');
+const https = require('https');
 const axios = require('axios');
 const crypto = require('crypto');
 require('dotenv').config();
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8001';
+const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://127.0.0.1:8001').trim().replace(/\/+$/, '');
+const aiClient = axios.create({
+  baseURL: AI_SERVICE_URL,
+  timeout: 15000,
+  httpAgent: new http.Agent({ keepAlive: true }),
+  httpsAgent: new https.Agent({ keepAlive: true }),
+});
 
 // Lấy SHA256 của chuỗi ảnh để đối chiếu nhanh
 function getImageHash(base64Str) {
@@ -29,11 +37,7 @@ function extractImageStr(rawFace) {
 // Phát hiện khuôn mặt
 async function detectFace(imageBase64) {
   try {
-    const { data } = await axios.post(
-      `${AI_SERVICE_URL}/detect-face`,
-      { imageBase64 },
-      { timeout: 8000 }
-    );
+    const { data } = await aiClient.post('/detect-face', { imageBase64 });
     return data;
   } catch (err) {
     // Dự phòng khi AI service chưa sẵn sàng: kiểm tra chuỗi ảnh cơ bản
@@ -105,15 +109,11 @@ async function checkDuplicateFace(imageBase64, candidates = [], targetEmployeeId
 
   // 2. Gửi sang AI Service phân tích vector đặc trưng & độ tương đồng khuôn mặt
   try {
-    const { data } = await axios.post(
-      `${AI_SERVICE_URL}/check-duplicate-face`,
-      {
-        imageBase64,
-        candidates,
-        targetEmployeeId: targetEmployeeId ? Number(targetEmployeeId) : null,
-      },
-      { timeout: 8000 }
-    );
+    const { data } = await aiClient.post('/check-duplicate-face', {
+      imageBase64,
+      candidates,
+      targetEmployeeId: targetEmployeeId ? Number(targetEmployeeId) : null,
+    });
 
     if (data && data.isDuplicate) {
       return {
@@ -136,23 +136,23 @@ async function checkDuplicateFace(imageBase64, candidates = [], targetEmployeeId
 }
 
 // So khớp khuôn mặt khi chấm công (Kiosk / Terminal)
-async function matchFace(croppedFace, candidates = []) {
+async function matchFace(croppedFace, candidates = [], embedding = null) {
   if (!candidates || candidates.length === 0) {
     return { employeeId: null, employeeName: null, confidence: 0.0 };
   }
 
-  // Chuẩn bị candidates đúng format (đảm bảo face_data là object với field image)
+  // Chuẩn bị candidates đúng format
   const normalizedCandidates = candidates.map((c) => {
     const fd = c.face_data || c.du_lieu_khuon_mat;
     return { ...c, face_data: fd };
   });
 
   try {
-    const { data } = await axios.post(
-      `${AI_SERVICE_URL}/match-face`,
-      { croppedFace, candidates: normalizedCandidates },
-      { timeout: 8000 }
-    );
+    const { data } = await aiClient.post('/match-face', {
+      croppedFace,
+      candidates: normalizedCandidates,
+      embedding,
+    });
     if (data && data.employeeId) {
       return data;
     }

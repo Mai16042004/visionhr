@@ -1,19 +1,144 @@
 const pool = require('../config/db');
 
+function computeShiftHours(startTimeStr, endTimeStr) {
+  if (!startTimeStr || !endTimeStr) return 4;
+  const [sh, sm] = String(startTimeStr).split(':').map(Number);
+  const [eh, em] = String(endTimeStr).split(':').map(Number);
+  if (Number.isNaN(sh) || Number.isNaN(eh)) return 4;
+  const startMin = sh * 60 + (sm || 0);
+  const endMin = eh * 60 + (em || 0);
+  let hours = (endMin - startMin) / 60;
+  if (hours <= 0) hours += 24;
+  // Trừ 1 tiếng nghỉ trưa (12:00 - 13:00) đối với ca hành chính cả ngày
+  if (startMin <= 12 * 60 && endMin >= 13 * 60 && hours > 5) {
+    hours -= 1;
+  }
+  return Math.max(0.5, Math.round(hours * 2) / 2);
+}
+
+function isSundayDateStr(dateStr) {
+  if (!dateStr) return false;
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return false;
+  return new Date(y, m - 1, d, 12, 0, 0).getDay() === 0;
+}
+
 const Schedule = {
+  // Đồng bộ các ca làm việc xếp vào Chủ Nhật sang bảng Tăng ca (don_tang_ca) để tính lương OT 200%
+  async syncSundayOvertime(employeeId = null, dateStr = null) {
+    try {
+      const dateFmt = pool.isPostgres ? "TO_CHAR(l.ngay_lam_viec, 'YYYY-MM-DD')" : "DATE_FORMAT(l.ngay_lam_viec, '%Y-%m-%d')";
+      const startFmt = pool.isPostgres ? "TO_CHAR(c.gio_bat_dau, 'HH24:MI')" : "TIME_FORMAT(c.gio_bat_dau, '%H:%i')";
+      const endFmt = pool.isPostgres ? "TO_CHAR(c.gio_ket_thuc, 'HH24:MI')" : "TIME_FORMAT(c.gio_ket_thuc, '%H:%i')";
+      const isSundayCond = pool.isPostgres ? 'EXTRACT(DOW FROM l.ngay_lam_viec) = 0' : 'DAYOFWEEK(l.ngay_lam_viec) = 1';
+
+      let sql = `
+        SELECT l.ma_nhan_vien AS employeeId,
+               ${dateFmt} AS date,
+               l.ghi_chu AS note,
+               c.ten_ca AS shiftName,
+               ${startFmt} AS startTime,
+               ${endFmt} AS endTime
+        FROM lich_lam_viec l
+        JOIN ca_lam_viec c ON c.ma_ca = l.ma_ca
+        WHERE ${isSundayCond}
+      `;
+      const params = [];
+      if (employeeId) {
+        sql += ' AND l.ma_nhan_vien = ?';
+        params.push(employeeId);
+      }
+      if (dateStr) {
+        sql += ' AND l.ngay_lam_viec = ?';
+        params.push(dateStr);
+      }
+
+      const [sundayRows] = await pool.query(sql, params);
+
+      // Gom nhóm theo nhân viên + ngày Chủ Nhật (phòng trường hợp 1 ngày có 2 nửa ca)
+      const grouped = new Map();
+      for (const row of sundayRows) {
+        const key = `${row.employeeId}_${row.date}`;
+        const hrs = computeShiftHours(row.startTime, row.endTime);
+        const cleanShift = String(row.shiftName || 'Ca Chủ Nhật').replace(/\s*\([^)]*\)\s*/g, '').trim();
+        if (!grouped.has(key)) {
+          grouped.set(key, {
+            employeeId: row.employeeId,
+            date: row.date,
+            hours: hrs,
+            shiftLabels: [cleanShift],
+            note: row.note || '',
+          });
+        } else {
+          const cur = grouped.get(key);
+          cur.hours = Math.min(12, cur.hours + hrs);
+          if (!cur.shiftLabels.includes(cleanShift)) cur.shiftLabels.push(cleanShift);
+        }
+      }
+
+      // Nếu chỉ định đúng 1 nhân viên & ngày Chủ Nhật mà không còn ca nào -> xóa OT tự động tương ứng
+      if (employeeId && dateStr && isSundayDateStr(dateStr) && grouped.size === 0) {
+        await pool.query(
+          `DELETE FROM don_tang_ca WHERE ma_nhan_vien = ? AND ngay = ? AND ly_do LIKE '[Lịch ca CN]%'`,
+          [employeeId, dateStr]
+        );
+        return;
+      }
+
+      for (const item of grouped.values()) {
+        const autoReason = `[Lịch ca CN] Phân công tăng ca Chủ Nhật (${item.shiftLabels.join(' + ')})${
+          item.note ? ' - ' + item.note : ''
+        }`;
+
+        const [existingOt] = await pool.query(
+          `SELECT ma_don, ly_do, so_gio FROM don_tang_ca WHERE ma_nhan_vien = ? AND ngay = ? ORDER BY ma_don DESC`,
+          [item.employeeId, item.date]
+        );
+
+        if (existingOt.length === 0) {
+          await pool.query(
+            `INSERT INTO don_tang_ca (ma_nhan_vien, ngay, so_gio, ly_do, trang_thai)
+             VALUES (?, ?, ?, ?, 'da_duyet')`,
+            [item.employeeId, item.date, item.hours, autoReason]
+          );
+        } else {
+          const autoRecord = existingOt.find((r) => String(r.ly_do || '').startsWith('[Lịch ca CN]'));
+          if (autoRecord) {
+            await pool.query(
+              `UPDATE don_tang_ca SET so_gio = ?, ly_do = ?, trang_thai = 'da_duyet' WHERE ma_don = ?`,
+              [item.hours, autoReason, autoRecord.ma_don]
+            );
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[Schedule.syncSundayOvertime] warning:', err.message);
+    }
+  },
+
   // Lấy lịch làm việc của một nhân viên cụ thể theo khoảng ngày (kèm trạng thái chấm công & nghỉ phép)
   async findByEmployeeId(employeeId, startDate, endDate) {
+    const dateFmt = pool.isPostgres ? "TO_CHAR(l.ngay_lam_viec, 'YYYY-MM-DD')" : "DATE_FORMAT(l.ngay_lam_viec, '%Y-%m-%d')";
+    const tStart = pool.isPostgres ? "TO_CHAR(c.gio_bat_dau, 'HH24:MI')" : "TIME_FORMAT(c.gio_bat_dau, '%H:%i')";
+    const tEnd = pool.isPostgres ? "TO_CHAR(c.gio_ket_thuc, 'HH24:MI')" : "TIME_FORMAT(c.gio_ket_thuc, '%H:%i')";
+    const tIn = pool.isPostgres ? "TO_CHAR(cc.gio_vao, 'HH24:MI:SS')" : "TIME_FORMAT(cc.gio_vao, '%H:%i:%s')";
+    const tOut = pool.isPostgres ? "TO_CHAR(cc.gio_ra, 'HH24:MI:SS')" : "TIME_FORMAT(cc.gio_ra, '%H:%i:%s')";
+    // [MySQL Workbench gốc]: SUBSTRING_INDEX(GROUP_CONCAT(trang_thai ORDER BY ma_cham_cong DESC), ',', 1)
+    const latestStatusExpr = pool.isPostgres
+      ? '(ARRAY_AGG(trang_thai ORDER BY ma_cham_cong DESC))[1]'
+      : "SUBSTRING_INDEX(GROUP_CONCAT(trang_thai ORDER BY ma_cham_cong DESC), ',', 1)";
+
     let sql = `
       SELECT l.id, l.ma_nhan_vien AS employeeId, l.ma_ca AS shiftId,
-             DATE_FORMAT(l.ngay_lam_viec, '%Y-%m-%d') AS date,
+             ${dateFmt} AS date,
              l.ghi_chu AS note, l.trang_thai AS status, l.ngay_tao AS createdAt,
              e.ho_ten AS employeeName, e.ma_so AS employeeCode, e.chuc_vu AS position,
-             c.ten_ca AS shiftName, TIME_FORMAT(c.gio_bat_dau, '%H:%i') AS startTime,
-             TIME_FORMAT(c.gio_ket_thuc, '%H:%i') AS endTime,
+             c.ten_ca AS shiftName, ${tStart} AS startTime,
+             ${tEnd} AS endTime,
              d.ten_phong_ban AS department,
              cc.ma_cham_cong AS attendanceId,
-             TIME_FORMAT(cc.gio_vao, '%H:%i:%s') AS checkInTime,
-             TIME_FORMAT(cc.gio_ra, '%H:%i:%s') AS checkOutTime,
+             ${tIn} AS checkInTime,
+             ${tOut} AS checkOutTime,
              cc.trang_thai AS attendanceStatus,
              dnp.loai_phep AS leaveType
       FROM lich_lam_viec l
@@ -25,7 +150,7 @@ const Schedule = {
                MIN(gio_vao) AS gio_vao,
                MAX(gio_ra) AS gio_ra,
                MAX(ma_cham_cong) AS ma_cham_cong,
-               SUBSTRING_INDEX(GROUP_CONCAT(trang_thai ORDER BY ma_cham_cong DESC), ',', 1) AS trang_thai
+               ${latestStatusExpr} AS trang_thai
         FROM cham_cong
         GROUP BY ma_nhan_vien, ngay
       ) cc ON cc.ma_nhan_vien = l.ma_nhan_vien AND cc.ngay = l.ngay_lam_viec
@@ -52,18 +177,27 @@ const Schedule = {
 
   // Lấy lịch làm việc có bộ lọc (cho Manager / HR / Admin)
   async findAll({ departmentId, startDate, endDate, employeeId }) {
+    const dateFmt = pool.isPostgres ? "TO_CHAR(l.ngay_lam_viec, 'YYYY-MM-DD')" : "DATE_FORMAT(l.ngay_lam_viec, '%Y-%m-%d')";
+    const tStart = pool.isPostgres ? "TO_CHAR(c.gio_bat_dau, 'HH24:MI')" : "TIME_FORMAT(c.gio_bat_dau, '%H:%i')";
+    const tEnd = pool.isPostgres ? "TO_CHAR(c.gio_ket_thuc, 'HH24:MI')" : "TIME_FORMAT(c.gio_ket_thuc, '%H:%i')";
+    const tIn = pool.isPostgres ? "TO_CHAR(cc.gio_vao, 'HH24:MI:SS')" : "TIME_FORMAT(cc.gio_vao, '%H:%i:%s')";
+    const tOut = pool.isPostgres ? "TO_CHAR(cc.gio_ra, 'HH24:MI:SS')" : "TIME_FORMAT(cc.gio_ra, '%H:%i:%s')";
+    const latestStatusExpr = pool.isPostgres
+      ? '(ARRAY_AGG(trang_thai ORDER BY ma_cham_cong DESC))[1]'
+      : "SUBSTRING_INDEX(GROUP_CONCAT(trang_thai ORDER BY ma_cham_cong DESC), ',', 1)";
+
     let sql = `
       SELECT l.id, l.ma_nhan_vien AS employeeId, l.ma_ca AS shiftId,
-             DATE_FORMAT(l.ngay_lam_viec, '%Y-%m-%d') AS date,
+             ${dateFmt} AS date,
              l.ghi_chu AS note, l.trang_thai AS status, l.ngay_tao AS createdAt,
              e.ho_ten AS employeeName, e.ma_so AS employeeCode, e.chuc_vu AS position,
              e.ma_phong_ban AS departmentId,
-             c.ten_ca AS shiftName, TIME_FORMAT(c.gio_bat_dau, '%H:%i') AS startTime,
-             TIME_FORMAT(c.gio_ket_thuc, '%H:%i') AS endTime,
+             c.ten_ca AS shiftName, ${tStart} AS startTime,
+             ${tEnd} AS endTime,
              d.ten_phong_ban AS department,
              cc.ma_cham_cong AS attendanceId,
-             TIME_FORMAT(cc.gio_vao, '%H:%i:%s') AS checkInTime,
-             TIME_FORMAT(cc.gio_ra, '%H:%i:%s') AS checkOutTime,
+             ${tIn} AS checkInTime,
+             ${tOut} AS checkOutTime,
              cc.trang_thai AS attendanceStatus,
              dnp.loai_phep AS leaveType
       FROM lich_lam_viec l
@@ -75,7 +209,7 @@ const Schedule = {
                MIN(gio_vao) AS gio_vao,
                MAX(gio_ra) AS gio_ra,
                MAX(ma_cham_cong) AS ma_cham_cong,
-               SUBSTRING_INDEX(GROUP_CONCAT(trang_thai ORDER BY ma_cham_cong DESC), ',', 1) AS trang_thai
+               ${latestStatusExpr} AS trang_thai
         FROM cham_cong
         GROUP BY ma_nhan_vien, ngay
       ) cc ON cc.ma_nhan_vien = l.ma_nhan_vien AND cc.ngay = l.ngay_lam_viec
@@ -108,18 +242,21 @@ const Schedule = {
     return rows;
   },
 
-  // Gán ca làm việc cho một ngày
+  // Gán ca làm việc cho một ngày (thay thế ca cũ trong ngày đó để tránh trùng nhiều ca chồng chéo)
   async assign({ employeeId, shiftId, date, note, assignedBy }) {
+    await pool.query('DELETE FROM lich_lam_viec WHERE ma_nhan_vien = ? AND ngay_lam_viec = ?', [employeeId, date]);
     const sql = `
       INSERT INTO lich_lam_viec (ma_nhan_vien, ma_ca, ngay_lam_viec, ghi_chu, nguoi_phan_cong, trang_thai)
       VALUES (?, ?, ?, ?, ?, 'da_phan_cong')
-      ON DUPLICATE KEY UPDATE ma_ca = VALUES(ma_ca), ghi_chu = VALUES(ghi_chu), nguoi_phan_cong = VALUES(nguoi_phan_cong)
     `;
     const [result] = await pool.query(sql, [employeeId, shiftId, date, note || null, assignedBy || null]);
+    if (isSundayDateStr(date)) {
+      await this.syncSundayOvertime(employeeId, date);
+    }
     return result.insertId || result.affectedRows;
   },
 
-  // Phân ca hàng loạt theo khoảng ngày
+  // Phân ca hàng loạt theo khoảng ngày (Thứ 2 - Thứ 7)
   async bulkAssign({ employeeIds, shiftId, startDate, endDate, note, assignedBy }) {
     if (!employeeIds || employeeIds.length === 0) return 0;
     // Dùng giờ trưa (12:00) theo lịch địa phương để hoàn toàn tránh lỗi lệch múi giờ UTC
@@ -138,6 +275,14 @@ const Schedule = {
       dates.push(`${y}-${m}-${day}`);
     }
 
+    if (dates.length === 0) return 0;
+
+    // Xóa ca cũ trong các ngày T2-T7 được chọn để cập nhật đúng ca mới mà không bị lặp 2 dòng
+    await pool.query(
+      `DELETE FROM lich_lam_viec WHERE ma_nhan_vien IN (?) AND ngay_lam_viec IN (?)`,
+      [employeeIds, dates]
+    );
+
     const values = [];
     for (const empId of employeeIds) {
       for (const dt of dates) {
@@ -150,20 +295,30 @@ const Schedule = {
     const sql = `
       INSERT INTO lich_lam_viec (ma_nhan_vien, ma_ca, ngay_lam_viec, ghi_chu, nguoi_phan_cong, trang_thai)
       VALUES ?
-      ON DUPLICATE KEY UPDATE ma_ca = VALUES(ma_ca), ghi_chu = VALUES(ghi_chu), nguoi_phan_cong = VALUES(nguoi_phan_cong)
     `;
     const [res] = await pool.query(sql, [values]);
     return res.affectedRows;
   },
 
-  // Hủy ca làm việc
+  // Hủy ca làm việc (đồng thời hủy bản ghi Tăng ca CN tự động nếu là ngày Chủ Nhật)
   async deleteById(id) {
+    const dateExpr = pool.isPostgres ? "TO_CHAR(ngay_lam_viec, 'YYYY-MM-DD')" : "DATE_FORMAT(ngay_lam_viec, '%Y-%m-%d')";
+    const [existing] = await pool.query(
+      `SELECT ma_nhan_vien AS employeeId, ${dateExpr} AS date FROM lich_lam_viec WHERE id = ?`,
+      [id]
+    );
     const [res] = await pool.query('DELETE FROM lich_lam_viec WHERE id = ?', [id]);
+    if (existing.length > 0 && isSundayDateStr(existing[0].date)) {
+      await this.syncSundayOvertime(existing[0].employeeId, existing[0].date);
+    }
     return res.affectedRows;
   },
 
   async deleteByEmpAndDate(employeeId, date) {
     const [res] = await pool.query('DELETE FROM lich_lam_viec WHERE ma_nhan_vien = ? AND ngay_lam_viec = ?', [employeeId, date]);
+    if (isSundayDateStr(date)) {
+      await this.syncSundayOvertime(employeeId, date);
+    }
     return res.affectedRows;
   },
 };

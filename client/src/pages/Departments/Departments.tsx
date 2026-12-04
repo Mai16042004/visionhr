@@ -40,8 +40,10 @@ export default function Departments() {
   const [empModalOpen, setEmpModalOpen] = useState(false);
   const [faceFilter, setFaceFilter] = useState<'all' | 'enrolled' | 'pending'>('all');
 
-  const role = useAuthStore((s) => s.user?.role);
-  const canEdit = role === 'admin' || role === 'hr';
+  const user = useAuthStore((s) => s.user);
+  const role = user?.role;
+  const isHRDept = Boolean(user?.departmentName && user.departmentName.toLowerCase().includes('nhân sự'));
+  const canEdit = role === 'admin' || role === 'hr' || (role === 'manager' && isHRDept);
   const navigate = useNavigate();
 
   const load = async () => {

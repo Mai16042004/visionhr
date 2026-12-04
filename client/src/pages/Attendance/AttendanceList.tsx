@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Clock,
   UserCheck,
@@ -13,24 +13,53 @@ import {
   Sunset,
   Image as ImageIcon,
   Eye,
+  Building2,
+  CalendarDays,
+  Filter,
+  PlusCircle,
 } from 'lucide-react';
-import { getAttendanceRecords } from '../../services/attendanceApi';
+import { getAttendanceRecords, seedDemoData } from '../../services/attendanceApi';
 import Table, { Column } from '../../components/Table/Table';
 import Button from '../../components/Button/Button';
 import { useAuthStore } from '../../store/authStore';
+import { resolveAssetUrl } from '../../utils/axiosClient';
 import { AttendanceRecord, AttendanceStatus, AttendanceMethod } from '../../types';
 import { formatDisplayDate, getDayOfWeek, calculateWorkDuration } from '../../utils/formatters';
 import { AttendanceBadge, MethodBadge, EmployeeAvatar } from './AttendanceBadges';
 import AttendancePhotoModal, { PhotoModalData } from './AttendancePhotoModal';
 import AttendanceDetailModal from './AttendanceDetailModal';
+import ManualAttendanceModal from './ManualAttendanceModal';
+import { canAccessKiosk } from '../../config/featureFlags';
 
 export default function AttendanceList() {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [seeding, setSeeding] = useState(false);
+  const [manualModalOpen, setManualModalOpen] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
+  const [selectedDept, setSelectedDept] = useState<string>('all');
+  const [selectedStatus, setSelectedStatus] = useState<string>('all');
   const [selectedEmployee, setSelectedEmployee] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
-  const [viewMode, setViewMode] = useState<'detail' | 'summary' | 'gallery'>('detail');
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const [viewMode, setViewMode] = useState<'detail' | 'summary' | 'gallery'>(() => {
+    if (tabParam === 'summary') return 'summary';
+    if (tabParam === 'gallery' || tabParam === 'photos') return 'gallery';
+    return 'detail';
+  });
+
+  useEffect(() => {
+    if (tabParam === 'detail') setViewMode('detail');
+    else if (tabParam === 'summary') setViewMode('summary');
+    else if (tabParam === 'gallery' || tabParam === 'photos') setViewMode('gallery');
+  }, [tabParam]);
+
+  const handleSwitchTab = (mode: 'detail' | 'summary' | 'gallery') => {
+    setViewMode(mode);
+    setSearchParams({ tab: mode });
+  };
 
   // Modal hiển thị chi tiết ngay trên cùng trang
   const [detailModalOpen, setDetailModalOpen] = useState(false);
@@ -58,9 +87,11 @@ export default function AttendanceList() {
 
   const user = useAuthStore((s) => s.user);
   const isEmployeeRole = user?.role === 'employee';
+  const isManagerRole = user?.role === 'manager';
   const navigate = useNavigate();
 
-  useEffect(() => {
+  const loadAttendance = () => {
+    setLoading(true);
     getAttendanceRecords()
       .then((data) => {
         // Nếu là role employee, bảo đảm chỉ lọc đúng dữ liệu của mình
@@ -73,7 +104,24 @@ export default function AttendanceList() {
       })
       .catch(() => setRecords([]))
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadAttendance();
   }, [isEmployeeRole, user?.employeeId]);
+
+  const handleSeedDemoAttendance = async () => {
+    try {
+      setSeeding(true);
+      const res = await seedDemoData(30);
+      loadAttendance();
+      alert(res?.message || 'Đã đổ thêm dữ liệu chấm công tự động đến ngày hôm nay!');
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Lỗi khi đồng bộ dữ liệu chấm công mẫu.');
+    } finally {
+      setSeeding(false);
+    }
+  };
 
   // Danh sách các tháng có dữ liệu
   const availableMonths = useMemo(() => {
@@ -88,22 +136,38 @@ export default function AttendanceList() {
     return Array.from(months).sort().reverse();
   }, [records]);
 
-  // Danh sách nhân viên duy nhất (cho Admin / HR)
+  // Danh sách bộ phận / phòng ban duy nhất
+  const uniqueDepartments = useMemo(() => {
+    const set = new Set<string>();
+    records.forEach((r) => {
+      if (r.department) set.add(r.department);
+    });
+    return Array.from(set);
+  }, [records]);
+
+  // Danh sách nhân viên duy nhất (cho Admin / HR / Manager)
   const uniqueEmployees = useMemo(() => {
     const map = new Map<number | string, string>();
     records.forEach((r) => {
+      if (selectedDept !== 'all' && r.department !== selectedDept) return;
       if (r.employeeId && r.employeeName) {
         map.set(r.employeeId, r.employeeName);
       }
     });
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
-  }, [records]);
+  }, [records, selectedDept]);
 
   // Bộ lọc dữ liệu
   const filteredRecords = useMemo(() => {
     return records.filter((r) => {
       const cleanDate = r.date ? (r.date.includes('T') ? r.date.split('T')[0] : r.date) : '';
       if (selectedMonth !== 'all' && !cleanDate.startsWith(selectedMonth)) {
+        return false;
+      }
+      if (!isEmployeeRole && selectedDept !== 'all' && r.department !== selectedDept) {
+        return false;
+      }
+      if (selectedStatus !== 'all' && r.status !== selectedStatus) {
         return false;
       }
       if (!isEmployeeRole && selectedEmployee !== 'all' && String(r.employeeId) !== selectedEmployee) {
@@ -113,28 +177,40 @@ export default function AttendanceList() {
         const term = searchTerm.toLowerCase();
         const nameMatch = r.employeeName?.toLowerCase().includes(term);
         const codeMatch = (r as any).employeeCode?.toLowerCase().includes(term);
+        const deptMatch = r.department?.toLowerCase().includes(term);
         const dateMatch = cleanDate.includes(term) || formatDisplayDate(cleanDate).includes(term);
-        if (!nameMatch && !codeMatch && !dateMatch) return false;
+        if (!nameMatch && !codeMatch && !deptMatch && !dateMatch) return false;
       }
       return true;
     });
-  }, [records, selectedMonth, selectedEmployee, searchTerm, isEmployeeRole]);
+  }, [records, selectedMonth, selectedDept, selectedStatus, selectedEmployee, searchTerm, isEmployeeRole]);
 
-  // Thống kê ngày đi làm
+  // Thống kê ngày đi làm (Tính theo số ngày chấm công thực tế, không tính lặp trong ngày)
   const stats = useMemo(() => {
+    const empDayMap = new Map<string, AttendanceStatus>();
+
+    filteredRecords.forEach((r) => {
+      const empId = r.employeeId || r.employeeName || 'all';
+      const key = `${empId}_${r.date}`;
+      // Nếu chưa có hoặc bản ghi có trạng thái đi muộn, lưu giữ chính xác
+      if (!empDayMap.has(key) || r.status === 'di_muon') {
+        empDayMap.set(key, r.status);
+      }
+    });
+
     let workingDaysCount = 0;
     let onTimeCount = 0;
     let lateCount = 0;
     let absentCount = 0;
 
-    filteredRecords.forEach((r) => {
-      if (r.status === 'dung_gio') {
+    empDayMap.forEach((status) => {
+      if (status === 'dung_gio') {
         workingDaysCount++;
         onTimeCount++;
-      } else if (r.status === 'di_muon') {
+      } else if (status === 'di_muon') {
         workingDaysCount++;
         lateCount++;
-      } else if (r.status === 'vang_mat') {
+      } else if (status === 'vang_mat') {
         absentCount++;
       }
     });
@@ -151,7 +227,7 @@ export default function AttendanceList() {
     };
   }, [filteredRecords]);
 
-  // Bảng tổng hợp công theo nhân viên
+  // Bảng tổng hợp công theo nhân viên (Tính theo từng ngày công, 1 ngày = 1 công)
   const employeeSummaryList = useMemo(() => {
     const empMap = new Map<
       number | string,
@@ -161,6 +237,7 @@ export default function AttendanceList() {
         code?: string;
         department?: string;
         avatar?: string | null;
+        dates: Set<string>;
         workingDays: number;
         onTime: number;
         late: number;
@@ -177,6 +254,7 @@ export default function AttendanceList() {
           code: (r as any).employeeCode,
           department: (r as any).department,
           avatar: r.avatar,
+          dates: new Set<string>(),
           workingDays: 0,
           onTime: 0,
           late: 0,
@@ -187,14 +265,19 @@ export default function AttendanceList() {
       if (!data.avatar && r.avatar) {
         data.avatar = r.avatar;
       }
-      if (r.status === 'dung_gio') {
-        data.workingDays++;
-        data.onTime++;
-      } else if (r.status === 'di_muon') {
-        data.workingDays++;
-        data.late++;
-      } else if (r.status === 'vang_mat') {
-        data.absent++;
+
+      // Mỗi ngày chỉ tính 1 ngày công
+      if (!data.dates.has(r.date)) {
+        data.dates.add(r.date);
+        if (r.status === 'dung_gio') {
+          data.workingDays++;
+          data.onTime++;
+        } else if (r.status === 'di_muon') {
+          data.workingDays++;
+          data.late++;
+        } else if (r.status === 'vang_mat') {
+          data.absent++;
+        }
       }
     });
 
@@ -209,10 +292,20 @@ export default function AttendanceList() {
 
   // Mở khung ảnh chấm công khi bấm vào ca
   const handleOpenPhoto = (record: AttendanceRecord, fallbackShift?: string) => {
+    const isFullDay =
+      (record.checkIn && parseInt(record.checkIn.slice(0, 2)) < 12) &&
+      (!record.checkOut || parseInt(record.checkOut.slice(0, 2)) >= 14);
+
     const cleanShift =
       record.shiftName ||
       fallbackShift ||
-      (record.checkIn && parseInt(record.checkIn.slice(0, 2)) < 12 ? 'Ca Sáng (08:00 - 11:30)' : 'Ca Chiều (13:30 - 17:00)');
+      (isFullDay
+        ? 'Ca Hành chính (08:00 - 17:00)'
+        : record.checkIn && parseInt(record.checkIn.slice(0, 2)) < 12
+        ? 'Ca Sáng (08:00 - 12:00)'
+        : record.checkIn && parseInt(record.checkIn.slice(0, 2)) >= 18
+        ? 'Ca Tối / Trực đêm (18:00 - 22:00)'
+        : 'Ca Chiều (13:00 - 17:00)');
 
     const initialType = record.inImage ? 'in' : record.outImage ? 'out' : 'in';
     setActivePhotoType(initialType);
@@ -263,9 +356,14 @@ export default function AttendanceList() {
           <EmployeeAvatar name={r.employeeName || 'Nhân viên'} avatarUrl={r.avatar} size={34} />
           <div>
             <div style={{ fontWeight: 600, color: '#0f172a' }}>{r.employeeName || 'Nhân viên'}</div>
-            {(r as any).employeeCode && (
-              <div style={{ fontSize: 11, color: '#2563eb', fontWeight: 600 }}>{(r as any).employeeCode}</div>
-            )}
+            <div style={{ fontSize: 11, color: '#64748b' }}>
+              {(r as any).employeeCode && (
+                <span style={{ color: '#2563eb', fontWeight: 600, marginRight: 5 }}>
+                  [{(r as any).employeeCode}]
+                </span>
+              )}
+              {r.department || 'Chưa phân phòng'}
+            </div>
           </div>
         </div>
       ),
@@ -288,10 +386,19 @@ export default function AttendanceList() {
       key: 'shift',
       label: 'Ca làm việc (Bấm xem ảnh)',
       render: (r) => {
-        const isMorning =
-          r.shiftName?.toLowerCase().includes('sáng') ||
-          (r.checkIn && parseInt(r.checkIn.slice(0, 2)) < 12);
-        const shiftTitle = r.shiftName || (isMorning ? 'Ca Sáng' : 'Ca Chiều');
+        const isFullDay =
+          (r.checkIn && parseInt(String(r.checkIn).slice(0, 2)) < 12) &&
+          (!r.checkOut || parseInt(String(r.checkOut).slice(0, 2)) >= 14);
+        const shiftTitle =
+          r.shiftName ||
+          (isFullDay
+            ? 'Ca Hành chính (08:00 - 17:00)'
+            : r.checkIn && parseInt(String(r.checkIn).slice(0, 2)) < 12
+            ? 'Ca Sáng (08:00 - 12:00)'
+            : 'Ca Chiều (13:00 - 17:00)');
+
+        const isAdministrative = shiftTitle.toLowerCase().includes('hành chính');
+        const isMorning = !isAdministrative && shiftTitle.toLowerCase().includes('sáng');
 
         return (
           <button
@@ -307,16 +414,16 @@ export default function AttendanceList() {
               gap: 5,
               padding: '4px 10px',
               borderRadius: 20,
-              border: isMorning ? '1px solid #bae6fd' : '1px solid #fed7aa',
-              background: isMorning ? '#f0f9ff' : '#fff7ed',
-              color: isMorning ? '#0369a1' : '#c2410c',
+              border: isAdministrative ? '1px solid #bfdbfe' : isMorning ? '1px solid #bae6fd' : '1px solid #fed7aa',
+              background: isAdministrative ? '#eff6ff' : isMorning ? '#f0f9ff' : '#fff7ed',
+              color: isAdministrative ? '#1d4ed8' : isMorning ? '#0369a1' : '#c2410c',
               fontSize: 12,
               fontWeight: 700,
               cursor: 'pointer',
               transition: 'all 0.15s ease',
             }}
           >
-            {isMorning ? <Sunrise size={13} color="#0284c7" /> : <Sunset size={13} color="#ea580c" />}
+            {isAdministrative ? <Clock size={13} color="#2563eb" /> : isMorning ? <Sunrise size={13} color="#0284c7" /> : <Sunset size={13} color="#ea580c" />}
             <span>{shiftTitle}</span>
             <Camera size={12} style={{ opacity: 0.8 }} />
           </button>
@@ -400,7 +507,10 @@ export default function AttendanceList() {
           <EmployeeAvatar name={row.name || 'Nhân viên'} avatarUrl={row.avatar} size={34} />
           <div>
             <div style={{ fontWeight: 600, color: '#0f172a' }}>{row.name}</div>
-            {row.code && <div style={{ fontSize: 11, color: '#2563eb', fontWeight: 600 }}>{row.code}</div>}
+            <div style={{ fontSize: 11, color: '#64748b' }}>
+              {row.code && <span style={{ color: '#2563eb', fontWeight: 600, marginRight: 5 }}>[{row.code}]</span>}
+              {row.department || 'Chưa phân phòng'}
+            </div>
           </div>
         </div>
       ),
@@ -467,6 +577,18 @@ export default function AttendanceList() {
     },
   ];
 
+  const pageTitle = isEmployeeRole
+    ? 'Bảng chấm công cá nhân'
+    : isManagerRole
+    ? `Quản lý chấm công Bộ phận${user?.departmentName ? `: ${user.departmentName}` : ''}`
+    : 'Quản lý chấm công hệ thống';
+
+  const pageSubtitle = isEmployeeRole
+    ? `Theo dõi ngày công, giờ vào/ra và tỷ lệ chuyên cần của bạn (${user?.name})`
+    : isManagerRole
+    ? `Quản lý nhật ký chấm công, tổng hợp ngày công và hình ảnh nhận diện khuôn mặt AI của nhân sự thuộc ${user?.departmentName || 'bộ phận bạn phụ trách'}`
+    : 'Quản lý toàn diện nhật ký chấm công AI, bảng tổng hợp ngày công, ảnh nhận diện khuôn mặt và ca làm việc theo từng bộ phận';
+
   return (
     <div>
       {/* Page Header */}
@@ -481,20 +603,47 @@ export default function AttendanceList() {
         }}
       >
         <div>
-          <h1 style={{ fontSize: 22, fontWeight: 700, margin: '0 0 4px 0', color: '#111827' }}>
-            {isEmployeeRole ? 'Bảng chấm công cá nhân' : 'Bảng chấm công toàn công ty'}
+          <h1 style={{ fontSize: 23, fontWeight: 700, margin: '0 0 4px 0', color: '#0f172a' }}>
+            {pageTitle}
           </h1>
-          <p style={{ color: '#6b7280', margin: 0, fontSize: 14 }}>
-            {isEmployeeRole
-              ? `Theo dõi ngày công, giờ vào/ra và tỷ lệ chuyên cần của bạn (${user?.name})`
-              : 'Thống kê số lượng ngày đi làm, đúng giờ, đi muộn và nhật ký chấm công AI'}
-          </p>
+          <p style={{ color: '#64748b', margin: 0, fontSize: 14 }}>{pageSubtitle}</p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <Button onClick={() => navigate('/attendance/terminal')}>
-            <Camera size={15} style={{ marginRight: 6 }} />
-            Mở Kiosk Chấm công AI
-          </Button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {!isEmployeeRole && (
+            <>
+              <Button
+                variant="secondary"
+                onClick={() => setManualModalOpen(true)}
+                style={{
+                  background: '#f0fdf4',
+                  borderColor: '#86efac',
+                  color: '#166534',
+                  fontWeight: 600,
+                }}
+              >
+                <PlusCircle size={14} style={{ marginRight: 5 }} />
+                + Chấm công bù / Điều chỉnh
+              </Button>
+              <Button variant="secondary" onClick={handleSeedDemoAttendance} disabled={seeding}>
+                <Sparkles size={14} style={{ marginRight: 5 }} />
+                {seeding ? 'Đang cập nhật...' : 'Đồng bộ dữ liệu Chấm công đến hôm nay'}
+              </Button>
+              <Button variant="secondary" onClick={() => navigate('/shifts')}>
+                <Clock size={14} style={{ marginRight: 5 }} />
+                Quản lý ca làm việc
+              </Button>
+              <Button variant="secondary" onClick={() => navigate('/shift-scheduling')}>
+                <CalendarDays size={14} style={{ marginRight: 5 }} />
+                Quản lý phân lịch ca
+              </Button>
+            </>
+          )}
+          {canAccessKiosk(user?.role) && (
+            <Button onClick={() => navigate('/attendance/terminal')}>
+              <Camera size={15} style={{ marginRight: 6 }} />
+              Mở Kiosk Chấm công AI
+            </Button>
+          )}
         </div>
       </div>
 
@@ -648,6 +797,28 @@ export default function AttendanceList() {
             </select>
           </div>
 
+          {/* Lọc theo bộ phận (cho Admin / HR) */}
+          {!isEmployeeRole && !isManagerRole && uniqueDepartments.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Building2 size={15} color="#64748b" />
+              <select
+                value={selectedDept}
+                onChange={(e) => {
+                  setSelectedDept(e.target.value);
+                  setSelectedEmployee('all');
+                }}
+                style={selectStyle}
+              >
+                <option value="all">Tất cả bộ phận</option>
+                {uniqueDepartments.map((deptName) => (
+                  <option key={deptName} value={deptName}>
+                    Bộ phận: {deptName}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {/* Lọc theo nhân viên (chỉ hiển thị nếu role là Admin/HR/Manager) */}
           {!isEmployeeRole && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -667,6 +838,21 @@ export default function AttendanceList() {
             </div>
           )}
 
+          {/* Lọc theo trạng thái */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Filter size={15} color="#64748b" />
+            <select
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value)}
+              style={selectStyle}
+            >
+              <option value="all">Tất cả trạng thái</option>
+              <option value="dung_gio">✓ Đúng giờ</option>
+              <option value="di_muon">⚠ Đi muộn</option>
+              <option value="vang_mat">✗ Vắng mặt</option>
+            </select>
+          </div>
+
           {/* Tìm kiếm */}
           <div style={{ position: 'relative', width: 220 }}>
             <Search
@@ -681,7 +867,7 @@ export default function AttendanceList() {
             />
             <input
               type="text"
-              placeholder="Tìm theo tên, ngày..."
+              placeholder="Tìm theo tên, mã NV, ngày..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               style={{
@@ -693,12 +879,11 @@ export default function AttendanceList() {
           </div>
         </div>
 
-        {/* View Mode Toggle (chỉ hiển thị tổng hợp nếu là Admin/HR xem nhiều người) */}
         {/* View Mode Toggle */}
         <div style={{ display: 'flex', gap: 4, background: '#f1f5f9', padding: 3, borderRadius: 8 }}>
           <button
             type="button"
-            onClick={() => setViewMode('detail')}
+            onClick={() => handleSwitchTab('detail')}
             style={{
               padding: '5px 12px',
               borderRadius: 6,
@@ -717,7 +902,7 @@ export default function AttendanceList() {
           {!isEmployeeRole && (
             <button
               type="button"
-              onClick={() => setViewMode('summary')}
+              onClick={() => handleSwitchTab('summary')}
               style={{
                 padding: '5px 12px',
                 borderRadius: 6,
@@ -736,7 +921,7 @@ export default function AttendanceList() {
           )}
           <button
             type="button"
-            onClick={() => setViewMode('gallery')}
+            onClick={() => handleSwitchTab('gallery')}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -774,102 +959,153 @@ export default function AttendanceList() {
           data={employeeSummaryList}
           onRowClick={(row) => {
             setSelectedEmployee(String(row.id));
-            setViewMode('detail');
+            handleSwitchTab('detail');
           }}
         />
       ) : (
-        /* THƯ VIỆN ẢNH CHẤM CÔNG AI (GALLERY VIEW) */
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16 }}>
-          {filteredRecords.map((r, idx) => {
-            const photoUrl = r.snapshotImage || r.inImage || r.outImage || (r as any).avatar || '/default-avatar.png';
-            const isMorning = r.shiftName?.toLowerCase().includes('sáng') || (r.checkIn && parseInt(r.checkIn.slice(0, 2)) < 12);
-            const shiftLabel = r.shiftName || (isMorning ? 'Ca Sáng' : 'Ca Chiều');
+        /* THƯ VIỆN ẢNH CHẤM CÔNG AI (GALLERY VIEW - CHỈ HIỂN THỊ CÁC LƯỢT CÓ ẢNH CAMERA) */
+        (() => {
+          const photoRecords = filteredRecords.filter((r) =>
+            Boolean(r.snapshotImage || r.inImage || r.outImage || (r as any).avatar)
+          );
 
+          if (photoRecords.length === 0) {
             return (
               <div
-                key={r.id || idx}
-                onClick={() => handleOpenPhoto(r, shiftLabel)}
                 style={{
                   background: '#ffffff',
                   borderRadius: 12,
                   border: '1px solid #e2e8f0',
-                  overflow: 'hidden',
-                  cursor: 'pointer',
-                  boxShadow: '0 2px 6px rgba(0,0,0,0.04)',
-                  transition: 'all 0.2s ease',
-                  display: 'flex',
-                  flexDirection: 'column',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.transform = 'translateY(-2px)';
-                  e.currentTarget.style.boxShadow = '0 6px 16px rgba(0,0,0,0.08)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.transform = 'translateY(0)';
-                  e.currentTarget.style.boxShadow = '0 2px 6px rgba(0,0,0,0.04)';
+                  padding: '48px 24px',
+                  textAlign: 'center',
+                  color: '#64748b',
                 }}
               >
-                {/* Photo Frame */}
-                <div style={{ position: 'relative', height: 180, background: '#0f172a' }}>
-                  <img
-                    src={photoUrl}
-                    alt={r.employeeName}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src = '/default-avatar.png';
-                    }}
-                  />
-                  <div
-                    style={{
-                      position: 'absolute',
-                      bottom: 8,
-                      left: 8,
-                      background: 'rgba(15, 23, 42, 0.75)',
-                      backdropFilter: 'blur(4px)',
-                      color: '#ffffff',
-                      padding: '3px 8px',
-                      borderRadius: 6,
-                      fontSize: 11,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {r.checkIn ? `Vào: ${r.checkIn.slice(0, 5)}` : `Ra: ${r.checkOut?.slice(0, 5) || '--:--'}`}
-                  </div>
-                  <div style={{ position: 'absolute', top: 8, right: 8 }}>
-                    <AttendanceBadge status={r.status} />
-                  </div>
+                <ImageIcon size={36} color="#94a3b8" style={{ margin: '0 auto 12px' }} />
+                <div style={{ fontWeight: 700, fontSize: 15, color: '#0f172a' }}>
+                  Chưa có ảnh chụp nhận diện AI nào theo bộ lọc hiện tại
                 </div>
-
-                {/* Card Info */}
-                <div style={{ padding: '12px 14px', flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ fontWeight: 700, fontSize: 14, color: '#0f172a' }}>
-                    {r.employeeName || 'Nhân viên'}
-                  </div>
-                  <div style={{ fontSize: 12, color: '#64748b' }}>
-                    {(r as any).employeeCode ? `${(r as any).employeeCode} · ` : ''}{formatDisplayDate(r.date)}
-                  </div>
-                  <div style={{ marginTop: 'auto', paddingTop: 6, borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 700,
-                        color: isMorning ? '#0284c7' : '#ea580c',
-                        background: isMorning ? '#f0f9ff' : '#fff7ed',
-                        padding: '2px 8px',
-                        borderRadius: 12,
-                      }}
-                    >
-                      {shiftLabel}
-                    </span>
-                    <span style={{ fontSize: 11, color: '#2563eb', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 3 }}>
-                      <Eye size={12} /> Bấm xem
-                    </span>
-                  </div>
+                <div style={{ fontSize: 13, marginTop: 4 }}>
+                  Các lượt chấm công qua Kiosk Camera AI sẽ tự động lưu ảnh Snapshot tại đây.
                 </div>
               </div>
             );
-          })}
-        </div>
+          }
+
+          return (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16 }}>
+              {photoRecords.map((r, idx) => {
+                const photoUrl = resolveAssetUrl((r.snapshotImage || r.inImage || r.outImage || (r as any).avatar) as string);
+                const isFullDay =
+                  (r.checkIn && parseInt(r.checkIn.slice(0, 2)) < 12) &&
+                  (!r.checkOut || parseInt(r.checkOut.slice(0, 2)) >= 14);
+                const shiftLabel =
+                  r.shiftName ||
+                  (isFullDay
+                    ? 'Ca Hành chính (08:00 - 17:00)'
+                    : r.checkIn && parseInt(r.checkIn.slice(0, 2)) < 12
+                    ? 'Ca Sáng (08:00 - 12:00)'
+                    : 'Ca Chiều (13:00 - 17:00)');
+
+                return (
+                  <div
+                    key={r.id || idx}
+                    onClick={() => handleOpenPhoto(r, shiftLabel)}
+                    style={{
+                      background: '#ffffff',
+                      borderRadius: 12,
+                      border: '1px solid #e2e8f0',
+                      overflow: 'hidden',
+                      cursor: 'pointer',
+                      boxShadow: '0 2px 6px rgba(0,0,0,0.04)',
+                      transition: 'all 0.2s ease',
+                      display: 'flex',
+                      flexDirection: 'column',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.transform = 'translateY(-2px)';
+                      e.currentTarget.style.boxShadow = '0 6px 16px rgba(0,0,0,0.08)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.transform = 'translateY(0)';
+                      e.currentTarget.style.boxShadow = '0 2px 6px rgba(0,0,0,0.04)';
+                    }}
+                  >
+                    {/* Photo Frame */}
+                    <div
+                      style={{
+                        position: 'relative',
+                        height: 180,
+                        background: 'linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <span style={{ color: 'rgba(255,255,255,0.85)', fontSize: 36, fontWeight: 800 }}>
+                        {(r.employeeName || 'NV').trim().split(' ').pop()?.charAt(0).toUpperCase() || 'N'}
+                      </span>
+                      <img
+                        src={photoUrl}
+                        alt={r.employeeName}
+                        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).style.display = 'none';
+                        }}
+                      />
+                      <div
+                        style={{
+                          position: 'absolute',
+                          bottom: 8,
+                          left: 8,
+                          background: 'rgba(15, 23, 42, 0.75)',
+                          backdropFilter: 'blur(4px)',
+                          color: '#ffffff',
+                          padding: '3px 8px',
+                          borderRadius: 6,
+                          fontSize: 11,
+                          fontWeight: 700,
+                        }}
+                      >
+                        {r.checkIn ? `Vào: ${r.checkIn.slice(0, 5)}` : `Ra: ${r.checkOut?.slice(0, 5) || '--:--'}`}
+                      </div>
+                      <div style={{ position: 'absolute', top: 8, right: 8 }}>
+                        <AttendanceBadge status={r.status} />
+                      </div>
+                    </div>
+
+                    {/* Card Info */}
+                    <div style={{ padding: '12px 14px', flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14, color: '#0f172a' }}>
+                        {r.employeeName || 'Nhân viên'}
+                      </div>
+                      <div style={{ fontSize: 12, color: '#64748b' }}>
+                        {(r as any).employeeCode ? `${(r as any).employeeCode} · ` : ''}{formatDisplayDate(r.date)}
+                      </div>
+                      <div style={{ marginTop: 'auto', paddingTop: 6, borderTop: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            color: !shiftLabel.toLowerCase().includes('chiều') ? '#0284c7' : '#ea580c',
+                            background: !shiftLabel.toLowerCase().includes('chiều') ? '#f0f9ff' : '#fff7ed',
+                            padding: '2px 8px',
+                            borderRadius: 12,
+                          }}
+                        >
+                          {shiftLabel}
+                        </span>
+                        <span style={{ fontSize: 11, color: '#2563eb', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 3 }}>
+                          <Eye size={12} /> Bấm xem
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()
       )}
 
       {/* MODAL 1: KHUNG ẢNH CHẤM CÔNG CỦA NHÂN VIÊN LẦN ĐÓ */}
@@ -887,6 +1123,15 @@ export default function AttendanceList() {
         onClose={() => setDetailModalOpen(false)}
         record={selectedRecord}
         onOpenPhoto={handleOpenPhoto}
+      />
+
+      {/* MODAL 3: CHẤM CÔNG BÙ / ĐIỀU CHỈNH THỦ CÔNG */}
+      <ManualAttendanceModal
+        isOpen={manualModalOpen}
+        onClose={() => setManualModalOpen(false)}
+        onSuccess={() => {
+          loadAttendance();
+        }}
       />
     </div>
   );

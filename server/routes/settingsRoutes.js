@@ -37,6 +37,7 @@ router.post('/test-email', role(['admin', 'hr']), async (req, res) => {
     if (!to) {
       return res.status(400).json({ message: 'Vui lòng cung cấp email người nhận.' });
     }
+    const appBaseUrl = (process.env.APP_URL || 'http://localhost:5173').trim().replace(/\/+$/, '');
     const result = await sendOnboardingEmail({
       to,
       employeeName: 'Nhân viên Thử nghiệm',
@@ -44,7 +45,7 @@ router.post('/test-email', role(['admin', 'hr']), async (req, res) => {
       position: 'Kỹ sư Thử nghiệm Email',
       department: 'Phòng Kỹ thuật & CNTT',
       tempPassword: 'Test@' + Math.floor(1000 + Math.random() * 9000),
-      loginUrl: 'http://localhost:5173/login',
+      loginUrl: `${appBaseUrl}/login`,
     });
     res.json(result);
   } catch (err) {

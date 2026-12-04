@@ -65,3 +65,265 @@ a {
   margin: 0 0 20px 0;
   font-size: 14px;
 }
+
+/* Thanh cuộn hiện đại chuẩn UI/UX cho toàn bộ bảng và khung danh sách */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* =========================================================
+   Multi-Device Responsive Layout (Desktop / Tablet / Phone)
+   Giữ nguyên 100% giao diện trên máy tính (> 900px)
+========================================================= */
+
+.vhr-mobile-menu-btn,
+.vhr-sidebar-close-btn {
+  display: none;
+}
+
+.vhr-sidebar-backdrop {
+  display: none;
+}
+
+/* Bảng dữ liệu rộng tự cho phép vuốt cuộn ngang mượt mà trên màn hình nhỏ */
+.vhr-main-content table {
+  max-width: 100%;
+}
+
+/* 1. Tablet & iPad (<= 1024px) */
+@media (max-width: 1024px) {
+  .vhr-hide-lg {
+    display: none !important;
+  }
+
+  .vhr-main-content {
+    padding: 20px !important;
+  }
+
+  /* Lịch làm việc 7 cột thu gọn thành 2 cột dễ đọc trên máy tính bảng */
+  .vhr-main-content div[style*="repeat(7, 1fr)"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+/* 2. Tablet dọc & Điện thoại (<= 900px): Thu Sidebar thành ngăn kéo trượt (Drawer) */
+@media (max-width: 900px) {
+  .vhr-mobile-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 8px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    color: #1e293b;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.15s ease;
+  }
+
+  .vhr-mobile-menu-btn:active {
+    background: #e2e8f0;
+  }
+
+  .vhr-sidebar-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .vhr-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.52);
+    backdrop-filter: blur(2px);
+    z-index: 998;
+  }
+
+  .vhr-sidebar {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    height: 100dvh;
+    max-width: 84vw;
+    z-index: 999;
+    transform: translateX(-105%);
+    transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .vhr-sidebar.is-open {
+    transform: translateX(0);
+  }
+
+  .vhr-hide-md {
+    display: none !important;
+  }
+
+  .vhr-topbar {
+    padding: 0 14px !important;
+  }
+
+  .vhr-topbar-search {
+    width: 100% !important;
+    max-width: 260px !important;
+  }
+}
+
+/* 3. Điện thoại di động (<= 768px) */
+@media (max-width: 768px) {
+  .vhr-hide-sm {
+    display: none !important;
+  }
+
+  .vhr-main-content {
+    padding: 14px 12px 80px 12px !important;
+    overflow-x: hidden;
+  }
+
+  .vhr-topbar-actions {
+    gap: 6px !important;
+  }
+
+  .vhr-user-chip {
+    padding: 3px 8px 3px 4px !important;
+  }
+
+  .vhr-user-chip-name {
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .vhr-logout-btn,
+  .vhr-topbar-link {
+    padding: 6px 9px !important;
+  }
+
+  /* Tự động chuyển các lưới 2 cột / 3 cột (Hồ sơ, Hợp đồng, Đơn từ, Form...) về 1 cột dọc trên điện thoại */
+  .vhr-main-content div[style*="grid-template-columns: 1fr 1fr"],
+  .vhr-main-content div[style*="grid-template-columns: 2fr 1fr"],
+  .vhr-main-content div[style*="grid-template-columns: 1.35fr 1fr"],
+  .vhr-main-content div[style*="grid-template-columns: 1.2fr 1fr"],
+  .vhr-main-content div[style*="grid-template-columns: 1fr 1.4fr"],
+  .vhr-main-content div[style*="grid-template-columns: repeat(2, 1fr)"],
+  .vhr-main-content div[style*="grid-template-columns: repeat(3, 1fr)"],
+  .vhr-modal-card div[style*="grid-template-columns: 1fr 1fr"],
+  .vhr-modal-card div[style*="grid-template-columns: 2fr 1fr"],
+  .vhr-modal-card div[style*="grid-template-columns: repeat(2, 1fr)"],
+  .vhr-modal-card div[style*="grid-template-columns: repeat(3, 1fr)"] {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Cho phép mọi khung chứa bảng cuộn ngang trên điện thoại thay vì bị cắt chữ */
+  .vhr-main-content div:has(> table) {
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .vhr-main-content table {
+    min-width: 600px;
+  }
+
+  /* Tối ưu Modal trên màn hình điện thoại */
+  .vhr-modal-backdrop {
+    padding: 10px !important;
+  }
+
+  .vhr-modal-card {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 92dvh !important;
+    border-radius: 14px !important;
+  }
+
+  .vhr-modal-header {
+    padding: 14px 16px !important;
+  }
+
+  .vhr-modal-body {
+    padding: 16px !important;
+  }
+
+  .vhr-modal-footer {
+    padding: 12px 16px !important;
+    flex-wrap: wrap;
+  }
+
+  /* Khung thông báo chuông không bị tràn khỏi mép trái điện thoại */
+  .vhr-notif-popover {
+    position: fixed !important;
+    top: 64px !important;
+    left: 10px !important;
+    right: 10px !important;
+    width: auto !important;
+    max-width: calc(100vw - 20px) !important;
+  }
+
+  /* Bong bóng & khung Chat AI vừa khít màn hình điện thoại */
+  .vhr-ai-fab {
+    bottom: 14px !important;
+    right: 14px !important;
+    padding: 9px 14px 9px 11px !important;
+  }
+
+  .vhr-ai-fab-sub {
+    display: none !important;
+  }
+
+  .vhr-ai-panel {
+    left: 10px !important;
+    right: 10px !important;
+    bottom: 10px !important;
+    width: auto !important;
+    max-width: none !important;
+    height: 80dvh !important;
+    max-height: 84dvh !important;
+  }
+}
+
+/* 4. Điện thoại màn hình nhỏ (<= 600px) */
+@media (max-width: 600px) {
+  .vhr-hide-xs {
+    display: none !important;
+  }
+
+  .vhr-topbar-search {
+    max-width: 165px !important;
+  }
+
+  /* Lịch làm việc của tôi xếp thành danh sách từng ngày 1 cột rõ ràng */
+  .vhr-main-content div[style*="repeat(7, 1fr)"] {
+    grid-template-columns: 1fr !important;
+  }
+
+  .page-title {
+    font-size: 19px;
+  }
+}

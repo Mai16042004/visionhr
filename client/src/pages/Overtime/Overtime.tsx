@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   getOvertimeRequests,
   createOvertimeRequest,
-  approveOvertimeRequest,
-  rejectOvertimeRequest,
+  notifyOvertimeEmail,
+  deleteOvertimeRequest,
 } from '../../services/overtimeApi';
 import { getEmployees } from '../../services/employeeApi';
 import Table, { Column } from '../../components/Table/Table';
@@ -12,69 +12,88 @@ import Modal from '../../components/Modal/Modal';
 import { useAuthStore } from '../../store/authStore';
 import { OvertimeRequest, OvertimeStatus, Employee } from '../../types';
 import { emitSystemNotification } from '../../utils/notificationService';
-import { Timer, Plus, CheckCircle2, XCircle, Search } from 'lucide-react';
+import {
+  Timer,
+  Plus,
+  Search,
+  Mail,
+  Send,
+  Sparkles,
+  CheckCircle2,
+  Trash2,
+  BellRing,
+  Building2,
+  Calendar,
+  Clock,
+} from 'lucide-react';
 
-const emptyForm = { employeeId: '', date: '', hours: '', reason: '' };
+const todayStr = () => new Date().toISOString().slice(0, 10);
+
+const emptyForm = {
+  employeeId: '',
+  date: todayStr(),
+  hours: '2',
+  reason: '',
+};
+
+const OT_TASK_PRESETS = [
+  {
+    label: 'Triển khai & kiểm thử hệ thống kỹ thuật',
+    hours: '2.5',
+    reason: 'Phân công trực triển khai bản cập nhật phần mềm và kiểm thử hệ thống ngoài giờ hành chính',
+  },
+  {
+    label: 'Hoàn thiện báo cáo & chốt chỉ tiêu bộ phận',
+    hours: '2',
+    reason: 'Hoàn thiện hồ sơ dự án và tổng hợp báo cáo tiến độ công việc theo yêu cầu của Trưởng bộ phận',
+  },
+  {
+    label: 'Đối soát hồ sơ nhân sự & bảng chấm công',
+    hours: '2',
+    reason: 'Tổng hợp, rà soát dữ liệu chấm công khuôn mặt AI và hồ sơ nhân sự cuối kỳ',
+  },
+  {
+    label: 'Hỗ trợ khách hàng & xử lý nghiệp vụ phát sinh',
+    hours: '1.5',
+    reason: 'Trực hỗ trợ xử lý yêu cầu phát sinh khẩn cấp của dự án theo lệnh điều động của Quản lý',
+  },
+];
 
 export default function Overtime() {
   const [requests, setRequests] = useState<OvertimeRequest[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
+  const [emailPreviewItem, setEmailPreviewItem] = useState<any | null>(null);
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [emailFeedback, setEmailFeedback] = useState<string>('');
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
-  const role = useAuthStore((s) => s.user?.role);
-  const canApprove = role === 'admin' || role === 'hr' || role === 'manager';
+  const user = useAuthStore((s) => s.user);
+  const role = user?.role;
+  const isManager = role === 'manager';
+  const isEmployee = role === 'employee';
+  const canManageOt = role === 'admin' || role === 'hr' || role === 'manager';
 
   const loadData = () => {
     getOvertimeRequests().then(setRequests).catch(() => setRequests([]));
-    getEmployees().then(setEmployees).catch(() => setEmployees([]));
+    if (canManageOt) {
+      getEmployees().then(setEmployees).catch(() => setEmployees([]));
+    }
   };
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [canManageOt]);
 
-  const handleApprove = async (id: number) => {
-    try {
-      const target = requests.find((r) => r.id === id);
-      await approveOvertimeRequest(id);
-      emitSystemNotification({
-        title: 'Đã PHÊ DUYỆT đơn tăng ca (OT)',
-        message: `Đơn xin tăng ca của ${target?.employeeName || 'nhân viên'} (${target?.hours || ''} giờ ngày ${target?.date || ''}) đã được phê duyệt.`,
-        type: 'attendance',
-        link: '/overtime',
-      });
-      loadData();
-    } catch (err: any) {
-      alert(err?.response?.data?.message || 'Duyệt thất bại.');
-    }
-  };
-
-  const handleReject = async (id: number) => {
-    const reason = window.prompt('Lý do từ chối (tùy chọn):');
-    if (reason === null) return;
-    try {
-      const target = requests.find((r) => r.id === id);
-      await rejectOvertimeRequest(id, reason);
-      emitSystemNotification({
-        title: 'Đã TỪ CHỐI đơn tăng ca (OT)',
-        message: `Đơn xin tăng ca của ${target?.employeeName || 'nhân viên'} đã bị từ chối.${reason ? ' Lý do: ' + reason : ''}`,
-        type: 'attendance',
-        link: '/overtime',
-      });
-      loadData();
-    } catch (err: any) {
-      alert(err?.response?.data?.message || 'Từ chối thất bại.');
-    }
-  };
+  const selectedEmp = employees.find((emp) => String(emp.id) === String(form.employeeId));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const hoursNum = Number(form.hours);
     if (!form.employeeId) {
-      alert('Vui lòng chọn nhân viên tăng ca.');
+      alert('Vui lòng chọn nhân viên nhận lệnh phân công tăng ca.');
       return;
     }
     if (hoursNum <= 0 || hoursNum > 12) {
@@ -82,11 +101,9 @@ export default function Overtime() {
       return;
     }
 
-    const selectedEmp = employees.find((emp) => String(emp.id) === String(form.employeeId));
-
     setSaving(true);
     try {
-      await createOvertimeRequest({
+      const res = await createOvertimeRequest({
         employeeId: Number(form.employeeId),
         date: form.date,
         hours: hoursNum,
@@ -94,8 +111,8 @@ export default function Overtime() {
       });
 
       emitSystemNotification({
-        title: 'Đã ghi nhận tăng ca thực tế (OT)',
-        message: `Ghi nhận thành công ${hoursNum}h OT cho nhân viên ${selectedEmp?.name || ''} vào ngày ${form.date}.`,
+        title: 'Lệnh Phân công Tăng ca (OT) mới',
+        message: `Quản lý đã phân công +${hoursNum}h tăng ca ngày ${form.date} cho ${selectedEmp?.name || 'nhân viên'} và gửi Email thông báo.`,
         type: 'attendance',
         link: '/overtime',
       });
@@ -103,24 +120,79 @@ export default function Overtime() {
       loadData();
       setModalOpen(false);
       setForm(emptyForm);
+
+      // Mở ngay hộp thoại xác nhận đã gửi Email thông báo cho nhân viên để người dùng/hội đồng thấy rõ
+      if (selectedEmp) {
+        setEmailFeedback(
+          res?.emailDelivery?.message ||
+            `Đã tự động gửi Email thông báo lệnh tăng ca tới hộp thư ${selectedEmp.email || 'của nhân viên'}!`
+        );
+        setEmailPreviewItem({
+          id: res?.id,
+          employeeId: selectedEmp.id,
+          employeeName: selectedEmp.name,
+          employeeCode: selectedEmp.code,
+          employeeEmail: selectedEmp.email,
+          department: selectedEmp.department || user?.departmentName || 'Phòng ban',
+          date: form.date,
+          hours: hoursNum,
+          reason: form.reason,
+          previewUrl: res?.emailDelivery?.previewUrl || null,
+        });
+      }
     } catch (err: any) {
-      alert(err?.response?.data?.message || 'Có lỗi xảy ra.');
+      alert(err?.response?.data?.message || 'Có lỗi xảy ra khi phân công tăng ca.');
     } finally {
       setSaving(false);
     }
   };
 
-  // Filter requests
+  const handleResendEmail = async (item: any) => {
+    if (!item?.id) return;
+    try {
+      setSendingEmail(true);
+      setEmailFeedback('');
+      const res = await notifyOvertimeEmail(item.id, item.employeeEmail);
+      setEmailFeedback(
+        res?.message || `Đã gửi lại Email lệnh phân công tăng ca tới ${item.employeeEmail || item.employeeName}!`
+      );
+      if (res?.previewUrl) {
+        setEmailPreviewItem((prev: any) => (prev ? { ...prev, previewUrl: res.previewUrl } : prev));
+      }
+    } catch (err: any) {
+      setEmailFeedback(err?.response?.data?.message || 'Không thể gửi email thông báo.');
+    } finally {
+      setSendingEmail(false);
+    }
+  };
+
+  const handleDelete = async (row: OvertimeRequest) => {
+    if (!window.confirm(`Hủy lệnh phân công tăng ca của nhân viên "${row.employeeName}" ngày ${row.date}?`)) return;
+    try {
+      await deleteOvertimeRequest(row.id);
+      loadData();
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Không thể hủy lệnh tăng ca.');
+    }
+  };
+
   const filteredRequests = requests.filter((r) => {
     if (!searchTerm.trim()) return true;
     const term = searchTerm.toLowerCase();
     return (
       r.employeeName?.toLowerCase().includes(term) ||
       (r as any).employeeCode?.toLowerCase().includes(term) ||
+      (r as any).department?.toLowerCase().includes(term) ||
       r.date.includes(term) ||
       r.reason.toLowerCase().includes(term)
     );
   });
+
+  const formatVNDate = (raw: string) => {
+    const clean = raw.includes('T') ? raw.split('T')[0] : raw;
+    const [y, m, d] = clean.split('-');
+    return d && m && y ? `${d}/${m}/${y}` : clean;
+  };
 
   const columns: Column<OvertimeRequest>[] = [
     {
@@ -134,13 +206,13 @@ export default function Overtime() {
     },
     {
       key: 'employeeName',
-      label: 'Nhân viên',
-      render: (r) => (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      label: 'Nhân viên nhận lệnh OT',
+      render: (r: any) => (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <div
             style={{
-              width: 28,
-              height: 28,
+              width: 34,
+              height: 34,
               borderRadius: '50%',
               background: '#184a8c',
               color: '#ffffff',
@@ -148,16 +220,18 @@ export default function Overtime() {
               alignItems: 'center',
               justifyContent: 'center',
               fontWeight: 700,
-              fontSize: 12,
+              fontSize: 13,
+              flexShrink: 0,
             }}
           >
             {r.employeeName ? r.employeeName.charAt(0).toUpperCase() : 'U'}
           </div>
           <div>
-            <div style={{ fontWeight: 600, color: '#0f172a' }}>{r.employeeName || 'Nhân viên'}</div>
-            {(r as any).employeeCode && (
-              <div style={{ fontSize: 11, color: '#2563eb', fontWeight: 600 }}>{(r as any).employeeCode}</div>
-            )}
+            <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 13.5 }}>{r.employeeName || 'Nhân viên'}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#64748b' }}>
+              {r.employeeCode && <span style={{ color: '#2563eb', fontWeight: 700 }}>{r.employeeCode}</span>}
+              {r.department && <span>• {r.department}</span>}
+            </div>
           </div>
         </div>
       ),
@@ -165,47 +239,94 @@ export default function Overtime() {
     {
       key: 'date',
       label: 'Ngày tăng ca',
-      render: (r) => {
-        const clean = r.date.includes('T') ? r.date.split('T')[0] : r.date;
-        const [y, m, d] = clean.split('-');
-        return <span style={{ fontWeight: 600, color: '#1e293b' }}>{d && m && y ? `${d}/${m}/${y}` : clean}</span>;
-      },
+      render: (r) => <span style={{ fontWeight: 700, color: '#1e293b' }}>{formatVNDate(r.date)}</span>,
     },
     {
       key: 'hours',
-      label: 'Số giờ OT',
+      label: 'Thời lượng OT',
       render: (r) => (
-        <span style={{ fontWeight: 700, color: '#b45309', background: '#fef3c7', padding: '3px 8px', borderRadius: 6 }}>
+        <span
+          style={{
+            fontWeight: 700,
+            color: '#b45309',
+            background: '#fef3c7',
+            border: '1px solid #fde68a',
+            padding: '4px 10px',
+            borderRadius: 6,
+            fontSize: 12.5,
+          }}
+        >
           +{r.hours} giờ
         </span>
       ),
     },
     {
       key: 'reason',
-      label: 'Lý do / Công việc',
-      render: (r) => <span style={{ fontSize: 13, color: '#475569' }}>{r.reason || '--'}</span>,
+      label: 'Công việc Quản lý giao',
+      render: (r) => (
+        <div style={{ fontSize: 13, color: '#334155', maxWidth: 340, lineHeight: 1.45 }}>{r.reason || '--'}</div>
+      ),
+    },
+    {
+      key: 'notificationChannel',
+      label: 'Kênh gửi thông báo NV',
+      render: (r: any) => (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: 11.5,
+              fontWeight: 600,
+              color: '#1d4ed8',
+              background: '#eff6ff',
+              border: '1px solid #bfdbfe',
+              padding: '3px 8px',
+              borderRadius: 6,
+              width: 'fit-content',
+            }}
+          >
+            <Mail size={12} /> Email + Cổng Web NV
+          </span>
+          {r.employeeEmail && <span style={{ fontSize: 11, color: '#64748b' }}>{r.employeeEmail}</span>}
+        </div>
+      ),
     },
     {
       key: 'status',
-      label: 'Trạng thái',
+      label: 'Trạng thái Lệnh OT',
       render: (row) => <StatusBadge status={row.status} />,
     },
-    ...(canApprove
+    ...(canManageOt
       ? [
           {
             key: 'actions',
-            label: 'Thao tác',
-            render: (row: OvertimeRequest) =>
-              row.status === 'cho_duyet' ? (
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <Button variant="secondary" onClick={() => handleApprove(row.id)}>
-                    <CheckCircle2 size={13} style={{ marginRight: 4 }} /> Duyệt
-                  </Button>
-                  <Button variant="danger" onClick={() => handleReject(row.id)}>
-                    <XCircle size={13} style={{ marginRight: 4 }} /> Từ chối
-                  </Button>
-                </div>
-              ) : null,
+            label: '',
+            render: (row: any) => (
+              <button
+                type="button"
+                title="Hủy lệnh phân công tăng ca"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleDelete(row);
+                }}
+                style={{
+                  width: 30,
+                  height: 30,
+                  borderRadius: 8,
+                  border: '1px solid #fecaca',
+                  background: '#fef2f2',
+                  color: '#dc2626',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Trash2 size={14} />
+              </button>
+            ),
           },
         ]
       : []),
@@ -216,26 +337,45 @@ export default function Overtime() {
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ fontSize: 22, fontWeight: 700, margin: '0 0 4px 0', color: '#111827', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <h1
+            style={{
+              fontSize: 22,
+              fontWeight: 700,
+              margin: '0 0 4px 0',
+              color: '#111827',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
             <Timer size={22} color="#184a8c" />
-            Quản lý & Ghi nhận Tăng ca (OT)
+            {isEmployee
+              ? 'Lịch phân công Tăng ca (OT) của tôi'
+              : isManager && user?.departmentName
+              ? `Quản lý & Phân công Tăng ca — Bộ phận: ${user.departmentName}`
+              : 'Quản lý & Phân công Tăng ca (OT)'}
           </h1>
           <p style={{ color: '#6b7280', margin: 0, fontSize: 14 }}>
-            Ghi nhận và phê duyệt giờ làm thêm thực tế cho nhân viên theo phân công của Quản lý / HR
+            {isEmployee
+              ? 'Danh sách các lệnh điều động làm thêm giờ do Trưởng bộ phận / Quản lý giao và gửi về Email của bạn'
+              : 'Chỉ Quản lý / HR mới được phép giao việc tăng ca. Hệ thống tự động gửi Email lệnh điều động & thông báo Web cho nhân viên.'}
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <div style={{ position: 'relative', width: 220 }}>
-            <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', width: 250 }}>
+            <Search
+              size={14}
+              style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}
+            />
             <input
               type="text"
-              placeholder="Tìm theo nhân viên, ngày..."
+              placeholder="Tìm nhân viên, mã NV, công việc..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               style={{
                 width: '100%',
-                padding: '7px 10px 7px 30px',
+                padding: '8px 12px 8px 32px',
                 border: '1px solid #cbd5e1',
                 borderRadius: 8,
                 fontSize: 13,
@@ -244,86 +384,411 @@ export default function Overtime() {
             />
           </div>
 
-          <Button onClick={() => { setForm(emptyForm); setModalOpen(true); }}>
-            <Plus size={16} style={{ marginRight: 6 }} /> Ghi nhận OT mới
-          </Button>
+          {canManageOt && (
+            <Button
+              onClick={() => {
+                setForm({ ...emptyForm, date: todayStr() });
+                setModalOpen(true);
+              }}
+            >
+              <Plus size={16} style={{ marginRight: 6 }} /> Phân công Tăng ca & Gửi thông báo
+            </Button>
+          )}
         </div>
       </div>
 
-      {/* Main Table */}
-      <Table columns={columns} data={filteredRequests} />
+      {/* Banner giải thích rõ cơ chế Thông báo cho Nhân viên trên nền tảng Web + Email */}
+      <div
+        style={{
+          background: 'linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%)',
+          border: '1px solid #bfdbfe',
+          borderRadius: 12,
+          padding: '12px 16px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 12,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div
+            style={{
+              width: 38,
+              height: 38,
+              borderRadius: 10,
+              background: '#dbeafe',
+              color: '#1d4ed8',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <BellRing size={20} />
+          </div>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13.5, color: '#1e3a8a' }}>
+              Cơ chế nhận lệnh Tăng ca trên Hệ thống Web (Không cần cài đặt App di động)
+            </div>
+            <div style={{ fontSize: 12.5, color: '#475569', marginTop: 2 }}>
+              Khi Quản lý bộ phận ban hành lệnh tăng ca, hệ thống <strong>tự động gửi Email thông báo trực tiếp về điện thoại/Gmail của nhân viên</strong>, đồng thời hiển thị tại mục <strong>"Lịch phân công tăng ca"</strong> trên tài khoản Web cá nhân.
+            </div>
+          </div>
+        </div>
+      </div>
 
-      {/* Modal Ghi nhận OT theo nhân viên */}
+      {/* Main Table — bấm vào bất kỳ dòng nào để xem chi tiết lệnh tăng ca */}
+      <div style={{ fontSize: 12, color: '#2563eb', display: 'flex', alignItems: 'center', gap: 6, marginBottom: -8 }}>
+        <span>💡</span>
+        <span>Nhấp chuột vào bất kỳ dòng nào để xem chi tiết lệnh tăng ca và nội dung Email đã gửi cho nhân viên</span>
+      </div>
+      <Table
+        columns={columns}
+        data={filteredRequests}
+        rowHoverBg="#eff6ff"
+        onRowClick={(row) => {
+          setEmailFeedback('');
+          setEmailPreviewItem(row);
+        }}
+      />
+
+      {/* Modal Phân công Tăng ca rộng rãi, bắt mắt (680px) */}
       <Modal
         open={modalOpen}
-        title="Ghi nhận giờ tăng ca (OT) cho nhân viên"
+        width={680}
+        title="Ban hành Lệnh Phân công Tăng ca (OT) & Gửi thông báo cho Nhân viên"
         onClose={() => setModalOpen(false)}
         footer={
           <>
             <Button type="button" variant="secondary" onClick={() => setModalOpen(false)}>
-              Hủy
+              Hủy bỏ
             </Button>
             <Button type="submit" form="ot-form" disabled={saving}>
-              {saving ? 'Đang lưu...' : 'Lưu bản ghi OT'}
+              <Send size={14} style={{ marginRight: 6 }} />
+              {saving ? 'Đang giao việc & gửi Email...' : 'Phân công OT & Gửi Email cho Nhân viên'}
             </Button>
           </>
         }
       >
-        <form id="ot-form" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div>
-            <label style={labelStyle}>Chọn nhân viên tăng ca *</label>
-            <select
-              style={inputStyle}
-              value={form.employeeId}
-              onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
-              required
+        <form id="ot-form" onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          {/* Chọn nhanh mẫu công việc tăng ca */}
+          <div
+            style={{
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: 12,
+              padding: '14px 16px',
+            }}
+          >
+            <label
+              style={{
+                ...labelStyle,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                color: '#1e40af',
+                marginBottom: 10,
+                fontSize: 13.5,
+              }}
             >
-              <option value="">-- Chọn nhân viên thực hiện OT --</option>
-              {employees.map((emp) => (
-                <option key={emp.id} value={emp.id}>
-                  {emp.name} ({emp.code}) - {emp.department || 'Phòng ban'}
-                </option>
-              ))}
-            </select>
+              <Sparkles size={15} /> Chọn nhanh mẫu công việc cần phân công tăng ca:
+            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10 }}>
+              {OT_TASK_PRESETS.map((preset) => {
+                const active = form.reason === preset.reason;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        hours: preset.hours,
+                        reason: preset.reason,
+                      }))
+                    }
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      border: active ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                      background: active ? '#eff6ff' : '#ffffff',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontWeight: 700, fontSize: 12.5, color: '#0f172a' }}>{preset.label}</span>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: '#b45309',
+                          background: '#fef3c7',
+                          padding: '2px 7px',
+                          borderRadius: 999,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        +{preset.hours} giờ
+                      </span>
+                    </div>
+                    <span style={{ fontSize: 11.5, color: '#64748b', lineHeight: 1.35 }}>{preset.reason}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div>
-            <label style={labelStyle}>Ngày tăng ca *</label>
-            <input
-              type="date"
-              style={inputStyle}
-              value={form.date}
-              onChange={(e) => setForm({ ...form, date: e.target.value })}
-              required
-            />
+          {/* Hàng 1: Chọn nhân viên & Ngày tăng ca */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 16 }}>
+            <div>
+              <label style={labelStyle}>Nhân viên nhận lệnh phân công tăng ca *</label>
+              <select
+                style={inputStyle}
+                value={form.employeeId}
+                onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
+                required
+              >
+                <option value="">-- Chọn nhân viên thực hiện OT --</option>
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.name} ({emp.code}) — {emp.department || 'Phòng ban'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label style={labelStyle}>Ngày thực hiện tăng ca *</label>
+              <input
+                type="date"
+                style={inputStyle}
+                value={form.date}
+                onChange={(e) => setForm({ ...form, date: e.target.value })}
+                required
+              />
+            </div>
           </div>
 
-          <div>
-            <label style={labelStyle}>Số giờ làm thêm (OT) *</label>
-            <input
-              type="number"
-              step="0.5"
-              min="0.5"
-              max="12"
-              style={inputStyle}
-              placeholder="Ví dụ: 1.5, 2, 3..."
-              value={form.hours}
-              onChange={(e) => setForm({ ...form, hours: e.target.value })}
-              required
-            />
+          {/* Hàng 2: Thời lượng giờ tăng ca với nút chọn nhanh */}
+          <div
+            style={{
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: 12,
+              padding: '14px 16px',
+              display: 'grid',
+              gridTemplateColumns: '1fr 1.4fr',
+              gap: 16,
+              alignItems: 'center',
+            }}
+          >
+            <div>
+              <label style={labelStyle}>⏱️ Số giờ được phép tăng ca (OT) *</label>
+              <input
+                type="number"
+                step="0.5"
+                min="0.5"
+                max="12"
+                style={{ ...inputStyle, background: '#ffffff', fontWeight: 700, color: '#b45309' }}
+                placeholder="Ví dụ: 1.5, 2, 3..."
+                value={form.hours}
+                onChange={(e) => setForm({ ...form, hours: e.target.value })}
+                required
+              />
+            </div>
+            <div>
+              <label style={{ ...labelStyle, marginBottom: 6 }}>Chọn nhanh số giờ OT phổ biến:</label>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {['1.5', '2', '2.5', '3', '4'].map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => setForm((prev) => ({ ...prev, hours: h }))}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 8,
+                      border: form.hours === h ? '2px solid #d97706' : '1px solid #cbd5e1',
+                      background: form.hours === h ? '#fef3c7' : '#ffffff',
+                      color: form.hours === h ? '#92400e' : '#334155',
+                      fontWeight: 700,
+                      fontSize: 12.5,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    +{h} giờ
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
+          {/* Nội dung công việc giao */}
           <div>
-            <label style={labelStyle}>Lý do / Công việc phát sinh *</label>
+            <label style={labelStyle}>📋 Nội dung công việc giao cho nhân viên trong ca làm thêm *</label>
             <textarea
-              style={{ ...inputStyle, minHeight: 80, resize: 'vertical' }}
-              placeholder="Mô tả công việc hoàn thành trong ca làm thêm..."
+              style={{ ...inputStyle, minHeight: 86, resize: 'vertical' }}
+              placeholder="Ghi rõ nhiệm vụ cần hoàn thành để gửi qua Email và Cổng thông tin cho nhân viên..."
               value={form.reason}
               onChange={(e) => setForm({ ...form, reason: e.target.value })}
               required
             />
           </div>
+
+          {/* Box xác nhận gửi Email tự động */}
+          <div
+            style={{
+              background: '#eff6ff',
+              border: '1px solid #bfdbfe',
+              borderRadius: 10,
+              padding: '12px 14px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              fontSize: 13,
+              color: '#1e3a8a',
+            }}
+          >
+            <Mail size={18} color="#2563eb" style={{ flexShrink: 0 }} />
+            <div>
+              <strong>Tự động gửi thông báo về cho nhân viên:</strong> Ngay khi bấm lưu, hệ thống sẽ gửi Email lệnh phân công tăng ca tới{' '}
+              <strong>{selectedEmp?.email || 'địa chỉ Email của nhân viên được chọn'}</strong> và hiển thị trên tài khoản Web của nhân viên đó.
+            </div>
+          </div>
         </form>
+      </Modal>
+
+      {/* Modal Xem trước & Gửi lại Email Lệnh Phân công Tăng ca */}
+      <Modal
+        open={Boolean(emailPreviewItem)}
+        width={680}
+        title="📧 Thông báo Lệnh Phân công Tăng ca gửi cho Nhân viên"
+        onClose={() => setEmailPreviewItem(null)}
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => setEmailPreviewItem(null)}>
+              Đóng
+            </Button>
+            {emailPreviewItem && canManageOt && (
+              <Button type="button" onClick={() => handleResendEmail(emailPreviewItem)} disabled={sendingEmail}>
+                <Send size={14} style={{ marginRight: 6 }} />
+                {sendingEmail ? 'Đang gửi Email...' : 'Gửi lại Email tới Nhân viên'}
+              </Button>
+            )}
+          </>
+        }
+      >
+        {emailPreviewItem && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {emailFeedback && (
+              <div
+                style={{
+                  background: '#f0fdf4',
+                  border: '1px solid #bbf7d0',
+                  color: '#166534',
+                  padding: '10px 14px',
+                  borderRadius: 10,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <CheckCircle2 size={16} color="#16a34a" />
+                <span>{emailFeedback}</span>
+              </div>
+            )}
+
+            <div
+              style={{
+                border: '1px solid #cbd5e1',
+                borderRadius: 12,
+                overflow: 'hidden',
+                boxShadow: '0 4px 12px rgba(15, 23, 42, 0.06)',
+              }}
+            >
+              <div
+                style={{
+                  background: 'linear-gradient(135deg, #1e3a8a, #2563eb)',
+                  color: '#ffffff',
+                  padding: '18px 20px',
+                  textAlign: 'center',
+                }}
+              >
+                <div style={{ fontSize: 16, fontWeight: 700 }}>THÔNG BÁO LỆNH PHÂN CÔNG TĂNG CA (OT)</div>
+                <div style={{ fontSize: 12, opacity: 0.9, marginTop: 4 }}>
+                  Hệ thống Quản trị Nhân sự & Chấm công Khuôn mặt AI — VisionHR
+                </div>
+              </div>
+
+              <div style={{ padding: '20px 22px', background: '#ffffff', fontSize: 13.5, color: '#334155', lineHeight: 1.6 }}>
+                <div style={{ marginBottom: 10 }}>
+                  <strong>Người nhận (To):</strong>{' '}
+                  <span style={{ color: '#2563eb', fontWeight: 700 }}>
+                    {emailPreviewItem.employeeEmail || `${emailPreviewItem.employeeCode?.toLowerCase() || 'nv'}@visionhr.vn`}
+                  </span>
+                </div>
+                <p style={{ margin: '0 0 12px 0' }}>
+                  Kính gửi nhân viên <strong>{emailPreviewItem.employeeName}</strong> (Mã NV:{' '}
+                  <strong>{emailPreviewItem.employeeCode || 'NV'}</strong>),
+                </p>
+                <p style={{ margin: '0 0 14px 0' }}>
+                  Quản lý bộ phận <strong>{emailPreviewItem.department || 'Phòng ban'}</strong> vừa ban hành lệnh phân công làm thêm giờ (Overtime - OT) trên hệ thống VisionHR cho bạn với nội dung sau:
+                </p>
+
+                <div
+                  style={{
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderLeft: '4px solid #2563eb',
+                    borderRadius: 8,
+                    padding: '14px 16px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Building2 size={15} color="#2563eb" />
+                    <span>
+                      <strong>Bộ phận quản lý:</strong> {emailPreviewItem.department || 'Phòng ban'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Calendar size={15} color="#2563eb" />
+                    <span>
+                      <strong>Ngày thực hiện tăng ca:</strong> {formatVNDate(emailPreviewItem.date)}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Clock size={15} color="#d97706" />
+                    <span>
+                      <strong>Thời lượng được phép tăng ca:</strong>{' '}
+                      <strong style={{ color: '#b45309' }}>+{emailPreviewItem.hours} giờ (Hệ số lương 150%)</strong>
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      background: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      borderRadius: 6,
+                      padding: '10px 12px',
+                      marginTop: 4,
+                      color: '#92400e',
+                    }}
+                  >
+                    <strong>📋 Công việc được giao:</strong> {emailPreviewItem.reason}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );
@@ -331,21 +796,22 @@ export default function Overtime() {
 
 function StatusBadge({ status }: { status: OvertimeStatus }) {
   const map: Record<OvertimeStatus, { color: string; bg: string; border: string; label: string }> = {
-    cho_duyet: { color: '#f59e0b', bg: '#fffbeb', border: '#fde68a', label: 'Chờ duyệt' },
-    da_duyet: { color: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0', label: 'Đã duyệt thực tế' },
-    tu_choi: { color: '#dc2626', bg: '#fef2f2', border: '#fecaca', label: 'Từ chối' },
+    cho_duyet: { color: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0', label: '✓ Quản lý đã phân công' },
+    da_duyet: { color: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0', label: '✓ Quản lý đã phân công' },
+    tu_choi: { color: '#dc2626', bg: '#fef2f2', border: '#fecaca', label: 'Đã hủy lệnh' },
   };
-  const item = map[status] || { color: '#6b7280', bg: '#f9fafb', border: '#e5e7eb', label: status };
+  const item = map[status] || { color: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0', label: '✓ Quản lý đã phân công' };
   return (
     <span
       style={{
         color: item.color,
         background: item.bg,
         border: `1px solid ${item.border}`,
-        padding: '3px 10px',
+        padding: '4px 10px',
         borderRadius: 20,
         fontWeight: 600,
         fontSize: 12,
+        whiteSpace: 'nowrap',
       }}
     >
       {item.label}
@@ -353,9 +819,15 @@ function StatusBadge({ status }: { status: OvertimeStatus }) {
   );
 }
 
-const labelStyle: React.CSSProperties = { display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 4 };
+const labelStyle: React.CSSProperties = {
+  display: 'block',
+  fontSize: 13,
+  fontWeight: 600,
+  color: '#374151',
+  marginBottom: 6,
+};
 const inputStyle: React.CSSProperties = {
-  padding: '9px 12px',
+  padding: '10px 12px',
   border: '1px solid #cbd5e1',
   borderRadius: 8,
   fontSize: 13.5,

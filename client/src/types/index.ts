@@ -112,10 +112,18 @@ export interface OvertimeRequest {
 export interface PayrollRecord {
   id: number;
   employeeId?: number;
+  employeeCode?: string;
   employeeName: string;
+  position?: string;
+  departmentId?: number;
+  departmentName?: string;
   month: string;
   baseSalary: number;
+  workDays?: number;
+  otHours?: number;
   otPay: number;
+  insuranceDeduction?: number;
+  allowance?: number;
   netSalary: number;
 }
 

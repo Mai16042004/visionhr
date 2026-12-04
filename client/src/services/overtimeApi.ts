@@ -6,17 +6,17 @@ export const getOvertimeRequests = async (): Promise<OvertimeRequest[]> => {
   return data;
 };
 
-export const createOvertimeRequest = async (payload: Partial<OvertimeRequest>): Promise<{ id: number }> => {
+export const createOvertimeRequest = async (payload: Partial<OvertimeRequest>): Promise<any> => {
   const { data } = await axiosClient.post('/overtime', payload);
   return data;
 };
 
-export const approveOvertimeRequest = async (id: string | number): Promise<{ message: string }> => {
-  const { data } = await axiosClient.patch(`/overtime/${id}/approve`);
+export const notifyOvertimeEmail = async (id: string | number, to?: string): Promise<any> => {
+  const { data } = await axiosClient.post(`/overtime/${id}/notify`, { to });
   return data;
 };
 
-export const rejectOvertimeRequest = async (id: string | number, reason?: string): Promise<{ message: string }> => {
-  const { data } = await axiosClient.patch(`/overtime/${id}/reject`, { reason });
+export const deleteOvertimeRequest = async (id: string | number): Promise<{ message: string }> => {
+  const { data } = await axiosClient.delete(`/overtime/${id}`);
   return data;
 };

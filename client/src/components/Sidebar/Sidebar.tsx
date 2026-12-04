@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { NavLink, Link } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { NavLink, Link, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   Users,
@@ -12,78 +12,301 @@ import {
   CalendarOff,
   Timer,
   CircleDollarSign,
-  Bot,
   BarChart3,
   ScrollText,
   Settings,
   Search,
   ExternalLink,
   ChevronRight,
+  ChevronDown,
   User,
   History,
   CalendarDays,
   FileText,
+  ShieldCheck,
+  Sparkles,
+  Image as ImageIcon,
+  X,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { UserRole } from '../../types';
+import { KIOSK_ALLOWED_ROLES } from '../../config/featureFlags';
+
+interface SubMenuItem {
+  label: string;
+  path: string;
+  badge?: string;
+}
 
 interface MenuItem {
   label: string;
+  employeeLabel?: string;
+  managerLabel?: string;
   path: string;
   icon: React.ComponentType<{ size?: number; className?: string; style?: React.CSSProperties }>;
   badge?: string;
   roles: UserRole[];
   section?: string;
+  employeeSection?: string;
+  children?: SubMenuItem[];
 }
 
 const MENU: MenuItem[] = [
   // Tổng quan
-  { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard, roles: ['admin', 'hr', 'manager', 'employee'], section: 'TỔNG QUAN' },
-  { label: 'AI HR Agent', path: '/ai-agent', icon: Bot, badge: 'AI', roles: ['admin', 'hr', 'manager', 'employee'], section: 'TỔNG QUAN' },
+  {
+    label: 'Bảng điều khiển Quản trị',
+    employeeLabel: 'Tổng quan cá nhân',
+    managerLabel: 'Tổng quan Bộ phận',
+    path: '/dashboard',
+    icon: LayoutDashboard,
+    roles: ['admin', 'hr', 'manager', 'employee'],
+    section: 'TỔNG QUAN HỆ THỐNG',
+    employeeSection: 'TỔNG QUAN',
+  },
+
+  // Quản lý Nhân sự & Tài khoản (Dành cho Admin / HR / Manager)
+  {
+    label: 'Quản lý tài khoản',
+    path: '/users',
+    icon: UserCog,
+    badge: 'Admin',
+    roles: ['admin'],
+    section: 'DANH MỤC QUẢN LÝ NHÂN SỰ',
+  },
+  {
+    label: 'Quản lý phòng ban & bộ phận',
+    path: '/departments',
+    icon: Building2,
+    roles: ['admin', 'hr'],
+    section: 'DANH MỤC QUẢN LÝ NHÂN SỰ',
+  },
+  {
+    label: 'Quản lý nhân viên',
+    managerLabel: 'Quản lý nhân viên bộ phận',
+    path: '/employees',
+    icon: Users,
+    roles: ['admin', 'hr', 'manager'],
+    section: 'DANH MỤC QUẢN LÝ NHÂN SỰ',
+  },
+  {
+    label: 'Quản lý hợp đồng lao động',
+    employeeLabel: 'Hợp đồng của tôi',
+    managerLabel: 'Quản lý hợp đồng bộ phận',
+    path: '/contracts',
+    icon: FileText,
+    roles: ['admin', 'hr', 'manager', 'employee'],
+    section: 'DANH MỤC QUẢN LÝ NHÂN SỰ',
+    employeeSection: 'THÔNG TIN CÁ NHÂN',
+  },
+  {
+    label: 'Đăng ký khuôn mặt nhân viên',
+    path: '/employees/face-enrollment',
+    icon: ScanFace,
+    roles: ['admin', 'hr', 'manager'],
+    section: 'DANH MỤC QUẢN LÝ NHÂN SỰ',
+  },
+
+  // Danh mục Quản lý Chấm công
+  {
+    label: 'Quản lý chấm công',
+    managerLabel: 'Quản lý chấm công bộ phận',
+    employeeLabel: 'Bảng chấm công của tôi',
+    path: '/attendance',
+    icon: CalendarCheck,
+    roles: ['admin', 'hr', 'manager', 'employee'],
+    section: 'DANH MỤC QUẢN LÝ CHẤM CÔNG',
+    employeeSection: 'CHẤM CÔNG & NGHỈ PHÉP',
+    children: [
+      { label: 'Nhật ký chấm công chi tiết', path: '/attendance?tab=detail' },
+      { label: 'Tổng hợp ngày công nhân viên', path: '/attendance?tab=summary' },
+      { label: 'Thư viện ảnh chấm công', path: '/attendance?tab=gallery' },
+    ],
+  },
+  {
+    label: 'Chấm công nhận diện khuôn mặt',
+    path: '/attendance/terminal',
+    icon: Camera,
+    badge: 'Kiosk',
+    roles: KIOSK_ALLOWED_ROLES,
+    section: 'DANH MỤC QUẢN LÝ CHẤM CÔNG',
+    employeeSection: 'CHẤM CÔNG & NGHỈ PHÉP',
+  },
+  {
+    label: 'Quản lý ca làm việc',
+    managerLabel: 'Quản lý ca làm việc bộ phận',
+    path: '/shifts',
+    icon: Clock,
+    roles: ['admin', 'hr', 'manager'],
+    section: 'DANH MỤC QUẢN LÝ CHẤM CÔNG',
+  },
+  {
+    label: 'Quản lý phân lịch ca',
+    managerLabel: 'Quản lý phân ca bộ phận',
+    path: '/shift-scheduling',
+    icon: CalendarDays,
+    roles: ['admin', 'manager'],
+    section: 'DANH MỤC QUẢN LÝ CHẤM CÔNG',
+  },
+  {
+    label: 'Quản lý nghỉ phép',
+    managerLabel: 'Quản lý nghỉ phép bộ phận',
+    employeeLabel: 'Đơn xin nghỉ phép của tôi',
+    path: '/leave',
+    icon: CalendarOff,
+    roles: ['admin', 'hr', 'manager', 'employee'],
+    section: 'DANH MỤC QUẢN LÝ CHẤM CÔNG',
+    employeeSection: 'CHẤM CÔNG & NGHỈ PHÉP',
+  },
+  {
+    label: 'Quản lý tăng ca (OT)',
+    employeeLabel: 'Lịch phân công tăng ca',
+    managerLabel: 'Quản lý tăng ca bộ phận',
+    path: '/overtime',
+    icon: Timer,
+    roles: ['admin', 'hr', 'manager', 'employee'],
+    section: 'DANH MỤC QUẢN LÝ CHẤM CÔNG',
+    employeeSection: 'CHẤM CÔNG & NGHỈ PHÉP',
+  },
+
+  // Quản lý Lương (Nằm ngay bên dưới Chấm công, hiển thị cho Admin, HR và Quản lý bộ phận)
+  {
+    label: 'Quản lý tính lương (Payroll)',
+    employeeLabel: 'Phiếu lương của tôi',
+    managerLabel: 'Quản lý tính lương',
+    path: '/payroll',
+    icon: CircleDollarSign,
+    roles: ['admin', 'hr', 'manager'],
+    section: 'QUẢN LÝ LƯƠNG',
+  },
+  {
+    label: 'Quản lý nhật ký (Audit Log)',
+    path: '/audit-log',
+    icon: ScrollText,
+    roles: ['admin', 'hr', 'manager'],
+    section: 'QUẢN TRỊ HỆ THỐNG',
+  },
+  {
+    label: 'Quản lý cấu hình hệ thống',
+    path: '/settings',
+    icon: Settings,
+    roles: ['admin', 'hr'],
+    section: 'QUẢN TRỊ HỆ THỐNG',
+  },
 
   // Cá nhân & Công tác
-  { label: 'Hồ sơ của tôi', path: '/my-profile', icon: User, roles: ['admin', 'hr', 'manager', 'employee'], section: 'CÁ NHÂN' },
-  { label: 'Lịch làm việc của tôi', path: '/my-schedule', icon: CalendarDays, roles: ['admin', 'hr', 'manager', 'employee'], section: 'CÁ NHÂN' },
-  { label: 'Lịch sử làm việc', path: '/work-history', icon: History, roles: ['admin', 'hr', 'manager', 'employee'], section: 'CÁ NHÂN' },
-
-  // Quản lý Nhân sự
-  { label: 'Nhân viên', path: '/employees', icon: Users, roles: ['admin', 'hr', 'manager'], section: 'QUẢN LÝ NHÂN SỰ' },
-  { label: 'Hợp đồng lao động', path: '/contracts', icon: FileText, roles: ['admin', 'hr', 'manager', 'employee'], section: 'QUẢN LÝ NHÂN SỰ' },
-  { label: 'Quản lý tài khoản', path: '/users', icon: UserCog, roles: ['admin'], section: 'QUẢN LÝ NHÂN SỰ' },
-  { label: 'Đăng ký khuôn mặt', path: '/employees/face-enrollment', icon: ScanFace, badge: 'AI', roles: ['admin', 'hr'], section: 'QUẢN LÝ NHÂN SỰ' },
-  { label: 'Phòng ban', path: '/departments', icon: Building2, roles: ['admin', 'hr'], section: 'QUẢN LÝ NHÂN SỰ' },
-
-  // Chấm công & Ca
-  { label: 'Kiosk Chấm công AI', path: '/attendance/terminal', icon: Camera, badge: 'Kiosk', roles: ['admin', 'hr', 'manager', 'employee'], section: 'CHẤM CÔNG & CA' },
-  { label: 'Chấm công', path: '/attendance', icon: CalendarCheck, roles: ['admin', 'hr', 'manager', 'employee'], section: 'CHẤM CÔNG & CA' },
-  { label: 'Ca làm việc', path: '/shifts', icon: Clock, roles: ['admin', 'hr', 'manager'], section: 'CHẤM CÔNG & CA' },
-  { label: 'Phân lịch làm việc', path: '/shift-scheduling', icon: CalendarDays, roles: ['admin', 'hr', 'manager'], section: 'CHẤM CÔNG & CA' },
-  { label: 'Nghỉ phép', path: '/leave', icon: CalendarOff, roles: ['admin', 'hr', 'manager', 'employee'], section: 'CHẤM CÔNG & CA' },
-  { label: 'Tăng ca (OT)', path: '/overtime', icon: Timer, roles: ['admin', 'hr', 'manager', 'employee'], section: 'CHẤM CÔNG & CA' },
-
-  // Lương & Báo cáo
-  { label: 'Tính lương', path: '/payroll', icon: CircleDollarSign, roles: ['admin', 'hr'], section: 'LƯƠNG & BÁO CÁO' },
-  { label: 'Báo cáo', path: '/reports', icon: BarChart3, roles: ['admin', 'hr', 'manager'], section: 'LƯƠNG & BÁO CÁO' },
-  { label: 'Audit Log', path: '/audit-log', icon: ScrollText, roles: ['admin'], section: 'LƯƠNG & BÁO CÁO' },
-  { label: 'Cấu hình hệ thống', path: '/settings', icon: Settings, roles: ['admin'], section: 'LƯƠNG & BÁO CÁO' },
+  {
+    label: 'Hồ sơ cá nhân',
+    path: '/my-profile',
+    icon: User,
+    roles: ['admin', 'hr', 'manager', 'employee'],
+    section: 'THÔNG TIN CÁ NHÂN',
+    employeeSection: 'THÔNG TIN CÁ NHÂN',
+  },
+  {
+    label: 'Lịch làm việc của tôi',
+    path: '/my-schedule',
+    icon: CalendarDays,
+    roles: ['admin', 'hr', 'manager', 'employee'],
+    section: 'THÔNG TIN CÁ NHÂN',
+    employeeSection: 'THÔNG TIN CÁ NHÂN',
+  },
+  {
+    label: 'Lịch sử làm việc',
+    path: '/work-history',
+    icon: History,
+    roles: ['admin', 'hr', 'manager', 'employee'],
+    section: 'THÔNG TIN CÁ NHÂN',
+    employeeSection: 'THÔNG TIN CÁ NHÂN',
+  },
 ];
 
-export default function Sidebar() {
+interface SidebarProps {
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
+}
+
+export default function Sidebar({ mobileOpen = false, onCloseMobile }: SidebarProps) {
   const user = useAuthStore((s) => s.user);
   const role: UserRole = user?.role || 'employee';
-  const [filter, setFilter] = useState('');
+  const isEmployee = role === 'employee';
+  const isManager = role === 'manager';
+  const location = useLocation();
 
-  const items = MENU.filter(
-    (item) =>
-      item.roles.includes(role) &&
-      (filter === '' || item.label.toLowerCase().includes(filter.toLowerCase()))
+  const [filter, setFilter] = useState('');
+  const [attendanceExpanded, setAttendanceExpanded] = useState(() =>
+    window.location.pathname === '/attendance'
   );
 
+  useEffect(() => {
+    if (location.pathname === '/attendance') {
+      setAttendanceExpanded(true);
+    }
+  }, [location.pathname]);
+
+  const isHRDept = Boolean(user?.departmentName && user.departmentName.toLowerCase().includes('nhân sự'));
+
+  const getDisplayLabel = (item: MenuItem) => {
+    if (isEmployee && item.employeeLabel) return item.employeeLabel;
+    if (isManager && !isHRDept && item.managerLabel) return item.managerLabel;
+    return item.label;
+  };
+
+  const getDisplaySection = (item: MenuItem) => {
+    if (isEmployee && item.employeeSection) return item.employeeSection;
+    return item.section || 'KHÁC';
+  };
+
+  const userRoles: UserRole[] = [role];
+  if (role === 'manager' && isHRDept) {
+    userRoles.push('hr');
+  }
+
+  const items = MENU.filter((item) => {
+    if (!item.roles.some((r) => userRoles.includes(r))) return false;
+    const lbl = getDisplayLabel(item).toLowerCase();
+    return filter === '' || lbl.includes(filter.toLowerCase());
+  });
+
   // Nhóm theo Section
-  const sections = Array.from(new Set(items.map((i) => i.section || 'KHÁC')));
+  const sections = Array.from(new Set(items.map((i) => getDisplaySection(i))));
+
+  // Thông tin hiển thị phân biệt rõ Tài khoản cho Hội đồng chấm
+  const roleMeta: Record<UserRole, { badge: string; desc: string; bg: string; border: string; color: string }> = {
+    admin: {
+      badge: 'TÀI KHOẢN ADMIN (QUẢN TRỊ)',
+      desc: 'Quản lý toàn bộ hệ thống & phân quyền',
+      bg: 'rgba(239, 68, 68, 0.22)',
+      border: 'rgba(252, 165, 165, 0.45)',
+      color: '#fecaca',
+    },
+    hr: {
+      badge: 'TÀI KHOẢN QUẢN LÝ NHÂN SỰ (HR)',
+      desc: 'Quản lý nhân sự, chấm công & bảng lương',
+      bg: 'rgba(168, 85, 247, 0.22)',
+      border: 'rgba(216, 180, 254, 0.45)',
+      color: '#e9d5ff',
+    },
+    manager: {
+      badge: isHRDept ? 'TÀI KHOẢN TRƯỞNG PHÒNG NHÂN SỰ (HR)' : 'TÀI KHOẢN QUẢN LÝ BỘ PHẬN',
+      desc: user?.departmentName ? `Bộ phận: ${user.departmentName}` : 'Quản lý nhân sự & công bộ phận',
+      bg: isHRDept ? 'rgba(168, 85, 247, 0.22)' : 'rgba(59, 130, 246, 0.25)',
+      border: isHRDept ? 'rgba(216, 180, 254, 0.45)' : 'rgba(147, 197, 253, 0.5)',
+      color: isHRDept ? '#e9d5ff' : '#bfdbfe',
+    },
+    employee: {
+      badge: 'TÀI KHOẢN NHÂN VIÊN',
+      desc: user?.departmentName ? `Bộ phận: ${user.departmentName}` : 'Cổng thông tin & chấm công cá nhân',
+      bg: 'rgba(16, 185, 129, 0.22)',
+      border: 'rgba(110, 231, 183, 0.45)',
+      color: '#a7f3d0',
+    },
+  };
+
+  const currentRoleInfo = roleMeta[role] || roleMeta.employee;
 
   return (
     <aside
+      className={`vhr-sidebar${mobileOpen ? ' is-open' : ''}`}
       style={{
         width: 256,
         background: 'linear-gradient(180deg, #184a8c 0%, #153e77 100%)',
@@ -103,13 +326,16 @@ export default function Sidebar() {
           borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
         }}
       >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <Link
           to="/"
+          onClick={onCloseMobile}
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 10,
             textDecoration: 'none',
+            minWidth: 0,
           }}
           title="Về Cổng thông tin VisionHR"
         >
@@ -156,11 +382,73 @@ export default function Sidebar() {
             </span>
           </div>
         </Link>
+        <button
+          type="button"
+          className="vhr-sidebar-close-btn"
+          onClick={onCloseMobile}
+          title="Đóng menu"
+          aria-label="Đóng menu"
+        >
+          <X size={18} />
+        </button>
+        </div>
+
+        {/* Hộp nhận diện Phân hệ Tài khoản (Giúp Hội đồng chấm phân biệt rõ từng Actor) */}
+        <div
+          style={{
+            marginTop: 12,
+            padding: '8px 10px',
+            borderRadius: 8,
+            background: currentRoleInfo.bg,
+            border: `1px solid ${currentRoleInfo.border}`,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <ShieldCheck size={14} style={{ color: currentRoleInfo.color, flexShrink: 0 }} />
+            <span
+              style={{
+                fontSize: 10.5,
+                fontWeight: 800,
+                color: currentRoleInfo.color,
+                letterSpacing: 0.3,
+              }}
+            >
+              {currentRoleInfo.badge}
+            </span>
+          </div>
+          <div
+            style={{
+              fontSize: 11.5,
+              color: '#ffffff',
+              fontWeight: 600,
+              marginTop: 3,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+            title={user?.name || ''}
+          >
+            👤 {user?.name || 'Người dùng'}
+          </div>
+          <div
+            style={{
+              fontSize: 11,
+              color: 'rgba(255, 255, 255, 0.85)',
+              marginTop: 1,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+            title={currentRoleInfo.desc}
+          >
+            {currentRoleInfo.desc}
+          </div>
+        </div>
 
         {/* Quick Filter Search inside Sidebar */}
         <div
           style={{
-            marginTop: 14,
+            marginTop: 10,
             position: 'relative',
             display: 'flex',
             alignItems: 'center',
@@ -178,7 +466,7 @@ export default function Sidebar() {
           <input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Tìm chức năng..."
+            placeholder="Tìm danh mục quản lý..."
             style={{
               width: '100%',
               background: 'rgba(255, 255, 255, 0.12)',
@@ -214,7 +502,7 @@ export default function Sidebar() {
         }}
       >
         {sections.map((secName) => {
-          const sectionItems = items.filter((i) => (i.section || 'KHÁC') === secName);
+          const sectionItems = items.filter((i) => getDisplaySection(i) === secName);
           if (sectionItems.length === 0) return null;
 
           return (
@@ -233,71 +521,155 @@ export default function Sidebar() {
 
               {sectionItems.map((item) => {
                 const IconComponent = item.icon;
-                return (
-                  <NavLink
-                    key={item.path}
-                    to={item.path}
-                    style={({ isActive }) => ({
-                      padding: '8px 12px',
-                      fontSize: 13,
-                      borderRadius: 8,
-                      background: isActive ? '#2563eb' : 'transparent',
-                      color: isActive ? '#ffffff' : 'rgba(255, 255, 255, 0.85)',
-                      fontWeight: isActive ? 600 : 400,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      textDecoration: 'none',
-                      transition: 'all 0.15s ease',
-                      boxShadow: isActive ? '0 2px 6px rgba(0, 0, 0, 0.2)' : 'none',
-                    })}
-                    onMouseEnter={(e) => {
-                      if (!e.currentTarget.className.includes('active')) {
-                        e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
-                        e.currentTarget.style.color = '#ffffff';
-                      }
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!e.currentTarget.className.includes('active')) {
-                        e.currentTarget.style.background = 'transparent';
-                        e.currentTarget.style.color = 'rgba(255, 255, 255, 0.85)';
-                      }
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <IconComponent
-                        size={17}
-                        style={{
-                          opacity: 0.95,
-                          flexShrink: 0,
-                          strokeWidth: 1.9,
-                        }}
-                      />
-                      <span>{item.label}</span>
-                    </div>
+                const displayLabel = getDisplayLabel(item);
+                const hasSubMenu = !isEmployee && item.children && item.children.length > 0;
 
-                    {item.badge && (
-                      <span
+                return (
+                  <div key={item.path} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <NavLink
+                      to={item.path}
+                      end={item.path === '/attendance'}
+                      onClick={() => {
+                        if (hasSubMenu) {
+                          if (location.pathname === item.path) {
+                            setAttendanceExpanded((prev) => !prev);
+                          } else {
+                            setAttendanceExpanded(true);
+                          }
+                        }
+                      }}
+                      style={({ isActive }) => ({
+                        padding: '8px 12px',
+                        fontSize: 13,
+                        borderRadius: 8,
+                        background: isActive ? '#2563eb' : 'transparent',
+                        color: isActive ? '#ffffff' : 'rgba(255, 255, 255, 0.88)',
+                        fontWeight: isActive ? 600 : 400,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        textDecoration: 'none',
+                        transition: 'all 0.15s ease',
+                        boxShadow: isActive ? '0 2px 6px rgba(0, 0, 0, 0.2)' : 'none',
+                      })}
+                      onMouseEnter={(e) => {
+                        if (!e.currentTarget.className.includes('active')) {
+                          e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
+                          e.currentTarget.style.color = '#ffffff';
+                        }
+                      }}
+                      onMouseLeave={(e) => {
+                        if (!e.currentTarget.className.includes('active')) {
+                          e.currentTarget.style.background = 'transparent';
+                          e.currentTarget.style.color = 'rgba(255, 255, 255, 0.88)';
+                        }
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <IconComponent
+                          size={17}
+                          style={{
+                            opacity: 0.95,
+                            flexShrink: 0,
+                            strokeWidth: 1.9,
+                          }}
+                        />
+                        <span>{displayLabel}</span>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {item.badge && (
+                          <span
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: 700,
+                              padding: '1px 5px',
+                              borderRadius: 4,
+                              background:
+                                item.badge === 'AI' || item.badge === 'Agent'
+                                  ? 'rgba(192, 132, 252, 0.25)'
+                                  : item.badge === 'Admin'
+                                    ? 'rgba(248, 113, 113, 0.25)'
+                                    : 'rgba(74, 222, 128, 0.25)',
+                              color:
+                                item.badge === 'AI' || item.badge === 'Agent'
+                                  ? '#e9d5ff'
+                                  : item.badge === 'Admin'
+                                    ? '#fecaca'
+                                    : '#bbf7d0',
+                              border: '1px solid rgba(255, 255, 255, 0.2)',
+                            }}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                        {hasSubMenu && (
+                          attendanceExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />
+                        )}
+                      </div>
+                    </NavLink>
+
+                    {/* Danh mục con của Quản lý chấm công */}
+                    {hasSubMenu && attendanceExpanded && (
+                      <div
                         style={{
-                          fontSize: 9.5,
-                          fontWeight: 700,
-                          padding: '1px 5px',
-                          borderRadius: 4,
-                          background:
-                            item.badge === 'AI' || item.badge === 'Agent'
-                              ? 'rgba(192, 132, 252, 0.25)'
-                              : 'rgba(74, 222, 128, 0.25)',
-                          color:
-                            item.badge === 'AI' || item.badge === 'Agent'
-                              ? '#e9d5ff'
-                              : '#bbf7d0',
-                          border: '1px solid rgba(255, 255, 255, 0.2)',
+                          marginLeft: 18,
+                          paddingLeft: 10,
+                          borderLeft: '1.5px dashed rgba(255, 255, 255, 0.25)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 2,
+                          marginTop: 2,
+                          marginBottom: 4,
                         }}
                       >
-                        {item.badge}
-                      </span>
+                        {item.children!.map((sub) => {
+                          const currentFull = location.pathname + location.search;
+                          const isSubActive =
+                            currentFull === sub.path ||
+                            (sub.path === '/attendance?tab=detail' &&
+                              location.pathname === '/attendance' &&
+                              !location.search);
+
+                          return (
+                            <Link
+                              key={sub.path}
+                              to={sub.path}
+                              style={{
+                                padding: '6px 10px',
+                                fontSize: 12,
+                                borderRadius: 6,
+                                background: isSubActive ? 'rgba(37, 99, 235, 0.45)' : 'transparent',
+                                color: isSubActive ? '#ffffff' : 'rgba(255, 255, 255, 0.78)',
+                                fontWeight: isSubActive ? 600 : 400,
+                                textDecoration: 'none',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                transition: 'all 0.15s ease',
+                              }}
+                            >
+                              <span>• {sub.label}</span>
+                              {sub.badge && (
+                                <span
+                                  style={{
+                                    fontSize: 9,
+                                    fontWeight: 700,
+                                    padding: '1px 4px',
+                                    borderRadius: 4,
+                                    background: 'rgba(255, 255, 255, 0.15)',
+                                    color: '#e2e8f0',
+                                  }}
+                                >
+                                  {sub.badge}
+                                </span>
+                              )}
+                            </Link>
+                          );
+                        })}
+                      </div>
                     )}
-                  </NavLink>
+                  </div>
                 );
               })}
             </div>

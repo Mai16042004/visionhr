@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getEmployees, deleteEmployee } from '../../services/employeeApi';
+import { seedDemoData } from '../../services/attendanceApi';
 import Table, { Column } from '../../components/Table/Table';
 import Button from '../../components/Button/Button';
 import { useAuthStore } from '../../store/authStore';
@@ -9,11 +10,16 @@ import { Employee, EmployeeStatus } from '../../types';
 export default function EmployeeList() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [seeding, setSeeding] = useState<boolean>(false);
+  const [selectedDept, setSelectedDept] = useState<string>('all');
+  const [searchTerm, setSearchTerm] = useState<string>('');
   const navigate = useNavigate();
-  const role = useAuthStore((s) => s.user?.role);
-  const canEdit = role === 'admin' || role === 'hr';
+  const user = useAuthStore((s) => s.user);
+  const role = user?.role;
+  const canEdit = role === 'admin' || role === 'hr' || role === 'manager';
 
   const load = () => {
+    setLoading(true);
     getEmployees()
       .then(setEmployees)
       .catch(() => setEmployees([]))
@@ -23,6 +29,42 @@ export default function EmployeeList() {
   useEffect(() => {
     load();
   }, []);
+
+  const handleSeedDemo = async () => {
+    try {
+      setSeeding(true);
+      const res = await seedDemoData(30);
+      load();
+      alert(res?.message || 'Đã đổ thêm dữ liệu nhân viên, tài khoản quản lý từng phòng ban và chấm công đến hôm nay thành công!');
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Không thể đổ dữ liệu mẫu.');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const uniqueDepartments = useMemo(() => {
+    const set = new Set<string>();
+    employees.forEach((e) => {
+      if (e.department) set.add(e.department);
+    });
+    return Array.from(set);
+  }, [employees]);
+
+  const filteredEmployees = useMemo(() => {
+    return employees.filter((e) => {
+      if (selectedDept !== 'all' && e.department !== selectedDept) return false;
+      if (searchTerm.trim()) {
+        const q = searchTerm.toLowerCase();
+        const matchName = e.name?.toLowerCase().includes(q);
+        const matchCode = e.code?.toLowerCase().includes(q);
+        const matchEmail = e.email?.toLowerCase().includes(q);
+        const matchPos = e.position?.toLowerCase().includes(q);
+        if (!matchName && !matchCode && !matchEmail && !matchPos) return false;
+      }
+      return true;
+    });
+  }, [employees, selectedDept, searchTerm]);
 
   const handleDelete = async (id: number, name: string) => {
     if (!window.confirm(`Bạn có chắc muốn xóa nhân viên "${name}" không?`)) return;
@@ -306,10 +348,14 @@ export default function EmployeeList() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 700, margin: '0 0 4px 0', color: '#111827' }}>
-            Danh sách nhân viên
+            {role === 'manager' && user?.departmentName
+              ? `Quản lý nhân viên — Bộ phận: ${user.departmentName}`
+              : 'Quản lý hồ sơ nhân viên'}
           </h1>
           <p style={{ color: '#6b7280', margin: '0 0 8px 0', fontSize: 14 }}>
-            Quản lý hồ sơ và thông tin nhân sự toàn công ty
+            {role === 'manager' && user?.departmentName
+              ? `Danh sách nhân sự trực thuộc bộ phận ${user.departmentName} do bạn quản lý`
+              : 'Quản lý hồ sơ, tài khoản và dữ liệu khuôn mặt AI của nhân sự toàn công ty'}
           </p>
           <div style={{ fontSize: 12, color: '#2563eb', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '4px 10px', borderRadius: 6, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span>💡</span>
@@ -317,8 +363,71 @@ export default function EmployeeList() {
           </div>
         </div>
         {canEdit && (
-          <Button onClick={() => navigate('/employees/new')}>+ Thêm nhân viên</Button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Button variant="secondary" onClick={handleSeedDemo} disabled={seeding}>
+              {seeding ? 'Đang cập nhật dữ liệu...' : '⚡ Đổ thêm NV & Chấm công mẫu'}
+            </Button>
+            <Button onClick={() => navigate('/employees/new')}>+ Thêm nhân viên</Button>
+          </div>
         )}
+      </div>
+
+      {/* Bộ lọc Phòng ban & Tìm kiếm */}
+      <div
+        style={{
+          display: 'flex',
+          gap: 12,
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          background: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: 10,
+          padding: '10px 14px',
+          marginBottom: 14,
+        }}
+      >
+        <input
+          type="text"
+          placeholder="Tìm theo mã NV, họ tên, email, chức vụ..."
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          style={{
+            padding: '7px 12px',
+            borderRadius: 8,
+            border: '1px solid #cbd5e1',
+            fontSize: 13,
+            minWidth: 260,
+            outline: 'none',
+          }}
+        />
+        {role !== 'manager' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: '#475569' }}>Phòng ban:</span>
+            <select
+              value={selectedDept}
+              onChange={(e) => setSelectedDept(e.target.value)}
+              style={{
+                padding: '7px 12px',
+                borderRadius: 8,
+                border: '1px solid #cbd5e1',
+                fontSize: 13,
+                fontWeight: 600,
+                color: '#1e293b',
+                background: '#f8fafc',
+              }}
+            >
+              <option value="all">Tất cả phòng ban ({employees.length} NV)</option>
+              {uniqueDepartments.map((d) => (
+                <option key={d} value={d}>
+                  {d} ({employees.filter((e) => e.department === d).length} NV)
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <span style={{ marginLeft: 'auto', fontSize: 12.5, color: '#64748b', fontWeight: 600 }}>
+          Hiển thị: <strong style={{ color: '#0f172a' }}>{filteredEmployees.length}</strong> nhân sự
+        </span>
       </div>
 
       {loading ? (
@@ -326,7 +435,7 @@ export default function EmployeeList() {
       ) : (
         <Table
           columns={columns}
-          data={employees}
+          data={filteredEmployees}
           onRowClick={(emp) => navigate(`/employees/${emp.id}`)}
         />
       )}

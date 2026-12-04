@@ -10,7 +10,12 @@ import {
   Building,
   Camera,
 } from 'lucide-react';
-import { getSmtpStatus, saveSmtpConfig, sendTestEmail, SmtpConfig } from '../../services/settingsApi';
+import {
+  getSmtpStatus,
+  saveSmtpConfig,
+  sendTestEmail,
+  SmtpConfig,
+} from '../../services/settingsApi';
 import Button from '../../components/Button/Button';
 
 export default function Settings() {
@@ -181,7 +186,7 @@ export default function Settings() {
             color: activeTab === 'kiosk' ? '#ffffff' : '#64748b',
           }}
         >
-          <Camera size={16} /> Cấu hình Kiosk AI & Ca làm việc
+          <Camera size={16} /> Cấu hình Kiosk & Ca làm việc
         </button>
       </div>
 
@@ -357,7 +362,6 @@ export default function Settings() {
         </div>
       )}
 
-      {/* Tab 2: Company info */}
       {activeTab === 'company' && (
         <div style={{ background: '#ffffff', borderRadius: 12, border: '1px solid #e2e8f0', padding: 20, maxWidth: 840 }}>
           <h2 style={{ fontSize: 16, fontWeight: 700, margin: '0 0 16px 0', color: '#0f172a' }}>

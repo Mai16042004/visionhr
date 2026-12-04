@@ -248,10 +248,16 @@ export default function Leave() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 700, margin: '0 0 4px 0', color: '#111827' }}>
-            Nghỉ phép & Nghỉ việc riêng
+            {role === 'employee'
+              ? 'Đơn xin nghỉ phép cá nhân'
+              : role === 'manager' && user?.departmentName
+              ? `Quản lý nghỉ phép — Bộ phận: ${user.departmentName}`
+              : 'Quản lý nghỉ phép & Phê duyệt đơn'}
           </h1>
           <p style={{ color: '#6b7280', margin: '0 0 4px 0', fontSize: 14 }}>
-            Theo dõi định mức số lượt được nghỉ, đăng ký và phê duyệt đơn xin nghỉ
+            {role === 'employee'
+              ? 'Theo dõi định mức nghỉ phép trong tháng và gửi đơn xin nghỉ trực tuyến'
+              : 'Quản lý định mức số lượt được nghỉ và phê duyệt đơn xin nghỉ của nhân viên'}
           </p>
         </div>
         <Button

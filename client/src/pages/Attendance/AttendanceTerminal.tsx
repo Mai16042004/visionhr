@@ -12,8 +12,22 @@ import {
   Loader2,
   Sunrise,
   Sunset,
+  CameraOff,
+  RefreshCw,
+  ShieldAlert,
+  UserCheck,
+  Search,
+  UserX,
 } from 'lucide-react';
-import { checkInWithFace } from '../../services/attendanceApi';
+import {
+  authorizeKioskDevice,
+  checkInWithFace,
+  clearStoredKioskKey,
+  getKioskEmployees,
+  getStoredKioskKey,
+  setStoredKioskKey,
+} from '../../services/attendanceApi';
+import { Employee } from '../../types';
 import Button from '../../components/Button/Button';
 import { useAuthStore } from '../../store/authStore';
 import { getCameraErrorMessage } from '../../utils/cameraUtils';
@@ -35,23 +49,158 @@ interface ScanResult {
 export default function AttendanceTerminal() {
   const webcamRef = useRef<Webcam | null>(null);
   const navigate = useNavigate();
-  const role = useAuthStore((s) => s.user?.role);
+  const user = useAuthStore((s) => s.user);
+  const role = user?.role;
   const canEnroll = role === 'admin' || role === 'hr';
 
+  const defaultPromptMsg = 'Bước 1: Vui lòng chọn hoặc nhập Mã nhân viên ở trên để bắt đầu xác minh 1:1';
+
   const [currentTime, setCurrentTime] = useState(new Date().toLocaleTimeString('vi-VN'));
-  const [currentDate, setCurrentDate] = useState(
+  const [currentDate] = useState(
     new Date().toLocaleDateString('vi-VN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
   );
 
   const [shiftMode, setShiftMode] = useState<'auto' | 'morning_in' | 'morning_out' | 'afternoon_in' | 'afternoon_out'>('auto');
-  const [actionType, setActionType] = useState<'auto' | 'check_in' | 'check_out'>('auto');
-  const [message, setMessage] = useState('Đưa khuôn mặt vào khung quét để nhận diện chấm công');
+  const [actionType] = useState<'auto' | 'check_in' | 'check_out'>('auto');
+  const [message, setMessage] = useState(defaultPromptMsg);
   const [statusType, setStatusType] = useState<'normal' | 'scanning' | 'success' | 'error'>('normal');
+  const [cameraOffline, setCameraOffline] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [autoScanEnabled, setAutoScanEnabled] = useState(true);
   const [lastResult, setLastResult] = useState<ScanResult | null>(null);
   const [frozenImage, setFrozenImage] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(false);
+  const [cameraKey, setCameraKey] = useState(0);
+
+  // Danh sách nhân viên & Lựa chọn 1:1
+  const [employeesList, setEmployeesList] = useState<Employee[]>([]);
+  const [selectedEmpCode, setSelectedEmpCode] = useState<string>('');
+  const [searchEmpText, setSearchEmpText] = useState<string>('');
+  const [kioskStatus, setKioskStatus] = useState<'checking' | 'allowed' | 'locked'>('checking');
+  const [kioskKeyInput, setKioskKeyInput] = useState<string>('');
+  const [kioskAuthError, setKioskAuthError] = useState<string>('');
+  const [activatingKiosk, setActivatingKiosk] = useState<boolean>(false);
+
+  const selectedEmpCodeRef = useRef(selectedEmpCode);
+  selectedEmpCodeRef.current = selectedEmpCode;
+
+  // Kiểm tra quyền thiết bị Kiosk (Admin tự cấp quyền hoặc thiết bị đã lưu Kiosk Key)
+  const verifyAndLoadKiosk = useCallback(async (overrideKey?: string) => {
+    try {
+      const data = await getKioskEmployees(overrideKey);
+      if (overrideKey) setStoredKioskKey(overrideKey);
+      setEmployeesList((data || []) as unknown as Employee[]);
+      setKioskStatus('allowed');
+      setKioskAuthError('');
+      return true;
+    } catch (err: any) {
+      if (err?.response?.status === 403) {
+        clearStoredKioskKey();
+      }
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const params = new URLSearchParams(window.location.search);
+      const urlKey = params.get('kioskKey')?.trim();
+      if (urlKey) {
+        const ok = await verifyAndLoadKiosk(urlKey);
+        if (ok && active) {
+          params.delete('kioskKey');
+          const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+          window.history.replaceState({}, '', cleanUrl);
+          return;
+        }
+      }
+
+      const stored = getStoredKioskKey();
+      if (stored) {
+        const ok = await verifyAndLoadKiosk(stored);
+        if (ok && active) return;
+      }
+
+      if (role === 'admin') {
+        try {
+          const authRes = await authorizeKioskDevice();
+          if (authRes?.kioskKey) {
+            const ok = await verifyAndLoadKiosk(authRes.kioskKey);
+            if (ok && active) return;
+          }
+        } catch {
+          // ignore and fall through to locked
+        }
+      }
+
+      if (active) setKioskStatus('locked');
+    })();
+    return () => {
+      active = false;
+    };
+  }, [role, verifyAndLoadKiosk]);
+
+  const handleActivateKiosk = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = kioskKeyInput.trim();
+    if (!clean) {
+      setKioskAuthError('Vui lòng nhập Mã kích hoạt thiết bị chấm công.');
+      return;
+    }
+    setActivatingKiosk(true);
+    setKioskAuthError('');
+    const ok = await verifyAndLoadKiosk(clean);
+    setActivatingKiosk(false);
+    if (!ok) {
+      setKioskAuthError('Mã kích hoạt thiết bị chấm công không hợp lệ. Vui lòng liên hệ Quản trị viên.');
+    }
+  };
+
+  const applySelectedEmployeeCode = useCallback(
+    (rawVal: string) => {
+      const clean = rawVal.trim();
+      if (!clean) {
+        setSelectedEmpCode('');
+        setStatusType('normal');
+        setMessage(defaultPromptMsg);
+        return;
+      }
+      const matched = employeesList.find(
+        (e) =>
+          String(e.code || '').toLowerCase() === clean.toLowerCase() ||
+          String(e.id).toLowerCase() === clean.toLowerCase()
+      );
+      const finalCode = matched ? String(matched.code || matched.id) : clean;
+      setSelectedEmpCode(finalCode);
+      setStatusType('normal');
+      setMessage(
+        matched
+          ? `Đã chọn ${matched.name} (${matched.code}). Vui lòng nhìn thẳng vào camera để xác minh khuôn mặt 1:1...`
+          : `Đã chọn mã "${finalCode}". Vui lòng nhìn thẳng vào camera để xác minh khuôn mặt 1:1...`
+      );
+    },
+    [employeesList, defaultPromptMsg]
+  );
+
+  // Hàm khởi động / kết nối lại webcam
+  const retryCamera = useCallback(() => {
+    setCameraOffline(false);
+    setStatusType('normal');
+    setMessage('Đang khởi động lại camera...');
+    setCameraKey((k) => k + 1);
+  }, []);
+
+  // Tự động thử kết nối lại khi người dùng quay lại tab trình duyệt nếu webcam bị ngắt
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && cameraOffline) {
+        retryCamera();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [cameraOffline, retryCamera]);
 
   // Cập nhật đồng hồ thời gian thực
   useEffect(() => {
@@ -61,123 +210,213 @@ export default function AttendanceTerminal() {
     return () => clearInterval(timer);
   }, []);
 
-  // Bắt lỗi camera từ react-webcam
+  // Bắt lỗi phần cứng camera từ react-webcam
   const onUserMediaError = useCallback((error: string | DOMException) => {
     console.error('react-webcam terminal error:', error);
+    setCameraOffline(true);
     setMessage(getCameraErrorMessage(error));
     setStatusType('error');
   }, []);
 
-  // Hàm xử lý gửi ảnh lên backend để so khớp
-  const processImageForCheckIn = async (imageBase64: string) => {
+  const resetKioskToIdle = useCallback(() => {
+    setCooldown(false);
+    setFrozenImage(null);
+    setLastResult(null);
+    setStatusType('normal');
+    setSelectedEmpCode('');
+    setSearchEmpText('');
+    setMessage(defaultPromptMsg);
+  }, [defaultPromptMsg]);
+
+  // Hàm xử lý gửi ảnh lên backend để so khớp 1:1
+  const processImageForCheckIn = async (imageBase64: string, secondImageBase64?: string | null) => {
     if (scanning || cooldown) return;
+    const activeCode = selectedEmpCodeRef.current.trim();
+    if (!activeCode) {
+      setStatusType('error');
+      setMessage('Vui lòng chọn hoặc nhập Mã nhân viên ở Bước 1 trước khi quét khuôn mặt (Chế độ 1:1)!');
+      return;
+    }
+
     setScanning(true);
     setStatusType('scanning');
-    setMessage('Đang quét khuôn mặt & xác thực AI FaceNet + Liveness...');
+    setMessage(`Đang kiểm tra Liveness & đối chiếu 1:1 với mẫu của mã ${activeCode}...`);
 
     try {
-      const result: ScanResult = await checkInWithFace({ imageBase64, actionType, shiftMode });
+      const result: ScanResult = await checkInWithFace({
+        imageBase64,
+        secondImageBase64: secondImageBase64 || undefined,
+        actionType,
+        shiftMode,
+        employeeCode: activeCode,
+      });
       setLastResult(result);
-      
+
       if ((result as any).action === 'already_checked_in') {
-        setStatusType('error');
-        setMessage((result as any).message || 'Bạn vừa điểm danh rồi, vui lòng không quét lại liên tiếp!');
-        setCooldown(true);
-        setTimeout(() => {
-          setCooldown(false);
-          setStatusType('normal');
-          setMessage('Đưa khuôn mặt vào khung quét để nhận diện chấm công');
-        }, 2500);
-      } else if ((result as any).action === 'already_completed') {
-        setFrozenImage(imageBase64);
-        setStatusType('success');
-        setMessage((result as any).message || 'Hôm nay bạn đã hoàn thành điểm danh cả ngày.');
-        setCooldown(true);
-        setTimeout(() => {
-          setCooldown(false);
-          setFrozenImage(null);
-          setLastResult(null);
-          setStatusType('normal');
-          setMessage('Đưa khuôn mặt vào khung quét để nhận diện chấm công');
-        }, 3500);
-      } else {
-        // Đóng băng khung hình camera đúng khoảnh khắc chụp được
         setFrozenImage(imageBase64);
         setStatusType('success');
         setMessage(
-          `Xác thực thành công! ${result.employeeName} (${result.employeeCode}) - ${
-            result.action === 'check_out' ? 'Ghi nhận Giờ Ra' : 'Ghi nhận Giờ Vào'
-          } ${result.shiftName ? `[${result.shiftName}]` : ''} lúc ${result.time}`
+          (result as any).message ||
+          `Nhân viên ${result.employeeName} (${result.employeeCode}) đã điểm danh vào ca rồi!`
         );
-
-        // Cooldown 3.5 giây hiển thị ảnh chụp đóng băng & thông báo hoàn thành rồi tự động mở lại camera cho người tiếp theo
+        setCooldown(true);
+        setTimeout(resetKioskToIdle, 4000);
+      } else if ((result as any).action === 'already_completed') {
+        setFrozenImage(imageBase64);
+        setStatusType('success');
+        setMessage((result as any).message || 'Hôm nay bạn đã hoàn thành điểm danh ca làm việc.');
+        setCooldown(true);
+        setTimeout(resetKioskToIdle, 4000);
+      } else if ((result as any).action === 'not_checked_in_yet' || (result as any).action === 'rejected') {
+        setStatusType('error');
+        setMessage((result as any).message || 'Không thể thực hiện chấm công tại thời điểm này.');
         setCooldown(true);
         setTimeout(() => {
           setCooldown(false);
           setFrozenImage(null);
           setLastResult(null);
           setStatusType('normal');
-          setMessage('Đưa khuôn mặt vào khung quét để nhận diện chấm công');
+          setMessage(`Đã chọn mã ${activeCode}. Vui lòng nhìn thẳng vào camera để quét lại.`);
         }, 3500);
+      } else {
+        setFrozenImage(imageBase64);
+        setStatusType('success');
+        setMessage(
+          (result as any).message ||
+          `Xác minh 1:1 thành công! ${result.employeeName} (${result.employeeCode}) - ${result.action === 'check_out' ? 'Ghi nhận Giờ Ra' : 'Ghi nhận Giờ Vào'
+          } ${result.shiftName ? `[${result.shiftName}]` : ''} lúc ${result.time}`
+        );
+
+        setCooldown(true);
+        setTimeout(resetKioskToIdle, 3500);
       }
     } catch (err: any) {
       setStatusType('error');
-      setMessage(err?.response?.data?.message || 'Không nhận diện được khuôn mặt hoặc chưa đăng ký.');
-      // Cooldown nhẹ 2.5s khi lỗi
+      setMessage(err?.response?.data?.message || 'Khuôn mặt không khớp với mẫu nhân viên đã chọn hoặc chưa đăng ký.');
       setCooldown(true);
       setTimeout(() => {
         setCooldown(false);
         setStatusType('normal');
-        setMessage('Đưa khuôn mặt vào khung quét để nhận diện chấm công');
+        setMessage(`Đang chọn mã ${activeCode}. Vui lòng giữ thẳng mặt chính diện camera để thử lại.`);
       }, 2500);
     } finally {
       setScanning(false);
     }
   };
 
-  // Chụp từ react-webcam
-  const captureFromVideo = () => {
-    if (!webcamRef.current || scanning || cooldown) return;
-    const screenshot = webcamRef.current.getScreenshot();
-    if (screenshot) {
-      processImageForCheckIn(screenshot);
+  // Chụp 2 khung hình liên tiếp từ react-webcam để xác thực chuyển động sống trực tiếp (chống ảnh tĩnh)
+  const captureFromVideo = async () => {
+    if (!webcamRef.current || scanning || cooldown || cameraOffline) return;
+    if (!selectedEmpCodeRef.current.trim()) {
+      setStatusType('error');
+      setMessage('Vui lòng chọn hoặc nhập Mã nhân viên ở Bước 1 trước khi bấm quét khuôn mặt!');
+      return;
     }
+    const screenshot1 = webcamRef.current.getScreenshot();
+    if (!screenshot1) return;
+
+    await new Promise((r) => setTimeout(r, 180));
+    const screenshot2 = webcamRef.current?.getScreenshot() || null;
+
+    processImageForCheckIn(screenshot1, screenshot2);
   };
 
-  // Tự động quét theo chu kỳ 4 giây (nếu bật auto scan và không trong cooldown)
+  // Tự động quét ở chế độ 1:1 CHỈ KHI thiết bị đã được cấp quyền Kiosk và đã chọn Mã nhân viên
   useEffect(() => {
-    if (!autoScanEnabled || cooldown || scanning) return;
+    if (kioskStatus !== 'allowed' || !autoScanEnabled || cooldown || scanning || cameraOffline || !selectedEmpCode.trim()) return;
+    const firstShot = setTimeout(() => {
+      if (webcamRef.current) captureFromVideo();
+    }, 1500);
     const interval = setInterval(() => {
-      if (webcamRef.current) {
-        captureFromVideo();
-      }
+      if (webcamRef.current) captureFromVideo();
     }, 4000);
-    return () => clearInterval(interval);
-  }, [autoScanEnabled, cooldown, scanning]);
+    return () => {
+      clearTimeout(firstShot);
+      clearInterval(interval);
+    };
+  }, [kioskStatus, autoScanEnabled, cooldown, scanning, cameraOffline, selectedEmpCode]);
+
+  if (kioskStatus === 'checking') {
+    return (
+      <div style={{ minHeight: '100vh', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: '#334155', fontWeight: 600 }}>
+          <Loader2 size={20} className="animate-spin" />
+          Đang kiểm tra quyền thiết bị chấm công...
+        </div>
+      </div>
+    );
+  }
+
+  if (kioskStatus === 'locked') {
+    return (
+      <div style={{ minHeight: '100vh', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+        <div style={{ maxWidth: 460, width: '100%', background: '#ffffff', borderRadius: 16, padding: 28, boxShadow: '0 10px 30px rgba(15, 23, 42, 0.08)', border: '1px solid #e2e8f0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+            <div style={{ width: 44, height: 44, borderRadius: 12, background: '#fef2f2', color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <ShieldAlert size={24} />
+            </div>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#0f172a' }}>Thiết bị chưa được cấp quyền chấm công</h2>
+              <p style={{ margin: '2px 0 0 0', fontSize: 13, color: '#64748b' }}>Chặn truy cập từ điện thoại hoặc thiết bị cá nhân</p>
+            </div>
+          </div>
+
+          <p style={{ fontSize: 14, color: '#475569', lineHeight: 1.6, marginBottom: 18 }}>
+            Trang chấm công nhận diện khuôn mặt chỉ hoạt động trên thiết bị đặt tại cổng công ty. Nếu bạn là Quản trị viên đang cài đặt thiết bị tại cổng, vui lòng đăng nhập Admin hoặc nhập Mã kích hoạt bên dưới.
+          </p>
+
+          <form onSubmit={handleActivateKiosk} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <input
+              type="password"
+              value={kioskKeyInput}
+              onChange={(e) => setKioskKeyInput(e.target.value)}
+              placeholder="Nhập Mã kích hoạt thiết bị chấm công (chỉ Admin)"
+              style={{ width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 14, boxSizing: 'border-box' }}
+            />
+            {kioskAuthError && (
+              <div style={{ fontSize: 13, color: '#dc2626', background: '#fef2f2', padding: '8px 10px', borderRadius: 8 }}>
+                {kioskAuthError}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 10, marginTop: 4 }}>
+              <Button type="submit" disabled={activatingKiosk} style={{ flex: 1 }}>
+                {activatingKiosk ? 'Đang xác thực...' : 'Kích hoạt thiết bị'}
+              </Button>
+              <Button type="button" variant="secondary" onClick={() => navigate('/')}>
+                Về trang chủ
+              </Button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div style={{ maxWidth: 680, margin: '0 auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+    <div style={{ minHeight: '100vh', background: '#f1f5f9', padding: '24px 16px' }}>
+    <div style={{ maxWidth: 720, margin: '0 auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
       {/* Header Kiosk */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
         <div>
           <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, color: '#0f172a' }}>
-            Vision AI Attendance Terminal
+            Điểm danh nhận diện khuôn mặt
           </h1>
           <p style={{ margin: '2px 0 0 0', fontSize: 13, color: '#64748b' }}>
-            Hệ thống nhận diện khuôn mặt tự động & kiểm tra Liveness
+            Kiosk chấm công độc lập 1:1 & chống giả mạo hình ảnh/màn hình
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          {canEnroll && (
-            <Button variant="secondary" onClick={() => navigate('/employees/face-enrollment')}>
-              <UserPlus size={15} style={{ marginRight: 6 }} />
-              Đăng ký khuôn mặt
-            </Button>
-          )}
-          <Button variant="secondary" onClick={() => navigate('/attendance')}>
-            <CalendarCheck2 size={15} style={{ marginRight: 6 }} />
-            Bảng chấm công
-          </Button>
+        <div
+          style={{
+            padding: '6px 12px',
+            borderRadius: 999,
+            background: '#e0f2fe',
+            color: '#0369a1',
+            fontSize: 12.5,
+            fontWeight: 700,
+            border: '1px solid #bae6fd',
+          }}
+        >
+          Trạm chấm công độc lập • 1:1
         </div>
       </div>
 
@@ -274,7 +513,7 @@ export default function AttendanceTerminal() {
                   transition: 'all 0.15s ease',
                 }}
               >
-                🟢 Vào ca sáng
+                🟢 Vào ca (Sáng / Hành chính)
               </button>
               <button
                 type="button"
@@ -292,7 +531,7 @@ export default function AttendanceTerminal() {
                   transition: 'all 0.15s ease',
                 }}
               >
-                🟠 Ra ca sáng
+                🟠 Ra ca sáng (12:00)
               </button>
             </div>
           </div>
@@ -308,7 +547,7 @@ export default function AttendanceTerminal() {
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, color: '#b45309', fontWeight: 700, fontSize: 13 }}>
               <Sunset size={16} />
-              <span>Ca Chiều (13:30 - 17:30)</span>
+              <span>Ca Chiều (13:00 - 17:00)</span>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
               <button
@@ -327,7 +566,7 @@ export default function AttendanceTerminal() {
                   transition: 'all 0.15s ease',
                 }}
               >
-                🟢 Vào ca chiều
+                🟢 Vào ca chiều (13:00)
               </button>
               <button
                 type="button"
@@ -345,12 +584,129 @@ export default function AttendanceTerminal() {
                   transition: 'all 0.15s ease',
                 }}
               >
-                🔴 Ra về chiều
+                🔴 Tan sở ra về (Chiều / Hành chính)
               </button>
             </div>
           </div>
         </div>
       </div>
+
+      {/* BƯỚC 1: CHỌN MÃ NHÂN VIÊN (XÁC MINH 1:1) */}
+        <div
+          style={{
+            width: '100%',
+            background: '#ffffff',
+            borderRadius: 14,
+            padding: '16px 20px',
+            border: selectedEmpCode ? '2px solid #2563eb' : '1.5px solid #e2e8f0',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.03)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ background: '#eff6ff', color: '#2563eb', padding: '6px 10px', borderRadius: 8, fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <UserCheck size={16} /> Bước 1: Chọn Mã Nhân Viên (Xác minh 1:1)
+              </div>
+              {selectedEmpCode ? (
+                <span style={{ fontSize: 13, color: '#16a34a', fontWeight: 700 }}>
+                  ✓ Đang đối chiếu 1:1 với mã <strong>{selectedEmpCode}</strong>
+                </span>
+              ) : (
+                <span style={{ fontSize: 13, color: '#dc2626', fontWeight: 600 }}>
+                  * Bắt buộc chọn hoặc nhập mã nhân viên trước khi quét mặt
+                </span>
+              )}
+            </div>
+
+            {selectedEmpCode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchEmpText('');
+                  applySelectedEmployeeCode('');
+                }}
+                style={{
+                  background: '#fee2e2',
+                  color: '#dc2626',
+                  border: 'none',
+                  borderRadius: 6,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <UserX size={14} /> Chọn lại / Đổi mã NV
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 240px', minWidth: 220, position: 'relative' }}>
+              <select
+                value={selectedEmpCode}
+                onChange={(e) => applySelectedEmployeeCode(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '10px 14px',
+                  borderRadius: 8,
+                  border: selectedEmpCode ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                  fontSize: 14,
+                  fontWeight: selectedEmpCode ? 600 : 400,
+                  color: selectedEmpCode ? '#1e40af' : '#334155',
+                  background: selectedEmpCode ? '#f8faff' : '#ffffff',
+                  outline: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                <option value="">-- Bấm chọn Nhân viên đã đăng ký mặt --</option>
+                {employeesList
+                  .filter((emp) => emp.hasFace !== false)
+                  .map((emp) => (
+                    <option key={emp.id} value={emp.code || emp.id}>
+                      {emp.code ? `[${emp.code}] ` : ''}{emp.name} {emp.department ? `- ${emp.department}` : ''}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div style={{ flex: '0 0 auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span style={{ fontSize: 13, color: '#64748b' }}>hoặc nhập mã:</span>
+              <input
+                type="text"
+                placeholder="VD: NV001"
+                value={searchEmpText}
+                onChange={(e) => setSearchEmpText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && searchEmpText.trim()) {
+                    applySelectedEmployeeCode(searchEmpText.trim());
+                  }
+                }}
+                style={{
+                  padding: '9px 12px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  fontSize: 13,
+                  width: 140,
+                  outline: 'none',
+                }}
+              />
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  if (searchEmpText.trim()) {
+                    applySelectedEmployeeCode(searchEmpText.trim());
+                  }
+                }}
+              >
+                Xác nhận mã
+              </Button>
+            </div>
+          </div>
+        </div>
 
       {/* Màn hình Camera & Scanning Frame */}
       <div
@@ -362,15 +718,14 @@ export default function AttendanceTerminal() {
           borderRadius: 16,
           overflow: 'hidden',
           boxShadow: '0 8px 24px rgba(0,0,0,0.25)',
-          border: `2px solid ${
-            statusType === 'success'
-              ? '#22c55e'
-              : statusType === 'error'
+          border: `2px solid ${statusType === 'success'
+            ? '#22c55e'
+            : statusType === 'error'
               ? '#ef4444'
               : statusType === 'scanning'
-              ? '#38bdf8'
-              : '#184a8c'
-          }`,
+                ? '#38bdf8'
+                : '#184a8c'
+            }`,
           transition: 'border-color 0.3s ease',
         }}
       >
@@ -387,6 +742,7 @@ export default function AttendanceTerminal() {
           />
         ) : (
           <Webcam
+            key={cameraKey}
             ref={webcamRef}
             audio={false}
             screenshotFormat="image/jpeg"
@@ -395,10 +751,65 @@ export default function AttendanceTerminal() {
               height: { ideal: 480 },
               facingMode: 'user',
             }}
+            onUserMedia={() => setCameraOffline(false)}
             onUserMediaError={onUserMediaError}
             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             mirrored={true}
           />
+        )}
+
+        {/* Nút Khôi phục CHỈ hiển thị khi phần cứng Webcam thực sự mất kết nối */}
+        {cameraOffline && (
+          <div
+            style={{
+              position: 'absolute',
+              top: '50%',
+              left: '50%',
+              transform: 'translate(-50%, -50%)',
+              textAlign: 'center',
+              zIndex: 30,
+              background: 'rgba(15, 23, 42, 0.92)',
+              backdropFilter: 'blur(10px)',
+              padding: '24px 28px',
+              borderRadius: 16,
+              border: '1.5px solid rgba(239, 68, 68, 0.5)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 12,
+              boxShadow: '0 12px 30px rgba(0, 0, 0, 0.5)',
+            }}
+          >
+            <CameraOff size={36} color="#ef4444" />
+            <div style={{ color: '#f8fafc', fontSize: 14, fontWeight: 700 }}>
+              Mất kết nối hoặc tạm dừng Webcam
+            </div>
+            <div style={{ color: '#94a3b8', fontSize: 12, maxWidth: 280, lineHeight: 1.5 }}>
+              Trình duyệt đã tạm ngắt camera để tiết kiệm bộ nhớ khi tab chạy ngầm.
+            </div>
+            <button
+              type="button"
+              onClick={retryCamera}
+              style={{
+                marginTop: 4,
+                background: '#2563eb',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: 8,
+                padding: '8px 18px',
+                fontSize: 13,
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                boxShadow: '0 2px 8px rgba(37, 99, 235, 0.4)',
+              }}
+            >
+              <RefreshCw size={14} />
+              <span>Kết nối lại Camera</span>
+            </button>
+          </div>
         )}
 
         {/* Huy hiệu "ĐÃ HOÀN THÀNH ĐIỂM DANH" khi ảnh đang đóng băng */}
@@ -558,19 +969,18 @@ export default function AttendanceTerminal() {
             statusType === 'success'
               ? '#f0fdf4'
               : statusType === 'error'
-              ? '#fef2f2'
-              : statusType === 'scanning'
-              ? '#f0f9ff'
-              : '#ffffff',
-          border: `1px solid ${
-            statusType === 'success'
-              ? '#bbf7d0'
-              : statusType === 'error'
+                ? '#fef2f2'
+                : statusType === 'scanning'
+                  ? '#f0f9ff'
+                  : '#ffffff',
+          border: `1px solid ${statusType === 'success'
+            ? '#bbf7d0'
+            : statusType === 'error'
               ? '#fecaca'
               : statusType === 'scanning'
-              ? '#bae6fd'
-              : '#e2e8f0'
-          }`,
+                ? '#bae6fd'
+                : '#e2e8f0'
+            }`,
           borderRadius: 10,
           padding: 14,
           boxShadow: '0 1px 3px rgba(0, 0, 0, 0.04)',
@@ -580,10 +990,10 @@ export default function AttendanceTerminal() {
             statusType === 'success'
               ? '#15803d'
               : statusType === 'error'
-              ? '#dc2626'
-              : statusType === 'scanning'
-              ? '#0284c7'
-              : '#1e293b',
+                ? '#dc2626'
+                : statusType === 'scanning'
+                  ? '#0284c7'
+                  : '#1e293b',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -594,6 +1004,29 @@ export default function AttendanceTerminal() {
         {statusType === 'success' && <CheckCircle2 size={18} />}
         {statusType === 'error' && <AlertCircle size={18} />}
         <span>{message}</span>
+        {statusType === 'error' && (
+          <button
+            type="button"
+            onClick={retryCamera}
+            style={{
+              marginLeft: 8,
+              background: '#ef4444',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: 6,
+              padding: '4px 10px',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+            }}
+          >
+            <RefreshCw size={12} />
+            <span>Thử lại</span>
+          </button>
+        )}
       </div>
 
       {/* Các nút bấm điều khiển */}
@@ -637,6 +1070,7 @@ export default function AttendanceTerminal() {
           to { transform: rotate(360deg); }
         }
       `}</style>
+    </div>
     </div>
   );
 }

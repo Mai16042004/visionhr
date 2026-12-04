@@ -2,6 +2,7 @@ import React from 'react';
 import Modal from '../../components/Modal/Modal';
 import Button from '../../components/Button/Button';
 import { Contract, ContractType } from '../../services/contractApi';
+import { formatDisplayDate } from '../../utils/formatters';
 
 export interface RenewFormData {
   newContractCode: string;
@@ -94,7 +95,7 @@ export default function ContractRenewModal({
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           <div>
-            <label style={labelStyle}>Ngày Hiệu Lực Mới *</label>
+            <label style={labelStyle}>Ngày Hiệu Lực Mới (Ngày/Tháng/Năm) *</label>
             <input
               type="date"
               style={inputStyle}
@@ -102,10 +103,15 @@ export default function ContractRenewModal({
               value={renewForm.newEffectiveDate}
               onChange={(e) => setRenewForm((prev) => ({ ...prev, newEffectiveDate: e.target.value }))}
             />
+            {renewForm.newEffectiveDate && (
+              <div style={{ fontSize: 11.5, color: '#2563eb', fontWeight: 600, marginTop: 4 }}>
+                📅 Ngày hiệu lực: {formatDisplayDate(renewForm.newEffectiveDate)}
+              </div>
+            )}
           </div>
 
           <div>
-            <label style={labelStyle}>Ngày Hết Hạn Mới</label>
+            <label style={labelStyle}>Ngày Hết Hạn Mới (Ngày/Tháng/Năm)</label>
             <input
               type="date"
               style={{ ...inputStyle, background: renewForm.newContractType === 'khong_xac_dinh_thoi_han' ? '#f3f4f6' : '#fff' }}
@@ -113,6 +119,11 @@ export default function ContractRenewModal({
               value={renewForm.newExpireDate}
               onChange={(e) => setRenewForm((prev) => ({ ...prev, newExpireDate: e.target.value }))}
             />
+            {renewForm.newContractType !== 'khong_xac_dinh_thoi_han' && renewForm.newExpireDate && (
+              <div style={{ fontSize: 11.5, color: '#2563eb', fontWeight: 600, marginTop: 4 }}>
+                📅 Ngày hết hạn: {formatDisplayDate(renewForm.newExpireDate)}
+              </div>
+            )}
           </div>
         </div>
 

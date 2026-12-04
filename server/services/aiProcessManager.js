@@ -1,12 +1,24 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const http = require('http');
+const https = require('https');
 
 let aiProcess = null;
 
+function getAiHealthUrl() {
+  const base = (process.env.AI_SERVICE_URL || 'http://127.0.0.1:8001').trim().replace(/\/+$/, '');
+  return `${base}/health`;
+}
+
+function isRemoteAiUrl(urlStr) {
+  return !urlStr.includes('127.0.0.1') && !urlStr.includes('localhost');
+}
+
 function checkHealth() {
+  const healthUrl = getAiHealthUrl();
+  const client = healthUrl.startsWith('https://') ? https : http;
   return new Promise((resolve) => {
-    const req = http.get('http://127.0.0.1:8001/health', { timeout: 1500 }, (res) => {
+    const req = client.get(healthUrl, { timeout: 2500 }, (res) => {
       resolve(res.statusCode === 200);
     });
     req.on('error', () => resolve(false));
@@ -18,9 +30,16 @@ function checkHealth() {
 }
 
 async function ensureAIServiceRunning() {
+  const healthUrl = getAiHealthUrl();
   const isHealthy = await checkHealth();
   if (isHealthy) {
-    console.log('[AI Supervisor] Python AI service (ArcFace / FaceNet) is already running on port 8001.');
+    console.log(`[AI Supervisor] Python AI service is reachable at ${healthUrl}.`);
+    return;
+  }
+
+  // Khi deploy Backend lên Railway và trỏ AI_SERVICE_URL về tunnel máy cá nhân -> không spawn python cục bộ trên Railway
+  if (isRemoteAiUrl(healthUrl)) {
+    console.warn(`[AI Supervisor] Remote AI_SERVICE_URL (${healthUrl}) chưa phản hồi. Bỏ qua spawn Python nội bộ; hãy bật ai/service.py + cloudflared tunnel trên máy cá nhân.`);
     return;
   }
 

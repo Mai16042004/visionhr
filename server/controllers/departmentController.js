@@ -3,6 +3,11 @@ const pool = require('../config/db');
 // Lấy danh sách tất cả phòng ban kèm thống kê vị trí, số lượng nhân sự, trạng thái đăng ký khuôn mặt
 async function getDepartments(req, res) {
   try {
+    // [MySQL Workbench gốc]: GROUP_CONCAT(DISTINCT NULLIF(TRIM(e.chuc_vu), '') ORDER BY e.chuc_vu SEPARATOR ', ')
+    const positionsAgg = pool.isPostgres
+      ? "STRING_AGG(DISTINCT NULLIF(TRIM(e.chuc_vu), ''), ', ' ORDER BY NULLIF(TRIM(e.chuc_vu), ''))"
+      : "GROUP_CONCAT(DISTINCT NULLIF(TRIM(e.chuc_vu), '') ORDER BY e.chuc_vu SEPARATOR ', ')";
+
     const [rows] = await pool.query(
       `SELECT d.ma_phong_ban AS id,
               d.ten_phong_ban AS name,
@@ -12,7 +17,7 @@ async function getDepartments(req, res) {
               COUNT(DISTINCT NULLIF(TRIM(e.chuc_vu), '')) AS positionCount,
               COUNT(DISTINCT CASE WHEN e.du_lieu_khuon_mat IS NOT NULL THEN e.ma_nhan_vien END) AS faceEnrolledCount,
               COUNT(DISTINCT CASE WHEN e.du_lieu_khuon_mat IS NULL AND e.ma_nhan_vien IS NOT NULL THEN e.ma_nhan_vien END) AS facePendingCount,
-              GROUP_CONCAT(DISTINCT NULLIF(TRIM(e.chuc_vu), '') ORDER BY e.chuc_vu SEPARATOR ', ') AS positions
+              ${positionsAgg} AS positions
        FROM phong_ban d
        LEFT JOIN nhan_vien m ON m.ma_nhan_vien = d.ma_truong_phong
        LEFT JOIN nhan_vien e ON e.ma_phong_ban = d.ma_phong_ban
@@ -29,6 +34,10 @@ async function getDepartments(req, res) {
 // Lấy thông tin chi tiết một phòng ban
 async function getDepartmentById(req, res) {
   try {
+    const positionsAgg = pool.isPostgres
+      ? "STRING_AGG(DISTINCT NULLIF(TRIM(e.chuc_vu), ''), ', ' ORDER BY NULLIF(TRIM(e.chuc_vu), ''))"
+      : "GROUP_CONCAT(DISTINCT NULLIF(TRIM(e.chuc_vu), '') ORDER BY e.chuc_vu SEPARATOR ', ')";
+
     const [rows] = await pool.query(
       `SELECT d.ma_phong_ban AS id,
               d.ten_phong_ban AS name,
@@ -38,7 +47,7 @@ async function getDepartmentById(req, res) {
               COUNT(DISTINCT NULLIF(TRIM(e.chuc_vu), '')) AS positionCount,
               COUNT(DISTINCT CASE WHEN e.du_lieu_khuon_mat IS NOT NULL THEN e.ma_nhan_vien END) AS faceEnrolledCount,
               COUNT(DISTINCT CASE WHEN e.du_lieu_khuon_mat IS NULL AND e.ma_nhan_vien IS NOT NULL THEN e.ma_nhan_vien END) AS facePendingCount,
-              GROUP_CONCAT(DISTINCT NULLIF(TRIM(e.chuc_vu), '') ORDER BY e.chuc_vu SEPARATOR ', ') AS positions
+              ${positionsAgg} AS positions
        FROM phong_ban d
        LEFT JOIN nhan_vien m ON m.ma_nhan_vien = d.ma_truong_phong
        LEFT JOIN nhan_vien e ON e.ma_phong_ban = d.ma_phong_ban

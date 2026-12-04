@@ -20,6 +20,7 @@ import {
   LogOut,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
+import { canAccessKiosk } from '../../config/featureFlags';
 import './HomePage.css';
 
 export default function HomePage() {
@@ -61,10 +62,12 @@ export default function HomePage() {
           </nav>
 
           <div className="vhr-nav-right">
-            <Link to="/attendance/terminal" className="vhr-nav-btn kiosk-btn">
-              <Camera size={14} />
-              <span>Kiosk</span>
-            </Link>
+            {isAuthenticated && canAccessKiosk(user?.role) && (
+              <Link to="/attendance/terminal" className="vhr-nav-btn kiosk-btn">
+                <Camera size={14} />
+                <span>Kiosk</span>
+              </Link>
+            )}
 
             {isAuthenticated && user ? (
               <>
@@ -130,10 +133,16 @@ export default function HomePage() {
               Máy quét khuôn mặt trực tiếp qua camera, nhận diện tự động trong 0.3s, phát hiện người thật chống ảnh chụp/video và ghi nhận thời gian thực.
             </p>
             <div className="vhr-card-action">
-              <Link to="/attendance/terminal" className="vhr-card-btn kiosk-action-btn">
-                <span>Mở máy quét Kiosk</span>
-                <ArrowRight size={14} />
-              </Link>
+              {isAuthenticated && canAccessKiosk(user?.role) ? (
+                <Link to="/attendance/terminal" className="vhr-card-btn kiosk-action-btn">
+                  <span>Mở máy quét Kiosk</span>
+                  <ArrowRight size={14} />
+                </Link>
+              ) : (
+                <span className="vhr-card-btn kiosk-action-btn" style={{ opacity: 0.78, cursor: 'default' }}>
+                  <span>Thiết bị đặt tại cổng công ty</span>
+                </span>
+              )}
             </div>
           </div>
 
@@ -145,7 +154,7 @@ export default function HomePage() {
             <div className="vhr-card-tag">Quản trị & Nghiệp vụ</div>
             <h2 className="vhr-card-title">Cổng Quản Trị & Hồ Sơ</h2>
             <p className="vhr-card-desc">
-              Bảng điều khiển tập trung: Quản lý hồ sơ nhân sự, phân bổ ca kíp, phê duyệt đơn nghỉ phép - tăng ca (OT), xuất báo cáo và chốt bảng lương.
+              Bảng điều khiển tập trung: Quản lý hồ sơ nhân sự, phân bổ ca kíp, phê duyệt đơn nghỉ phép, phân lịch tăng ca (OT), xuất báo cáo và chốt bảng lương.
             </p>
             <div className="vhr-card-action">
               {isAuthenticated ? (
@@ -277,7 +286,7 @@ export default function HomePage() {
                 Kiosk điểm danh độc lập: Nhân viên chỉ cần nhìn vào camera để xác thực. Tự động phân loại trạng thái đúng giờ, đi muộn, về sớm hoặc vắng mặt.
               </p>
               <ul className="vhr-module-bullets">
-                <li>Nhận diện khuôn mặt 1:N tức thì dưới 0.3s</li>
+                <li>Xác minh khuôn mặt 1:1 chính xác dưới 0.3s</li>
                 <li>Thuật toán Liveness chống gian lận ảnh/video</li>
                 <li>Hỗ trợ chấm công bổ sung cho HR khi có sự cố</li>
               </ul>
@@ -288,15 +297,15 @@ export default function HomePage() {
                 <span className="vhr-module-icon">
                   <FileText size={20} color="#184a8c" />
                 </span>
-                <h3>Nghỉ Phép & Làm Thêm Giờ (OT)</h3>
+                <h3>Nghỉ Phép & Phân Lịch Tăng Ca (OT)</h3>
               </div>
               <p>
-                Số hóa 100% quy trình giấy tờ: Nhân viên tạo đơn nghỉ phép hoặc đăng ký làm thêm giờ trực tuyến; Quản lý/HR phê duyệt tức thì kèm lý do.
+                Số hóa 100% quy trình giấy tờ: Nhân viên gửi đơn nghỉ phép trực tuyến để Quản lý/HR phê duyệt; Quản lý bộ phận ban hành lịch phân công tăng ca và thông báo tự động.
               </p>
               <ul className="vhr-module-bullets">
                 <li>Theo dõi quỹ ngày phép năm còn lại</li>
-                <li>Phê duyệt đơn 2 cấp minh bạch, cập nhật tức thì</li>
-                <li>Tự động ghi nhận giờ OT được duyệt vào bảng lương</li>
+                <li>Phê duyệt đơn nghỉ phép minh bạch, cập nhật tức thì</li>
+                <li>Tự động ghi nhận giờ phân lịch tăng ca (OT) vào bảng lương</li>
               </ul>
             </div>
 
@@ -308,7 +317,7 @@ export default function HomePage() {
                 <h3>Bảng Công & Tự Động Tính Lương</h3>
               </div>
               <p>
-                Hệ thống tự động liên kết dữ liệu chấm công thực tế, đơn nghỉ phép hợp lệ và số giờ OT được duyệt để lập bảng lương tháng chi tiết.
+                Hệ thống tự động liên kết dữ liệu chấm công thực tế, đơn nghỉ phép hợp lệ và số giờ phân công tăng ca (OT) để lập bảng lương tháng chi tiết.
               </p>
               <ul className="vhr-module-bullets">
                 <li>Công thức tính minh bạch: Lương cơ bản + Phụ cấp + Tiền OT</li>
@@ -388,7 +397,7 @@ export default function HomePage() {
                   <div className="vhr-flow-step">
                     <span className="vhr-flow-num">3</span>
                     <h4>Xem bảng công & Gửi đơn online</h4>
-                    <p>Đăng nhập vào hệ thống để tra cứu giờ làm, nộp đơn xin nghỉ phép hoặc đăng ký tăng ca (OT).</p>
+                    <p>Đăng nhập vào hệ thống để tra cứu giờ làm, nộp đơn xin nghỉ phép và theo dõi lịch sử làm việc.</p>
                   </div>
                   <div className="vhr-flow-step">
                     <span className="vhr-flow-num">4</span>
@@ -414,8 +423,8 @@ export default function HomePage() {
                   </div>
                   <div className="vhr-flow-step">
                     <span className="vhr-flow-num">3</span>
-                    <h4>Phê duyệt đơn phép & Tăng ca</h4>
-                    <p>Xem xét và bấm duyệt hoặc từ chối các yêu cầu nghỉ phép, làm thêm giờ kèm lý do rõ ràng.</p>
+                    <h4>Duyệt nghỉ phép & Phân lịch tăng ca</h4>
+                    <p>Xem xét duyệt hoặc từ chối đơn xin nghỉ phép của nhân viên; ban hành lịch phân công làm thêm giờ (OT) kèm thông báo tự động.</p>
                   </div>
                   <div className="vhr-flow-step">
                     <span className="vhr-flow-num">4</span>
@@ -469,17 +478,17 @@ export default function HomePage() {
             <div className="vhr-tech-card">
               <div className="vhr-tech-header">
                 <span className="vhr-tech-badge">Deep Learning</span>
-                <h3>FaceNet — Trích Xuất Vector Khuôn Mặt</h3>
+                <h3>RetinaFace &amp; ArcFace — Trích Xuất Vector 512 Chiều</h3>
               </div>
               <p>
-                Sử dụng mạng nơ-ron sâu <strong>FaceNet</strong> để trích xuất đặc trưng hình học bất biến của khuôn mặt thành vector 128/512 chiều chuẩn hóa, ghi nhận chính xác danh tính nhân viên.
+                Sử dụng mô hình <strong>RetinaFace</strong> phát hiện khuôn mặt và mạng nơ-ron sâu <strong>ArcFace (InsightFace buffalo_sc)</strong> để trích xuất đặc trưng thành vector 512 chiều chuẩn hóa, ghi nhận chính xác danh tính nhân viên.
               </p>
             </div>
 
             <div className="vhr-tech-card">
               <div className="vhr-tech-header">
                 <span className="vhr-tech-badge">Vector Matching</span>
-                <h3>Face Matching — So Khớp Danh Tính 1:N</h3>
+                <h3>Face Matching — Xác Minh Danh Tính 1:1</h3>
               </div>
               <p>
                 So khớp vector đặc trưng theo độ tương đồng <strong>Cosine Similarity</strong> giữa khuôn mặt quét tại Kiosk và hồ sơ nhân viên trong cơ sở dữ liệu, tự động cảnh báo trùng lặp và xác thực dưới 0.5 giây.
@@ -518,10 +527,12 @@ export default function HomePage() {
             </p>
           </div>
           <div className="vhr-project-actions">
-            <Link to="/attendance/terminal" className="vhr-btn-project-kiosk">
-              <Camera size={15} />
-              <span>Mở Kiosk Điểm Danh</span>
-            </Link>
+            {isAuthenticated && canAccessKiosk(user?.role) && (
+              <Link to="/attendance/terminal" className="vhr-btn-project-kiosk">
+                <Camera size={15} />
+                <span>Mở Kiosk Điểm Danh</span>
+              </Link>
+            )}
             {isAuthenticated ? (
               <Link to="/dashboard" className="vhr-btn-project-dash">
                 <span>Vào Dashboard Quản Trị</span>
@@ -552,8 +563,12 @@ export default function HomePage() {
             <span className="vhr-divider">•</span>
             <a href="#tech">Công nghệ AI</a>
             <span className="vhr-divider">•</span>
-            <Link to="/attendance/terminal">Kiosk Chấm công</Link>
-            <span className="vhr-divider">•</span>
+            {isAuthenticated && canAccessKiosk(user?.role) && (
+              <>
+                <Link to="/attendance/terminal">Kiosk Chấm công</Link>
+                <span className="vhr-divider">•</span>
+              </>
+            )}
             {isAuthenticated ? (
               <Link to="/dashboard">Dashboard</Link>
             ) : (

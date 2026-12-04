@@ -4,19 +4,19 @@ const role = require('../middleware/roleMiddleware');
 const {
   getOvertimeRequests,
   createOvertimeRequest,
-  approveOvertimeRequest,
-  rejectOvertimeRequest,
+  notifyOvertimeByEmail,
+  deleteOvertimeRequest,
 } = require('../controllers/overtimeController');
 
 const router = express.Router();
 router.use(auth);
 
-// Chỉ HR, Quản lý và Admin mới có quyền truy cập module Tăng ca (OT) theo thực tế nhân viên
-router.use(role(['admin', 'hr', 'manager']));
+// Nhân viên được phép xem danh sách Lịch phân công tăng ca của chính mình trên cổng Web
+router.get('/', role(['admin', 'hr', 'manager', 'employee']), getOvertimeRequests);
 
-router.get('/', getOvertimeRequests);
-router.post('/', createOvertimeRequest);
-router.patch('/:id/approve', approveOvertimeRequest);
-router.patch('/:id/reject', rejectOvertimeRequest);
+// Quản lý bộ phận / HR / Admin ban hành lịch phân công tăng ca & gửi Email thông báo
+router.post('/', role(['admin', 'hr', 'manager']), createOvertimeRequest);
+router.post('/:id/notify', role(['admin', 'hr', 'manager']), notifyOvertimeByEmail);
+router.delete('/:id', role(['admin', 'hr', 'manager']), deleteOvertimeRequest);
 
 module.exports = router;

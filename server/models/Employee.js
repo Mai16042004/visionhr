@@ -21,6 +21,11 @@ function formatEmployeeRow(row) {
 
 const Employee = {
   async findAll() {
+    // [MySQL Workbench gốc]: CAST(SUBSTRING(e.ma_so, 3) AS UNSIGNED)
+    const orderByCode = pool.isPostgres
+      ? "NULLIF(REGEXP_REPLACE(e.ma_so, '[^0-9]', '', 'g'), '')::int ASC NULLS LAST"
+      : 'CAST(SUBSTRING(e.ma_so, 3) AS UNSIGNED) ASC';
+
     const [rows] = await pool.query(
       `SELECT e.ma_nhan_vien AS id, e.ma_so AS code, e.ho_ten AS name, e.email, e.so_dien_thoai AS phone,
               e.ma_phong_ban AS department_id, e.chuc_vu AS position, e.trang_thai AS status,
@@ -33,7 +38,7 @@ const Employee = {
        FROM nhan_vien e
        LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
        LEFT JOIN tai_khoan u ON u.ma_nhan_vien = e.ma_nhan_vien
-       ORDER BY e.ma_nhan_vien DESC`
+       ORDER BY ${orderByCode}, e.ma_so ASC, e.ma_nhan_vien ASC`
     );
     return rows.map(formatEmployeeRow);
   },
@@ -113,10 +118,29 @@ const Employee = {
     return rows;
   },
 
-  async getNextCode() {
+  async findCandidateByCodeOrId(codeOrId) {
+    if (!codeOrId) return null;
+    const clean = String(codeOrId).trim();
+    const numId = /^\d+$/.test(clean) ? Number(clean) : -1;
     const [rows] = await pool.query(
-      "SELECT MAX(CAST(SUBSTRING(ma_so, 3) AS UNSIGNED)) AS maxNum FROM nhan_vien WHERE ma_so REGEXP '^NV[0-9]+'"
+      `SELECT e.ma_nhan_vien AS id, e.ma_so AS code, e.ho_ten AS name, e.email,
+              e.ma_phong_ban AS department_id, e.chuc_vu AS position, e.trang_thai AS status,
+              d.ten_phong_ban AS department, e.du_lieu_khuon_mat AS face_data
+       FROM nhan_vien e
+       LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
+       WHERE LOWER(e.ma_so) = LOWER(?) OR e.ma_nhan_vien = ?
+       LIMIT 1`,
+      [clean, numId]
     );
+    return rows[0] || null;
+  },
+
+  async getNextCode() {
+    // [MySQL Workbench gốc]: SELECT MAX(CAST(SUBSTRING(ma_so, 3) AS UNSIGNED)) AS maxNum FROM nhan_vien WHERE ma_so REGEXP '^NV[0-9]+'
+    const sql = pool.isPostgres
+      ? "SELECT MAX(CAST(SUBSTRING(ma_so FROM 3) AS INTEGER)) AS \"maxNum\" FROM nhan_vien WHERE ma_so ~ '^NV[0-9]+'"
+      : "SELECT MAX(CAST(SUBSTRING(ma_so, 3) AS UNSIGNED)) AS maxNum FROM nhan_vien WHERE ma_so REGEXP '^NV[0-9]+'";
+    const [rows] = await pool.query(sql);
     const maxNum = rows[0]?.maxNum || 0;
     const nextNum = Number(maxNum) + 1;
     return `NV${String(nextNum).padStart(3, '0')}`;
@@ -131,7 +155,7 @@ const Employee = {
     const [result] = await pool.query(
       `INSERT INTO nhan_vien 
        (ma_so, ho_ten, email, so_dien_thoai, ma_phong_ban, chuc_vu, bang_cap, chuyen_nganh, ngay_sinh, gioi_tinh, so_cccd, dia_chi, trang_thai, ngay_vao_lam, du_lieu_khuon_mat) 
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "dang_lam_viec", ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'dang_lam_viec', ?, ?)`,
       [
         finalCode,
         name.trim(),

@@ -1,9 +1,12 @@
+
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const Employee = require('../models/Employee');
 const User = require('../models/User');
 const { detectFace, checkDuplicateFace } = require('../services/faceRecognitionService');
 const { sendOnboardingEmail } = require('../services/emailService');
+const { seedAndSyncDemoData } = require('../services/demoDataSeeder');
+const { logAudit } = require('../utils/auditLogger');
 const pool = require('../config/db');
 
 function computeImageHash(base64Str) {
@@ -14,7 +17,14 @@ function computeImageHash(base64Str) {
 
 async function getEmployees(req, res) {
   try {
-    const employees = await Employee.findAll();
+    await seedAndSyncDemoData({ daysBack: 30 }).catch(() => {});
+    let employees = await Employee.findAll();
+    if (req.user && req.user.role === 'manager') {
+      const mgrDept = await User.resolveManagerDepartment(req.user);
+      if (mgrDept && mgrDept.departmentId) {
+        employees = employees.filter((e) => Number(e.department_id) === Number(mgrDept.departmentId));
+      }
+    }
     res.json(employees);
   } catch (err) {
     console.error('[EmployeeController] getEmployees error:', err);
@@ -26,6 +36,12 @@ async function getEmployeeById(req, res) {
   try {
     const employee = await Employee.findById(req.params.id);
     if (!employee) return res.status(404).json({ message: 'Không tìm thấy nhân viên.' });
+    if (req.user && req.user.role === 'manager') {
+      const mgrDept = await User.resolveManagerDepartment(req.user);
+      if (mgrDept && mgrDept.departmentId && Number(employee.department_id) !== Number(mgrDept.departmentId)) {
+        return res.status(403).json({ message: 'Bạn chỉ được phép xem và quản lý nhân viên thuộc phòng ban của mình.' });
+      }
+    }
     res.json(employee);
   } catch (err) {
     console.error('[EmployeeController] getEmployeeById error:', err);
@@ -59,6 +75,14 @@ async function createEmployee(req, res) {
 
     if (!name || !email) {
       return res.status(400).json({ message: 'Vui lòng điền đầy đủ Họ tên và Email.' });
+    }
+
+    // Nếu là Quản lý phòng ban, bắt buộc nhân viên mới phải thuộc phòng ban của quản lý đó
+    if (req.user && req.user.role === 'manager') {
+      const mgrDept = await User.resolveManagerDepartment(req.user);
+      if (mgrDept && mgrDept.departmentId) {
+        req.body.departmentId = mgrDept.departmentId;
+      }
     }
 
     let cleanCode = code ? code.trim() : '';
@@ -116,7 +140,6 @@ async function createEmployee(req, res) {
           position: req.body.position || 'Nhân viên',
           department: empDept,
           tempPassword: newAccountPassword.trim(),
-          loginUrl: 'http://localhost:5173/login',
         });
         employee.emailDelivery = emailRes;
         console.log(`[EmployeeController] Auto-sent real onboarding email to ${accEmail}:`, emailRes.message);
@@ -150,6 +173,17 @@ async function updateEmployee(req, res) {
     const targetId = Number(req.params.id);
     const employee = await Employee.findById(targetId);
     if (!employee) return res.status(404).json({ message: 'Không tìm thấy nhân viên.' });
+
+    // Nếu là Quản lý phòng ban, chỉ được sửa nhân viên thuộc phòng ban mình quản lý
+    if (req.user && req.user.role === 'manager') {
+      const mgrDept = await User.resolveManagerDepartment(req.user);
+      if (mgrDept && mgrDept.departmentId) {
+        if (Number(employee.department_id) !== Number(mgrDept.departmentId)) {
+          return res.status(403).json({ message: 'Bạn chỉ được phép chỉnh sửa nhân viên thuộc phòng ban của mình.' });
+        }
+        req.body.departmentId = mgrDept.departmentId;
+      }
+    }
 
     const { code, email } = req.body;
     if (code) {
@@ -240,6 +274,12 @@ async function deleteEmployee(req, res) {
   try {
     const employee = await Employee.findById(req.params.id);
     if (!employee) return res.status(404).json({ message: 'Không tìm thấy nhân viên.' });
+    if (req.user && req.user.role === 'manager') {
+      const mgrDept = await User.resolveManagerDepartment(req.user);
+      if (mgrDept && mgrDept.departmentId && Number(employee.department_id) !== Number(mgrDept.departmentId)) {
+        return res.status(403).json({ message: 'Bạn chỉ được phép xóa nhân viên thuộc phòng ban của mình.' });
+      }
+    }
     await Employee.delete(req.params.id);
     res.json({ message: 'Đã xóa nhân viên.' });
   } catch (err) {
@@ -343,6 +383,15 @@ async function enrollFace(req, res) {
     };
 
     await Employee.saveFaceEmbedding(targetId, faceData);
+
+    // Ghi nhật ký hệ thống (Audit Log)
+    const operatorName = req.user?.name || req.user?.email || 'Quản trị viên';
+    await logAudit(
+      req.user?.id || null,
+      `${operatorName} đã đăng ký dữ liệu khuôn mặt nhận diện Vision AI cho nhân viên ${employee.name} (${employee.code})`,
+      'Sinh trắc học Khuôn mặt'
+    );
+
     return res.json({
       message: `Đã đăng ký và gán khuôn mặt thành công cho nhân viên: ${employee.name} (${employee.code}).`,
       faceData,
@@ -359,6 +408,15 @@ async function deleteFaceEnrollment(req, res) {
   if (!employee) return res.status(404).json({ message: 'Không tìm thấy nhân viên.' });
 
   await Employee.deleteFaceEmbedding(targetId);
+
+  // Ghi nhật ký hệ thống (Audit Log)
+  const operatorName = req.user?.name || req.user?.email || 'Quản trị viên';
+  await logAudit(
+    req.user?.id || null,
+    `${operatorName} đã xóa dữ liệu khuôn mặt nhận diện của nhân viên ${employee.name} (${employee.code})`,
+    'Sinh trắc học Khuôn mặt'
+  );
+
   res.json({ message: `Đã xóa dữ liệu khuôn mặt của nhân viên ${employee.name}.` });
 }
 
@@ -417,12 +475,7 @@ async function updateMyProfile(req, res) {
     await Employee.update(employee.id, updatePayload);
 
     // Lưu vào nhật ký hệ thống
-    try {
-      await pool.query(
-        'INSERT INTO nhat_ky_he_thong (ma_tai_khoan, hanh_dong, chuc_nang) VALUES (?, ?, ?)',
-        [req.user.id, `Nhân viên ${employee.name} (${employee.code}) cập nhật thông tin hồ sơ cá nhân`, 'Hồ sơ cá nhân']
-      );
-    } catch {}
+    await logAudit(req.user.id, `Nhân viên ${employee.name} (${employee.code}) cập nhật thông tin hồ sơ cá nhân`, 'Hồ sơ cá nhân');
 
     const updated = await Employee.findById(employee.id);
     res.json(updated);
@@ -491,7 +544,7 @@ async function sendEmployeeOnboardingEmail(req, res) {
       position,
       department,
       tempPassword,
-      loginUrl: loginUrl || 'http://localhost:5173/login',
+      loginUrl: loginUrl || undefined,
     });
 
     res.json(result);

@@ -31,6 +31,16 @@ export function getDefaultNotifications(user: any): AppNotification[] {
         read: false,
       },
       {
+        id: `notif-emp-${user.id}-ot`,
+        title: 'Lịch phân công Tăng ca (OT)',
+        message: 'Bạn có lịch phân công làm thêm giờ từ Quản lý phòng ban. Vui lòng kiểm tra mục Lịch sử làm việc.',
+        createdAt: t2,
+        timestamp: formatNotificationTime(t2),
+        type: 'attendance',
+        link: '/work-history',
+        read: false,
+      },
+      {
         id: `notif-emp-${user.id}-3`,
         title: 'Bảng công cá nhân của bạn',
         message: 'Bảng chấm công hiện chỉ hiển thị dữ liệu làm việc của riêng bạn, bảo mật tuyệt đối.',
@@ -52,7 +62,7 @@ export function getDefaultNotifications(user: any): AppNotification[] {
       {
         id: `notif-mgr-${user.id}-1`,
         title: `Cổng Quản lý VisionHR`,
-        message: `Xin chào ${user.name || 'Quản lý'}! Bạn có thể xem bảng công, duyệt đơn nghỉ phép và duyệt tăng ca của phòng ban.`,
+        message: `Xin chào ${user.name || 'Quản lý'}! Bạn có thể xem bảng công, phân công tăng ca và duyệt đơn nghỉ phép của phòng ban.`,
         createdAt: t1,
         timestamp: formatNotificationTime(t1),
         type: 'welcome',
@@ -61,8 +71,8 @@ export function getDefaultNotifications(user: any): AppNotification[] {
       },
       {
         id: `notif-mgr-${user.id}-2`,
-        title: 'Quyền phê duyệt đơn từ phòng ban',
-        message: 'Các đơn nghỉ phép và đơn đăng ký OT từ nhân viên sẽ được gửi trực tiếp đến bạn để phê duyệt.',
+        title: 'Quyền phân công OT & Duyệt đơn phòng ban',
+        message: 'Bạn có thể trực tiếp phân công tăng ca (OT) cho nhân viên và phê duyệt các đơn xin nghỉ phép của phòng ban.',
         createdAt: t2,
         timestamp: formatNotificationTime(t2),
         type: 'system',
@@ -87,6 +97,16 @@ export function getDefaultNotifications(user: any): AppNotification[] {
   const t2 = new Date(now - 3 * 3600 * 1000).toISOString();
   const t3 = new Date(now - 30 * 3600 * 1000).toISOString();
   return [
+    {
+      id: `notif-adm-${user?.id || 'admin'}-contract`,
+      title: 'Hợp đồng sắp hết hạn (Cần gia hạn)',
+      message: 'Hợp đồng HDLD-2025/NV003 của Lê Văn Cường sắp hết hạn trong 15 ngày tới. Nhấn để kiểm tra và gia hạn.',
+      createdAt: t1,
+      timestamp: formatNotificationTime(t1),
+      type: 'contract',
+      link: '/contracts',
+      read: false,
+    },
     {
       id: `notif-adm-${user?.id || 'admin'}-1`,
       title: 'Cổng Quản trị Nhân sự VisionHR',

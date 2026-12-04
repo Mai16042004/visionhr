@@ -16,10 +16,13 @@ import { getAttendanceById } from '../../services/attendanceApi';
 import Button from '../../components/Button/Button';
 import { AttendanceRecord, AttendanceStatus } from '../../types';
 import { formatDisplayDate, getDayOfWeek, calculateWorkDuration } from '../../utils/formatters';
+import { useAuthStore } from '../../store/authStore';
+import { canAccessKiosk } from '../../config/featureFlags';
 
 export default function AttendanceDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const role = useAuthStore((s) => s.user?.role);
   const [record, setRecord] = useState<AttendanceRecord | null>(null);
 
   useEffect(() => {
@@ -209,7 +212,7 @@ export default function AttendanceDetail() {
                 Ca làm việc quy định
               </span>
               <strong style={{ color: '#184a8c' }}>
-                Sáng: 08:00 - 11:30 | Chiều: 13:30 - 17:00
+                Sáng: 08:00 - 12:00 | Chiều: 13:00 - 17:00
               </strong>
             </div>
 
@@ -237,9 +240,11 @@ export default function AttendanceDetail() {
             <Button variant="secondary" onClick={() => navigate('/attendance')}>
               Quay lại danh sách
             </Button>
-            <Button onClick={() => navigate('/attendance/terminal')}>
-              Mở Kiosk Chấm công
-            </Button>
+            {canAccessKiosk(role) && (
+              <Button onClick={() => navigate('/attendance/terminal')}>
+                Mở Kiosk Chấm công
+              </Button>
+            )}
           </div>
         </div>
       </div>

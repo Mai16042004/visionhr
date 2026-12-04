@@ -36,7 +36,7 @@ export default function AIHR() {
   return (
     <div>
       <h1 style={{ fontSize: 22, fontWeight: 700, margin: '0 0 4px 0', color: '#111827' }}>
-        AI HR Agent
+        Chat HR Agent
       </h1>
       <p style={{ color: '#6b7280', margin: '0 0 20px 0', fontSize: 14 }}>
         Tra cứu thông tin nhân sự bằng ngôn ngữ tự nhiên (tuân thủ quyền truy cập dữ liệu của bạn)

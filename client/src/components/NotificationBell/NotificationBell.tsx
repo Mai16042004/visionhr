@@ -11,10 +11,12 @@ import {
   Info,
   ChevronRight,
   Trash2,
+  FileText,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { formatNotificationTime } from '../../utils/notificationService';
 import { getDefaultNotifications } from './defaultNotifications';
+import { getAuditLogs } from '../../services/authApi';
 
 export interface AppNotification {
   id: string;
@@ -22,7 +24,7 @@ export interface AppNotification {
   message: string;
   createdAt: string;
   timestamp?: string;
-  type: 'face' | 'account' | 'attendance' | 'system' | 'welcome' | 'leave';
+  type: 'face' | 'account' | 'attendance' | 'system' | 'welcome' | 'leave' | 'contract';
   link?: string;
   read: boolean;
 }
@@ -37,7 +39,7 @@ export default function NotificationBell() {
   const storageKey = `visionhr_notifications_${user?.id || 'guest'}`;
 
   // Định kỳ re-render mỗi 30s để thời gian tương đối (ví dụ: X phút trước) luôn chính xác
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => setTick((t) => t + 1), 30000);
     return () => clearInterval(timer);
@@ -110,6 +112,45 @@ export default function NotificationBell() {
     return () => window.removeEventListener('visionhr_notification_event', handleNewNotif);
   }, [user?.id, user?.role]);
 
+  // Tự động đồng bộ các lượt nhân viên đăng nhập hệ thống từ Nhật ký (Audit Trail) cho Admin & HR
+  useEffect(() => {
+    if (user?.role === 'admin' || user?.role === 'hr') {
+      getAuditLogs()
+        .then((logs) => {
+          if (Array.isArray(logs)) {
+            const loginLogs = logs
+              .filter(
+                (log) =>
+                  log.module === 'Xác thực' ||
+                  (log.action && log.action.toLowerCase().includes('đăng nhập hệ thống'))
+              )
+              .slice(0, 10);
+
+            const loginNotifications: AppNotification[] = loginLogs.map((log) => ({
+              id: `audit-login-${log.id}`,
+              title: 'Nhân viên đăng nhập hệ thống',
+              message: `${log.user || 'Nhân viên'} (${log.userRole || 'employee'}) đã đăng nhập vào hệ thống thành công.`,
+              createdAt: log.timestamp || new Date().toISOString(),
+              timestamp: formatNotificationTime(log.timestamp || new Date().toISOString()),
+              type: 'account',
+              link: '/audit-log',
+              read: false,
+            }));
+
+            if (loginNotifications.length > 0) {
+              setNotifications((prev) => {
+                const existingIds = new Set(prev.map((n) => n.id));
+                const newItems = loginNotifications.filter((n) => !existingIds.has(n.id));
+                if (newItems.length === 0) return prev;
+                return [...newItems, ...prev];
+              });
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }, [user?.id, user?.role, tick]);
+
   // Click outside to close dropdown
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -162,6 +203,8 @@ export default function NotificationBell() {
         return <CalendarCheck size={16} color="#16a34a" />;
       case 'system':
         return <Sparkles size={16} color="#ea580c" />;
+      case 'contract':
+        return <FileText size={16} color="#d97706" />;
       case 'welcome':
       default:
         return <Info size={16} color="#184a8c" />;
@@ -180,6 +223,8 @@ export default function NotificationBell() {
         return '#f0fdf4';
       case 'system':
         return '#fff7ed';
+      case 'contract':
+        return '#fffbeb';
       case 'welcome':
       default:
         return '#f0f4fa';
@@ -239,6 +284,7 @@ export default function NotificationBell() {
       {/* Dropdown Popover */}
       {isOpen && (
         <div
+          className="vhr-notif-popover"
           style={{
             position: 'absolute',
             top: 44,

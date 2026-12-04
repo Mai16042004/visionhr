@@ -14,8 +14,14 @@ const User = {
               e.chuc_vu AS employeePosition,
               e.trang_thai AS employeeStatus,
               (e.du_lieu_khuon_mat IS NOT NULL) AS hasFace,
-              d.ma_phong_ban AS departmentId,
-              d.ten_phong_ban AS departmentName
+              COALESCE(
+                (SELECT pm.ma_phong_ban FROM phong_ban pm WHERE pm.ma_truong_phong = u.ma_nhan_vien AND u.ma_nhan_vien IS NOT NULL LIMIT 1),
+                d.ma_phong_ban
+              ) AS departmentId,
+              COALESCE(
+                (SELECT pm.ten_phong_ban FROM phong_ban pm WHERE pm.ma_truong_phong = u.ma_nhan_vien AND u.ma_nhan_vien IS NOT NULL LIMIT 1),
+                d.ten_phong_ban
+              ) AS departmentName
        FROM tai_khoan u
        LEFT JOIN nhan_vien e ON e.ma_nhan_vien = u.ma_nhan_vien
        LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
@@ -27,9 +33,15 @@ const User = {
   async findByEmail(email, excludeId = null) {
     let sql = `
       SELECT u.ma_tai_khoan AS id, u.ho_ten AS name, u.email, u.mat_khau_hash AS password_hash,
-             u.vai_tro AS role, u.ma_nhan_vien AS employee_id, e.ma_phong_ban AS department_id, u.ngay_tao AS created_at
+             u.vai_tro AS role, u.ma_nhan_vien AS employee_id,
+             COALESCE(d_mgr.ma_phong_ban, e.ma_phong_ban) AS department_id,
+             COALESCE(d_mgr.ten_phong_ban, d.ten_phong_ban) AS department_name,
+             e.ma_so AS employee_code,
+             u.ngay_tao AS created_at
       FROM tai_khoan u
       LEFT JOIN nhan_vien e ON e.ma_nhan_vien = u.ma_nhan_vien
+      LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
+      LEFT JOIN phong_ban d_mgr ON d_mgr.ma_truong_phong = u.ma_nhan_vien AND u.ma_nhan_vien IS NOT NULL
       WHERE u.email = ?
     `;
     const params = [email];
@@ -49,11 +61,13 @@ const User = {
               u.vai_tro AS role, u.ma_nhan_vien AS employeeId,
               e.ma_so AS employeeCode, e.ho_ten AS employeeName, e.chuc_vu AS employeePosition,
               (e.du_lieu_khuon_mat IS NOT NULL) AS hasFace,
-              d.ma_phong_ban AS departmentId, d.ten_phong_ban AS departmentName,
+              COALESCE(d_mgr.ma_phong_ban, d.ma_phong_ban) AS departmentId,
+              COALESCE(d_mgr.ten_phong_ban, d.ten_phong_ban) AS departmentName,
               u.ngay_tao AS createdAt
        FROM tai_khoan u
        LEFT JOIN nhan_vien e ON e.ma_nhan_vien = u.ma_nhan_vien
        LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
+       LEFT JOIN phong_ban d_mgr ON d_mgr.ma_truong_phong = u.ma_nhan_vien AND u.ma_nhan_vien IS NOT NULL
        WHERE u.ma_tai_khoan = ? LIMIT 1`,
       [id]
     );
@@ -76,6 +90,7 @@ const User = {
   async getEmployeesWithoutAccount(currentUserId = null) {
     let sql = `
       SELECT e.ma_nhan_vien AS id, e.ma_so AS code, e.ho_ten AS name, e.email, e.chuc_vu AS position,
+             e.ma_phong_ban AS department_id,
              (e.du_lieu_khuon_mat IS NOT NULL) AS hasFace, d.ten_phong_ban AS department
       FROM nhan_vien e
       LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
@@ -88,6 +103,35 @@ const User = {
     const params = currentUserId ? [currentUserId] : [];
     const [rows] = await pool.query(sql, params);
     return rows;
+  },
+
+  async resolveManagerDepartment(userPayload) {
+    if (!userPayload || userPayload.role !== 'manager') return null;
+    try {
+      const [rows] = await pool.query(
+        `SELECT COALESCE(d_mgr.ma_phong_ban, e.ma_phong_ban) AS departmentId,
+                COALESCE(d_mgr.ten_phong_ban, d.ten_phong_ban) AS departmentName
+         FROM tai_khoan u
+         LEFT JOIN nhan_vien e ON e.ma_nhan_vien = u.ma_nhan_vien
+         LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
+         LEFT JOIN phong_ban d_mgr ON d_mgr.ma_truong_phong = u.ma_nhan_vien AND u.ma_nhan_vien IS NOT NULL
+         WHERE u.ma_tai_khoan = ? LIMIT 1`,
+        [userPayload.id]
+      );
+      if (rows[0] && rows[0].departmentId) {
+        return {
+          departmentId: Number(rows[0].departmentId),
+          departmentName: rows[0].departmentName || null,
+        };
+      }
+    } catch {}
+    if (userPayload.departmentId || userPayload.department) {
+      return {
+        departmentId: Number(userPayload.departmentId || userPayload.department),
+        departmentName: userPayload.departmentName || null,
+      };
+    }
+    return null;
   },
 
   async create({ name, email, passwordHash, role, employeeId }) {

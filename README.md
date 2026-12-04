@@ -109,6 +109,48 @@ Tài khoản demo (mật khẩu cho tất cả: `123456`):
 - manager@visionhr.vn (role: manager)
 - an.nguyen@visionhr.vn (role: employee)
 
+### 🔑 Danh sách tài khoản TEST & DEMO ĐỒ ÁN (Đồng bộ 100% với Database)
+
+> 💡 **Tất cả tài khoản dưới đây đều dùng mật khẩu chung: `123456`**  
+> Chức vụ hệ thống đã được chuẩn hóa gọn gàng thành **2 cấp**: **"Trưởng phòng"** (Quản lý) và **"Nhân viên"**.
+
+#### 1. Tài khoản Quản trị & Trưởng các Bộ phận (Admin / HR / Manager)
+
+| STT | Họ và tên | Phòng ban | Chức vụ | Vai trò hệ thống | Email đăng nhập | Mật khẩu |
+| :---: | :--- | :--- | :---: | :---: | :--- | :---: |
+| 1 | **Quản trị viên** | Toàn hệ thống | Quản trị | **admin** | `admin@visionhr.vn` | `123456` |
+| 2 | **Trần Thị Bình** | Hành chính - Nhân sự (HR) | Trưởng phòng | **hr** | `binh.tran@visionhr.vn` | `123456` |
+| 3 | **Nguyễn Văn An** | Kỹ thuật & Công nghệ (IT) | Trưởng phòng | **manager** | `an.nguyen@visionhr.vn` | `123456` |
+| 4 | **Lê Văn Cường** | Kinh doanh (Sales) | Trưởng phòng | **manager** | `cuong.le@visionhr.vn` | `123456` |
+| 5 | **Lê Hoàng Việt** | Marketing & Truyền thông | Trưởng phòng | **manager** | `ql.kinhdoanh@visionhr.vn` | `123456` |
+
+---
+
+#### 2. Tài khoản Nhân viên các Bộ phận (Role `employee`)
+
+| STT | Mã NV | Họ và tên | Phòng ban | Chức vụ | Email đăng nhập | Mật khẩu |
+| :---: | :---: | :--- | :--- | :---: | :--- | :---: |
+| 1 | **NV004** | **Nguyễn Thị Hồng Mai** ⭐ | **Kinh doanh (Sales)** | **Nhân viên** | `nguyenmai2005qb@gmail.com` | `123456` |
+| 2 | NV008 | Lý Thị Tuyết Mai | Kinh doanh (Sales) | Nhân viên | `mai.ltt@visionhr.vn` | `123456` |
+| 3 | NV017 | Vũ Thị Mai Hương | Kinh doanh (Sales) | Nhân viên | `huong.vtm@visionhr.vn` | `123456` |
+| 4 | NV018 | Hoàng Gia Huy | Kinh doanh (Sales) | Nhân viên | `huy.hg@visionhr.vn` | `123456` |
+| 5 | NV019 | Ngô Thanh Tùng | Kinh doanh (Sales) | Nhân viên | `tung.nt@visionhr.vn` | `123456` |
+| 6 | NV020 | Bùi Khánh Linh | Kinh doanh (Sales) | Nhân viên | `linh.bk@visionhr.vn` | `123456` |
+| 7 | NV009 | Đỗ Ngọc Ánh | Kỹ thuật & Công nghệ (IT) | Nhân viên | `anh.dn@visionhr.vn` | `123456` |
+| 8 | NV011 | Lê Thị Phương Thảo | Kỹ thuật & Công nghệ (IT) | Nhân viên | `thao.ltp@visionhr.vn` | `123456` |
+| 9 | NV013 | Phạm Thị Dung | Kỹ thuật & Công nghệ (IT) | Nhân viên | `dungpt1@dau.edu.vn` | `123456` |
+| 10 | NV014 | Nguyễn Hoàng Nam | Kỹ thuật & Công nghệ (IT) | Nhân viên | `nam.nh@visionhr.vn` | `123456` |
+| 11 | NV015 | Phạm Quốc Bảo | Kỹ thuật & Công nghệ (IT) | Nhân viên | `bao.pq@visionhr.vn` | `123456` |
+| 12 | NV016 | Nguyễn Tuấn Kiệt | Kỹ thuật & Công nghệ (IT) | Nhân viên | `kiet.nt@visionhr.vn` | `123456` |
+| 13 | NV005 | Hồ Ngọc Bích | Hành chính - Nhân sự (HR) | Nhân viên | `bich.hn@visionhr.vn` | `123456` |
+| 14 | NV021 | Nguyễn Thị Thu Hà | Hành chính - Nhân sự (HR) | Nhân viên | `ql.nhansu@visionhr.vn` | `123456` |
+| 15 | NV022 | Đặng Minh Châu | Hành chính - Nhân sự (HR) | Nhân viên | `chau.dm@visionhr.vn` | `123456` |
+| 16 | NV023 | Trịnh Quốc Khánh | Hành chính - Nhân sự (HR) | Nhân viên | `khanh.tq@visionhr.vn` | `123456` |
+| 17 | NV024 | Phan Thanh Trúc | Hành chính - Nhân sự (HR) | Nhân viên | `truc.pt@visionhr.vn` | `123456` |
+| 18 | NV006 | Nguyễn Minh Anh | Marketing & Truyền thông | Nhân viên | `anh.nm@visionhr.vn` | `123456` |
+
+> Nhân viên do bạn tự thêm trên giao diện sẽ dùng mật khẩu được sinh ở form "Thêm nhân viên" (dạng `VisionHR@xxxx`) và được gửi qua email — không nằm trong bảng này.
+
 ### 2. Server (backend)
 ```bash
 cd server
@@ -144,3 +186,18 @@ Xem chi tiết ma trận quyền theo module trong tài liệu kiến trúc đã
 Phân quyền được kiểm tra ở **cả 2 lớp**:
 - Frontend: ẩn/hiện menu & route (`Sidebar.jsx`, `ProtectedRoute.jsx`)
 - Backend: `roleMiddleware.js` chặn API theo role — đây mới là lớp bảo mật thật sự
+
+
+ "127.0.0.1",     // Máy cá nhân của bạn (Localhost IPv4 - để luôn test được trên máy tính)
+    "::1",           // Máy cá nhân của bạn (Localhost IPv6)
+    "localhost",     // Tên miền nội bộ máy dev
+    "192.168.1.",    // Dải Wifi phổ biến nhất ở Việt Nam (Modem Viettel, FPT, VNPT)
+    "192.168.0.",    // Dải Wifi phổ biến thứ 2 (Modem TP-Link, Tenda)
+    "192.168.43.",   // Dải Wifi khi điện thoại Android (Samsung, Xiaomi, Oppo...) phát 4G
+    "172.20.10.",    // Dải Wifi khi điện thoại iPhone phát 4G (Personal Hotspot)
+    "192.168.137.",  // Dải Wifi khi máy tính Windows phát Mobile Hotspot
+    "10.0.0.",       // Dải mạng nội bộ doanh nghiệp lớn (Class A)
+    "172.16."        // Dải mạng nội bộ văn phòng công ty (Class B)
+
+mã kích hoạt
+    VISIONHR-GATE-KIOSK-2026 

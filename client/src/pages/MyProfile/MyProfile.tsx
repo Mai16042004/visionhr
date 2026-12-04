@@ -24,10 +24,15 @@ import {
   TrendingUp,
   Award,
   Zap,
+  KeyRound,
+  Eye,
+  EyeOff,
+  Lock,
 } from 'lucide-react';
 import Button from '../../components/Button/Button';
 import Modal from '../../components/Modal/Modal';
 import { getMyProfile, updateMyProfile } from '../../services/employeeApi';
+import { changePassword } from '../../services/authApi';
 import { Employee } from '../../types';
 
 export default function MyProfile() {
@@ -49,6 +54,52 @@ export default function MyProfile() {
     major: '',
     cv: null as any,
   });
+
+  // State cho Modal Đổi mật khẩu
+  const [pwdModalOpen, setPwdModalOpen] = useState(false);
+  const [pwdForm, setPwdForm] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
+  const [showPwd, setShowPwd] = useState(false);
+  const [pwdLoading, setPwdLoading] = useState(false);
+  const [pwdMsg, setPwdMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pwdForm.currentPassword || !pwdForm.newPassword) {
+      setPwdMsg({ type: 'error', text: 'Vui lòng điền đầy đủ mật khẩu hiện tại và mật khẩu mới.' });
+      return;
+    }
+    if (pwdForm.newPassword.length < 6) {
+      setPwdMsg({ type: 'error', text: 'Mật khẩu mới phải có tối thiểu 6 ký tự.' });
+      return;
+    }
+    if (pwdForm.newPassword !== pwdForm.confirmPassword) {
+      setPwdMsg({ type: 'error', text: 'Xác nhận mật khẩu mới không khớp.' });
+      return;
+    }
+
+    setPwdLoading(true);
+    setPwdMsg(null);
+    try {
+      const res = await changePassword(pwdForm);
+      setPwdMsg({ type: 'success', text: res.message || 'Đổi mật khẩu thành công! Email thông báo bảo mật đã được gửi.' });
+      setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setTimeout(() => {
+        setPwdModalOpen(false);
+        setPwdMsg(null);
+      }, 2500);
+    } catch (err: any) {
+      setPwdMsg({
+        type: 'error',
+        text: err?.response?.data?.message || 'Lỗi khi đổi mật khẩu. Vui lòng thử lại.',
+      });
+    } finally {
+      setPwdLoading(false);
+    }
+  };
 
   const loadProfile = () => {
     setLoading(true);
@@ -316,29 +367,98 @@ export default function MyProfile() {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-end' }}>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <Button
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button
+              type="button"
               onClick={handleOpenEdit}
               style={{
                 backgroundColor: '#ffffff',
                 color: '#184a8c',
-                border: 'none',
+                border: '1px solid #bfdbfe',
+                borderRadius: 8,
+                padding: '8px 16px',
+                fontSize: 13,
                 fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
+                boxShadow: '0 2px 4px rgba(0,0,0,0.06)',
+                transition: 'all 0.15s ease',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = '#f8fafc';
+                e.currentTarget.style.transform = 'translateY(-1px)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = '#ffffff';
+                e.currentTarget.style.transform = 'translateY(0)';
               }}
             >
-              <Edit size={15} style={{ marginRight: 6 }} /> Chỉnh sửa hồ sơ cá nhân
-            </Button>
-            <Button
-              variant="secondary"
+              <Edit size={15} color="#184a8c" /> Chỉnh sửa hồ sơ cá nhân
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+                setPwdMsg(null);
+                setPwdModalOpen(true);
+              }}
+              style={{
+                backgroundColor: '#ffffff',
+                color: '#184a8c',
+                border: '1px solid #bfdbfe',
+                borderRadius: 8,
+                padding: '8px 16px',
+                fontSize: 13,
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
+                boxShadow: '0 2px 4px rgba(0,0,0,0.06)',
+                transition: 'all 0.15s ease',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = '#f8fafc';
+                e.currentTarget.style.transform = 'translateY(-1px)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = '#ffffff';
+                e.currentTarget.style.transform = 'translateY(0)';
+              }}
+            >
+              <KeyRound size={15} color="#184a8c" /> Đổi mật khẩu
+            </button>
+            <button
+              type="button"
               onClick={() => navigate('/work-history')}
               style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.15)',
-                color: '#ffffff',
-                border: '1px solid rgba(255, 255, 255, 0.3)',
+                backgroundColor: '#ffffff',
+                color: '#184a8c',
+                border: '1px solid #bfdbfe',
+                borderRadius: 8,
+                padding: '8px 16px',
+                fontSize: 13,
+                fontWeight: 700,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
+                boxShadow: '0 2px 4px rgba(0,0,0,0.06)',
+                transition: 'all 0.15s ease',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = '#f8fafc';
+                e.currentTarget.style.transform = 'translateY(-1px)';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = '#ffffff';
+                e.currentTarget.style.transform = 'translateY(0)';
               }}
             >
-              <Clock size={15} style={{ marginRight: 6 }} /> Lịch sử làm việc
-            </Button>
+              <Clock size={15} color="#184a8c" /> Lịch sử làm việc
+            </button>
           </div>
           <span style={{ fontSize: 11.5, color: '#e0e7ff', opacity: 0.9, textAlign: 'right' }}>
             {hasFace
@@ -611,6 +731,7 @@ export default function MyProfile() {
       <Modal
         open={editModalOpen}
         title="Chỉnh sửa thông tin hồ sơ cá nhân"
+        width={680}
         onClose={() => setEditModalOpen(false)}
         footer={
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, width: '100%' }}>
@@ -778,6 +899,103 @@ export default function MyProfile() {
                 />
               </label>
             )}
+          </div>
+        </form>
+      </Modal>
+
+      {/* MODAL ĐỔI MẬT KHẨU TÀI KHOẢN */}
+      <Modal
+        open={pwdModalOpen}
+        onClose={() => setPwdModalOpen(false)}
+        title="Đổi mật khẩu tài khoản VisionHR"
+        footer={
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <Button variant="secondary" onClick={() => setPwdModalOpen(false)}>
+              Hủy bỏ
+            </Button>
+            <Button onClick={handleChangePassword} disabled={pwdLoading}>
+              {pwdLoading ? 'Đang cập nhật...' : 'Xác nhận đổi mật khẩu'}
+            </Button>
+          </div>
+        }
+      >
+        <form onSubmit={handleChangePassword} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {pwdMsg && (
+            <div
+              style={{
+                padding: '10px 14px',
+                borderRadius: 8,
+                fontSize: 13,
+                fontWeight: 500,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                backgroundColor: pwdMsg.type === 'success' ? '#f0fdf4' : '#fef2f2',
+                color: pwdMsg.type === 'success' ? '#166534' : '#991b1b',
+                border: `1px solid ${pwdMsg.type === 'success' ? '#bbf7d0' : '#fecaca'}`,
+              }}
+            >
+              {pwdMsg.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+              {pwdMsg.text}
+            </div>
+          )}
+
+          <div style={{ background: '#f8fafc', padding: '10px 14px', borderRadius: 8, border: '1px solid #e2e8f0', fontSize: 12.5, color: '#475569' }}>
+            🔒 <strong>Bảo mật:</strong> Mật khẩu mới cần có tối thiểu 6 ký tự. Sau khi đổi thành công, hệ thống sẽ tự động gửi email xác nhận bảo mật đến hòm thư của bạn.
+          </div>
+
+          <div>
+            <label style={labelStyle}>Mật khẩu hiện tại *</label>
+            <div style={{ position: 'relative' }}>
+              <input
+                type={showPwd ? 'text' : 'password'}
+                placeholder="Nhập mật khẩu hiện tại của bạn"
+                value={pwdForm.currentPassword}
+                onChange={(e) => setPwdForm({ ...pwdForm, currentPassword: e.target.value })}
+                style={inputStyle}
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPwd(!showPwd)}
+                style={{
+                  position: 'absolute',
+                  right: 10,
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  color: '#64748b',
+                }}
+              >
+                {showPwd ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label style={labelStyle}>Mật khẩu mới *</label>
+            <input
+              type={showPwd ? 'text' : 'password'}
+              placeholder="Tối thiểu 6 ký tự"
+              value={pwdForm.newPassword}
+              onChange={(e) => setPwdForm({ ...pwdForm, newPassword: e.target.value })}
+              style={inputStyle}
+              required
+            />
+          </div>
+
+          <div>
+            <label style={labelStyle}>Xác nhận mật khẩu mới *</label>
+            <input
+              type={showPwd ? 'text' : 'password'}
+              placeholder="Nhập lại mật khẩu mới"
+              value={pwdForm.confirmPassword}
+              onChange={(e) => setPwdForm({ ...pwdForm, confirmPassword: e.target.value })}
+              style={inputStyle}
+              required
+            />
           </div>
         </form>
       </Modal>

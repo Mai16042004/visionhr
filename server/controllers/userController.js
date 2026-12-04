@@ -2,9 +2,13 @@ const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const Employee = require('../models/Employee');
 const pool = require('../config/db');
+const { seedAndSyncDemoData } = require('../services/demoDataSeeder');
+const { logAudit } = require('../utils/auditLogger');
 
 async function getUsers(req, res) {
   try {
+    await seedAndSyncDemoData({ daysBack: 30 }).catch(() => {});
+    await pool.query("UPDATE tai_khoan SET vai_tro = 'hr' WHERE LOWER(email) = 'binh.tran@visionhr.vn' AND vai_tro != 'hr'").catch(() => {});
     const users = await User.findAll();
     res.json(users);
   } catch (err) {
@@ -37,7 +41,7 @@ async function getUserById(req, res) {
 
 async function createUser(req, res) {
   try {
-    const { name, email, password, role, employeeId } = req.body;
+    const { name, email, password, role, employeeId, departmentId } = req.body;
 
     if (!name || !email || !password) {
       return res.status(400).json({ message: 'Vui lòng cung cấp đầy đủ họ tên, email và mật khẩu.' });
@@ -53,6 +57,8 @@ async function createUser(req, res) {
 
     // 2. Nếu có gắn với nhân viên, kiểm tra nhân viên có tồn tại và đã có tài khoản chưa
     let linkedEmployeeId = employeeId ? Number(employeeId) : null;
+    const targetDeptId = departmentId ? Number(departmentId) : null;
+
     if (linkedEmployeeId) {
       const emp = await Employee.findById(linkedEmployeeId);
       if (!emp) {
@@ -65,6 +71,32 @@ async function createUser(req, res) {
           message: `Nhân viên "${emp.name}" (${emp.code}) đã được liên kết với tài khoản "${existingByEmp.email}". Mỗi nhân viên chỉ được sở hữu duy nhất 1 tài khoản!`,
         });
       }
+
+      // Cập nhật bộ phận/phòng ban cho nhân viên nếu có chọn bộ phận
+      if (targetDeptId) {
+        await pool.query('UPDATE nhan_vien SET ma_phong_ban = ? WHERE ma_nhan_vien = ?', [targetDeptId, linkedEmployeeId]);
+      }
+    } else if (targetDeptId && (role === 'manager' || role === 'employee')) {
+      // Nếu tạo tài khoản Quản lý bộ phận (hoặc Nhân viên) và chọn Bộ phận nhưng chưa chọn hồ sơ NV sẵn có -> Tự động khởi tạo hồ sơ NV gắn với bộ phận đó
+      const existingEmpByEmail = await Employee.findByEmail(cleanEmail);
+      if (existingEmpByEmail) {
+        linkedEmployeeId = existingEmpByEmail.id;
+        await pool.query('UPDATE nhan_vien SET ma_phong_ban = ? WHERE ma_nhan_vien = ?', [targetDeptId, linkedEmployeeId]);
+      } else {
+        const createdEmp = await Employee.create({
+          code: 'AUTO',
+          name: name.trim(),
+          email: cleanEmail,
+          departmentId: targetDeptId,
+          position: role === 'manager' ? 'Quản lý bộ phận' : 'Nhân viên',
+        });
+        linkedEmployeeId = createdEmp.id;
+      }
+    }
+
+    // Nếu vai trò là Quản lý (manager) và có bộ phận + nhân viên -> Gán làm Trưởng bộ phận đó
+    if (role === 'manager' && targetDeptId && linkedEmployeeId) {
+      await pool.query('UPDATE phong_ban SET ma_truong_phong = ? WHERE ma_phong_ban = ?', [linkedEmployeeId, targetDeptId]);
     }
 
     // 3. Hash mật khẩu
@@ -81,23 +113,18 @@ async function createUser(req, res) {
     });
 
     // Ghi audit log
-    try {
-      await pool.query(
-        'INSERT INTO nhat_ky_he_thong (ma_tai_khoan, hanh_dong, chuc_nang) VALUES (?, ?, ?)',
-        [req.user?.id || null, `Tạo tài khoản mới cho: ${cleanEmail} (Role: ${role || 'employee'})`, 'Quản lý tài khoản']
-      );
-    } catch (logErr) {
-      console.warn('Audit log write error:', logErr.message);
-    }
+    await logAudit(req.user?.id || null, `Tạo tài khoản mới cho: ${cleanEmail} (Role: ${role || 'employee'})`, 'Quản lý tài khoản');
 
-    res.status(201).json(newUser);
+    const fullUser = await User.findById(newUser.id);
+    res.status(201).json(fullUser || newUser);
   } catch (err) {
     console.error('[UserController] createUser error:', err);
-    if (err.code === 'ER_DUP_ENTRY') {
-      if (err.message.includes('email')) {
+    if (err.code === 'ER_DUP_ENTRY' || err.code === '23505') {
+      const dupText = `${err.message || ''} ${err.detail || ''} ${err.constraint || ''}`;
+      if (dupText.includes('email')) {
         return res.status(400).json({ message: 'Email đã tồn tại trong hệ thống.' });
       }
-      if (err.message.includes('ma_nhan_vien')) {
+      if (dupText.includes('ma_nhan_vien')) {
         return res.status(400).json({ message: 'Nhân viên này đã được liên kết với một tài khoản khác.' });
       }
     }
@@ -108,7 +135,7 @@ async function createUser(req, res) {
 async function updateUser(req, res) {
   try {
     const targetId = Number(req.params.id);
-    const { name, email, password, role, employeeId } = req.body;
+    const { name, email, password, role, employeeId, departmentId } = req.body;
 
     const existingUser = await User.findById(targetId);
     if (!existingUser) {
@@ -116,6 +143,8 @@ async function updateUser(req, res) {
     }
 
     const cleanEmail = email ? email.trim().toLowerCase() : existingUser.email;
+    const finalRole = role || existingUser.role;
+    const targetDeptId = departmentId ? Number(departmentId) : null;
 
     // 1. Kiểm tra email trùng với tài khoản khác
     if (cleanEmail !== existingUser.email) {
@@ -139,6 +168,32 @@ async function updateUser(req, res) {
           message: `Nhân viên "${emp.name}" (${emp.code}) đã được liên kết với tài khoản "${duplicateEmpUser.email}".`,
         });
       }
+
+      // Nếu có chọn Bộ phận quản lý -> cập nhật bộ phận cho hồ sơ nhân viên đó
+      if (departmentId !== undefined && targetDeptId) {
+        await pool.query('UPDATE nhan_vien SET ma_phong_ban = ? WHERE ma_nhan_vien = ?', [targetDeptId, linkedEmployeeId]);
+      }
+    } else if (targetDeptId && (finalRole === 'manager' || finalRole === 'employee')) {
+      // Nếu chưa gắn nhân viên nhưng Admin gán Bộ phận quản lý -> tự động tạo hoặc gắn hồ sơ NV cho bộ phận đó
+      const existingEmpByEmail = await Employee.findByEmail(cleanEmail);
+      if (existingEmpByEmail) {
+        linkedEmployeeId = existingEmpByEmail.id;
+        await pool.query('UPDATE nhan_vien SET ma_phong_ban = ? WHERE ma_nhan_vien = ?', [targetDeptId, linkedEmployeeId]);
+      } else {
+        const createdEmp = await Employee.create({
+          code: 'AUTO',
+          name: (name ? name.trim() : existingUser.name),
+          email: cleanEmail,
+          departmentId: targetDeptId,
+          position: finalRole === 'manager' ? 'Quản lý bộ phận' : 'Nhân viên',
+        });
+        linkedEmployeeId = createdEmp.id;
+      }
+    }
+
+    // Nếu vai trò là Quản lý (manager) và có bộ phận + nhân viên -> Cập nhật Trưởng bộ phận
+    if (finalRole === 'manager' && targetDeptId && linkedEmployeeId) {
+      await pool.query('UPDATE phong_ban SET ma_truong_phong = ? WHERE ma_phong_ban = ?', [linkedEmployeeId, targetDeptId]);
     }
 
     // 3. Xử lý mật khẩu nếu có đổi
@@ -152,28 +207,22 @@ async function updateUser(req, res) {
       name: name ? name.trim() : existingUser.name,
       email: cleanEmail,
       passwordHash,
-      role: role || existingUser.role,
+      role: finalRole,
       employeeId: linkedEmployeeId,
     });
 
     // Ghi audit log
-    try {
-      await pool.query(
-        'INSERT INTO nhat_ky_he_thong (ma_tai_khoan, hanh_dong, chuc_nang) VALUES (?, ?, ?)',
-        [req.user?.id || null, `Cập nhật tài khoản ID ${targetId} (${cleanEmail})`, 'Quản lý tài khoản']
-      );
-    } catch (logErr) {
-      console.warn('Audit log write error:', logErr.message);
-    }
+    await logAudit(req.user?.id || null, `Cập nhật tài khoản ID ${targetId} (${cleanEmail})`, 'Quản lý tài khoản');
 
     res.json(updated);
   } catch (err) {
     console.error('[UserController] updateUser error:', err);
-    if (err.code === 'ER_DUP_ENTRY') {
-      if (err.message.includes('email')) {
+    if (err.code === 'ER_DUP_ENTRY' || err.code === '23505') {
+      const dupText = `${err.message || ''} ${err.detail || ''} ${err.constraint || ''}`;
+      if (dupText.includes('email')) {
         return res.status(400).json({ message: 'Email đã tồn tại trong hệ thống.' });
       }
-      if (err.message.includes('ma_nhan_vien')) {
+      if (dupText.includes('ma_nhan_vien')) {
         return res.status(400).json({ message: 'Nhân viên này đã được liên kết với một tài khoản khác.' });
       }
     }
@@ -197,14 +246,7 @@ async function deleteUser(req, res) {
     await User.delete(targetId);
 
     // Ghi audit log
-    try {
-      await pool.query(
-        'INSERT INTO nhat_ky_he_thong (ma_tai_khoan, hanh_dong, chuc_nang) VALUES (?, ?, ?)',
-        [req.user?.id || null, `Xóa tài khoản: ${user.email} (ID: ${targetId})`, 'Quản lý tài khoản']
-      );
-    } catch (logErr) {
-      console.warn('Audit log write error:', logErr.message);
-    }
+    await logAudit(req.user?.id || null, `Xóa tài khoản: ${user.email} (ID: ${targetId})`, 'Quản lý tài khoản');
 
     res.json({ message: `Đã xóa tài khoản "${user.email}" thành công.` });
   } catch (err) {

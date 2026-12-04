@@ -1,10 +1,15 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Search, Camera, Globe, LogOut } from 'lucide-react';
+import { Search, Camera, Globe, LogOut, CircleDollarSign, Menu } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import NotificationBell from '../NotificationBell/NotificationBell';
+import { canAccessKiosk } from '../../config/featureFlags';
 
-export default function Topbar() {
+interface TopbarProps {
+  onToggleMenu?: () => void;
+}
+
+export default function Topbar({ onToggleMenu }: TopbarProps) {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
@@ -23,10 +28,10 @@ export default function Topbar() {
   };
 
   const roleLabels: Record<string, string> = {
-    admin: 'QUẢN TRỊ VIÊN',
-    hr: 'NHÂN SỰ (HR)',
-    manager: 'QUẢN LÝ',
-    employee: 'NHÂN VIÊN',
+    admin: 'TÀI KHOẢN QUẢN TRỊ (ADMIN)',
+    hr: 'QUẢN LÝ NHÂN SỰ (HR)',
+    manager: user?.departmentName ? `QUẢN LÝ · ${user.departmentName.toUpperCase()}` : 'QUẢN LÝ BỘ PHẬN',
+    employee: user?.departmentName ? `NHÂN VIÊN · ${user.departmentName.toUpperCase()}` : 'TÀI KHOẢN NHÂN VIÊN',
   };
 
   const displayRole = user?.role ? (roleLabels[user.role] || user.role.toUpperCase()) : 'NGƯỜI DÙNG';
@@ -34,6 +39,7 @@ export default function Topbar() {
 
   return (
     <header
+      className="vhr-topbar"
       style={{
         height: 60,
         background: '#ffffff',
@@ -42,14 +48,26 @@ export default function Topbar() {
         alignItems: 'center',
         justifyContent: 'space-between',
         padding: '0 24px',
+        gap: 12,
         boxShadow: '0 1px 3px rgba(0, 0, 0, 0.02)',
         position: 'sticky',
         top: 0,
         zIndex: 20,
       }}
     >
+      <div className="vhr-topbar-left" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0 }}>
+      <button
+        type="button"
+        className="vhr-mobile-menu-btn"
+        onClick={onToggleMenu}
+        title="Mở menu điều hướng"
+        aria-label="Mở menu điều hướng"
+      >
+        <Menu size={20} />
+      </button>
+
       {/* Search Input Bar */}
-      <form onSubmit={handleSearchSubmit} style={{ position: 'relative', width: 340 }}>
+      <form className="vhr-topbar-search" onSubmit={handleSearchSubmit} style={{ position: 'relative', width: 340, maxWidth: '100%' }}>
         <Search
           size={16}
           style={{
@@ -82,35 +100,65 @@ export default function Topbar() {
           placeholder="Tìm kiếm nhân viên, mã NV, phòng ban..."
         />
       </form>
+      </div>
 
       {/* Right Actions & User Pill */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+      <div className="vhr-topbar-actions" style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, flexShrink: 0 }}>
         {/* Quick Shortcut to Kiosk */}
-        <Link
-          to="/attendance/terminal"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '6px 12px',
-            borderRadius: 7,
-            fontSize: 12.5,
-            fontWeight: 600,
-            background: '#f0fdf4',
-            color: '#166534',
-            border: '1px solid #bbf7d0',
-            textDecoration: 'none',
-            transition: 'all 0.15s ease',
-          }}
-          title="Mở Kiosk Chấm công khuôn mặt AI"
-        >
-          <Camera size={14} />
-          <span>Kiosk AI</span>
-        </Link>
+        {canAccessKiosk(user?.role) && (
+          <Link
+            to="/attendance/terminal"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '6px 12px',
+              borderRadius: 7,
+              fontSize: 12.5,
+              fontWeight: 600,
+              background: '#f0fdf4',
+              color: '#166534',
+              border: '1px solid #bbf7d0',
+              textDecoration: 'none',
+              transition: 'all 0.15s ease',
+            }}
+            title="Mở Kiosk Chấm công khuôn mặt AI"
+          >
+            <Camera size={14} />
+            <span className="vhr-hide-sm">Kiosk AI</span>
+          </Link>
+        )}
+
+        {/* Quick Shortcut to Payroll for HR and Admin */}
+        {(user?.role === 'admin' || user?.role === 'hr') && (
+          <Link
+            to="/payroll"
+            className="vhr-topbar-link"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '6px 12px',
+              borderRadius: 7,
+              fontSize: 12.5,
+              fontWeight: 600,
+              background: '#fef3c7',
+              color: '#b45309',
+              border: '1px solid #fde68a',
+              textDecoration: 'none',
+              transition: 'all 0.15s ease',
+            }}
+            title="Mở Bảng tính lương (Payroll)"
+          >
+            <CircleDollarSign size={14} />
+            <span className="vhr-hide-sm">Tính lương</span>
+          </Link>
+        )}
 
         {/* Shortcut to Home Page */}
         <Link
           to="/"
+          className="vhr-topbar-link vhr-hide-xs"
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -128,16 +176,17 @@ export default function Topbar() {
           title="Xem Cổng thông tin trang chủ"
         >
           <Globe size={14} />
-          <span>Trang chủ</span>
+          <span className="vhr-hide-md">Trang chủ</span>
         </Link>
 
         {/* Hệ thống thông báo mới */}
         <NotificationBell />
 
-        <div style={{ width: 1, height: 20, background: '#e2e8f0', margin: '0 4px' }} />
+        <div className="vhr-hide-sm" style={{ width: 1, height: 20, background: '#e2e8f0', margin: '0 4px' }} />
 
         {/* User Pill matching HomePage style */}
         <div
+          className="vhr-user-chip"
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -160,14 +209,16 @@ export default function Topbar() {
               justifyContent: 'center',
               fontSize: 11.5,
               fontWeight: 700,
+              flexShrink: 0,
             }}
           >
             {initial}
           </div>
-          <span style={{ fontWeight: 600, color: '#0f172a', fontSize: 13 }}>
+          <span className="vhr-user-chip-name" style={{ fontWeight: 600, color: '#0f172a', fontSize: 13 }}>
             {user?.name || 'Người dùng'}
           </span>
           <span
+            className="vhr-hide-lg"
             style={{
               background: '#e0e7ff',
               color: '#3730a3',
@@ -186,6 +237,7 @@ export default function Topbar() {
         {/* Logout Button */}
         <button
           type="button"
+          className="vhr-logout-btn"
           onClick={handleLogout}
           style={{
             background: 'transparent',
@@ -211,9 +263,10 @@ export default function Topbar() {
             e.currentTarget.style.borderColor = '#e2e8f0';
             e.currentTarget.style.background = 'transparent';
           }}
+          title="Đăng xuất"
         >
           <LogOut size={13} />
-          <span>Đăng xuất</span>
+          <span className="vhr-hide-sm">Đăng xuất</span>
         </button>
       </div>
     </header>

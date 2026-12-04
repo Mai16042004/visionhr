@@ -12,12 +12,16 @@ import {
   ExternalLink,
   Users,
   ShieldCheck,
+  History,
+  Search,
 } from 'lucide-react';
 import Button from '../../components/Button/Button';
+import Modal from '../../components/Modal/Modal';
 import { getEmployees, getEmployeeById, getMyProfile, enrollFace } from '../../services/employeeApi';
 import { useAuthStore } from '../../store/authStore';
 import { Employee } from '../../types';
 import { getCameraErrorMessage } from '../../utils/cameraUtils';
+import { canAccessKiosk } from '../../config/featureFlags';
 
 export default function FaceEnrollment() {
   const { id } = useParams<{ id: string }>();
@@ -37,6 +41,8 @@ export default function FaceEnrollment() {
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [useFallbackConstraint, setUseFallbackConstraint] = useState(false);
+  const [showFaceLogModal, setShowFaceLogModal] = useState(false);
+  const [faceLogSearch, setFaceLogSearch] = useState('');
 
   // Load thông tin hồ sơ
   useEffect(() => {
@@ -213,13 +219,29 @@ export default function FaceEnrollment() {
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           {!isEmployee && (
-            <Button variant="secondary" onClick={() => navigate('/employees')}>
-              Danh sách nhân viên
+            <>
+              <Button
+                variant="secondary"
+                onClick={() => setShowFaceLogModal(true)}
+                style={{
+                  backgroundColor: '#f0fdf4',
+                  color: '#16a34a',
+                  border: '1px solid #bbf7d0',
+                  fontWeight: 600,
+                }}
+              >
+                <History size={15} style={{ marginRight: 6 }} /> Nhật ký khuôn mặt
+              </Button>
+              <Button variant="secondary" onClick={() => navigate('/employees')}>
+                Danh sách nhân viên
+              </Button>
+            </>
+          )}
+          {canAccessKiosk(user?.role) && (
+            <Button onClick={() => navigate('/attendance/terminal')}>
+              Mở Terminal chấm công
             </Button>
           )}
-          <Button onClick={() => navigate('/attendance/terminal')}>
-            Mở Terminal chấm công
-          </Button>
         </div>
       </div>
 
@@ -621,13 +643,201 @@ export default function FaceEnrollment() {
             <Button variant="secondary" onClick={() => navigate(`/employees/${selectedId}`)}>
               Xem hồ sơ nhân viên
             </Button>
-            <Button onClick={() => navigate('/attendance/terminal')}>
-              <ExternalLink size={14} />
-              <span>Đến Terminal thử quét mặt</span>
-            </Button>
+            {canAccessKiosk(user?.role) && (
+              <Button onClick={() => navigate('/attendance/terminal')}>
+                <ExternalLink size={14} />
+                <span>Đến Terminal thử quét mặt</span>
+              </Button>
+            )}
           </div>
         )}
       </div>
+
+      {/* MODAL NHẬT KÝ ĐĂNG KÝ KHUÔN MẶT */}
+      <Modal
+        open={showFaceLogModal}
+        onClose={() => setShowFaceLogModal(false)}
+        title="Nhật ký & Danh sách Đăng ký Khuôn mặt Vision AI"
+        width={880}
+        footer={
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <Button variant="secondary" onClick={() => setShowFaceLogModal(false)}>
+              Đóng
+            </Button>
+          </div>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, width: '100%' }}>
+          {/* Thẻ thống kê tỷ lệ */}
+          <div
+            style={{
+              display: 'flex',
+              gap: 12,
+              background: '#f8fafc',
+              padding: 12,
+              borderRadius: 8,
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            <div style={{ flex: 1, textAlign: 'center' }}>
+              <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>TỔNG NHÂN SỰ</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: '#0f172a' }}>{employees.length}</div>
+            </div>
+            <div style={{ width: 1, background: '#cbd5e1' }} />
+            <div style={{ flex: 1, textAlign: 'center' }}>
+              <div style={{ fontSize: 11, color: '#16a34a', fontWeight: 600 }}>ĐÃ CÓ KHUÔN MẶT</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: '#16a34a' }}>
+                {employees.filter((e) => e.hasFace).length}
+              </div>
+            </div>
+            <div style={{ width: 1, background: '#cbd5e1' }} />
+            <div style={{ flex: 1, textAlign: 'center' }}>
+              <div style={{ fontSize: 11, color: '#d97706', fontWeight: 600 }}>CHƯA ĐĂNG KÝ</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: '#d97706' }}>
+                {employees.filter((e) => !e.hasFace).length}
+              </div>
+            </div>
+          </div>
+
+          {/* Ô tìm kiếm */}
+          <div style={{ position: 'relative' }}>
+            <Search
+              size={15}
+              style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}
+            />
+            <input
+              type="text"
+              placeholder="Tìm theo tên hoặc mã nhân viên..."
+              value={faceLogSearch}
+              onChange={(e) => setFaceLogSearch(e.target.value)}
+              style={{
+                width: '100%',
+                padding: '8px 12px 8px 34px',
+                border: '1px solid #cbd5e1',
+                borderRadius: 8,
+                fontSize: 13,
+                outline: 'none',
+                boxSizing: 'border-box',
+              }}
+            />
+          </div>
+
+          {/* Bảng danh sách cuộn mượt nội bộ */}
+          <div
+            style={{
+              maxHeight: '52vh',
+              overflowY: 'auto',
+              border: '1px solid #e2e8f0',
+              borderRadius: 8,
+            }}
+          >
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <thead>
+                <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', position: 'sticky', top: 0, zIndex: 2 }}>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Nhân viên</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', color: '#475569', fontWeight: 600 }}>Phòng ban</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', color: '#475569', fontWeight: 600 }}>Ảnh AI</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', color: '#475569', fontWeight: 600 }}>Trạng thái</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', color: '#475569', fontWeight: 600 }}>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {employees
+                  .filter((emp) => {
+                    const q = faceLogSearch.toLowerCase().trim();
+                    if (!q) return true;
+                    return emp.name.toLowerCase().includes(q) || emp.code.toLowerCase().includes(q);
+                  })
+                  .map((emp) => {
+                    let faceImg: string | null = null;
+                    const raw = emp.faceData || (emp as any).face_data;
+                    if (raw) {
+                      if (typeof raw === 'object') faceImg = raw.image || null;
+                      else if (typeof raw === 'string') {
+                        try { faceImg = JSON.parse(raw).image || null; } catch {}
+                      }
+                    }
+
+                    return (
+                      <tr key={emp.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                        <td style={{ padding: '10px 12px' }}>
+                          <div style={{ fontWeight: 600, color: '#0f172a' }}>{emp.name}</div>
+                          <div style={{ fontSize: 11.5, color: '#64748b' }}>{emp.code} · {emp.position || 'Nhân viên'}</div>
+                        </td>
+                        <td style={{ padding: '10px 12px', color: '#334155' }}>
+                          {emp.department || 'Chưa phân'}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                          {faceImg ? (
+                            <img
+                              src={faceImg}
+                              alt={emp.name}
+                              style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', border: '2px solid #10b981' }}
+                            />
+                          ) : (
+                            <span style={{ fontSize: 11, color: '#94a3b8', fontStyle: 'italic' }}>Chưa có</span>
+                          )}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                          {emp.hasFace ? (
+                            <span
+                              style={{
+                                color: '#16a34a',
+                                background: '#f0fdf4',
+                                border: '1px solid #bbf7d0',
+                                padding: '3px 8px',
+                                borderRadius: 6,
+                                fontSize: 11.5,
+                                fontWeight: 600,
+                              }}
+                            >
+                              ✓ Đã đăng ký
+                            </span>
+                          ) : (
+                            <span
+                              style={{
+                                color: '#d97706',
+                                background: '#fffbeb',
+                                border: '1px solid #fde68a',
+                                padding: '3px 8px',
+                                borderRadius: 6,
+                                fontSize: 11.5,
+                                fontWeight: 600,
+                              }}
+                            >
+                              Chưa đăng ký
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedId(String(emp.id));
+                              setShowFaceLogModal(false);
+                            }}
+                            style={{
+                              background: '#eff6ff',
+                              color: '#2563eb',
+                              border: '1px solid #bfdbfe',
+                              padding: '4px 10px',
+                              borderRadius: 6,
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {emp.hasFace ? 'Chụp lại' : 'Đăng ký ngay'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

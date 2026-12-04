@@ -5,6 +5,7 @@ import Button from '../../components/Button/Button';
 import { AttendanceStatus } from '../../types';
 import { EmployeeAvatar, AttendanceBadge } from './AttendanceBadges';
 import { formatDisplayDate } from '../../utils/formatters';
+import { resolveAssetUrl } from '../../utils/axiosClient';
 
 export interface PhotoModalData {
   name: string;
@@ -45,10 +46,11 @@ export default function AttendancePhotoModal({
   const showTabs = hasInImg && hasOutImg;
 
   // Xác định ảnh và giờ theo tab đang chọn
-  const currentImg =
+  const rawImg =
     activeType === 'in'
       ? (data.inImage || data.imageUrl || data.avatar)
       : (data.outImage || data.imageUrl || data.avatar);
+  const currentImg = resolveAssetUrl(rawImg);
 
   const currentTime =
     activeType === 'in'
