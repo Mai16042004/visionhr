@@ -179,7 +179,7 @@ async function createEmployee(req, res) {
           reqOrigin: req.headers.origin,
         });
         const timeoutPromise = new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('Kết nối SMTP vượt quá 5 giây (đã lưu nhân viên thành công).')), 5000)
+          setTimeout(() => reject(new Error('Kết nối dịch vụ Email vượt quá 12 giây (đã lưu nhân viên thành công).')), 12000)
         );
         const emailRes = await Promise.race([emailPromise, timeoutPromise]);
         employee.emailDelivery = emailRes;

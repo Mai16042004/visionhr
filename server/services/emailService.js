@@ -6,7 +6,7 @@ const os = require('os');
 const pool = require('../config/db');
 
 const configFilePath = path.join(__dirname, '../config/smtp.json');
-const EMAIL_TIMEOUT_MS = 7000;
+const EMAIL_TIMEOUT_MS = 12000;
 let configTableReady = false;
 let cachedDbEmailConfig = null;
 
@@ -293,25 +293,44 @@ async function sendViaHttpsProvider(cfg, { to, subject, text, html, fromName }) 
   }
 
   if (cfg.provider === 'gas') {
-    const res = await axios.post(
-      cfg.gasWebhookUrl,
-      {
-        to: cleanTo,
-        subject,
-        html,
-        text,
-        senderName: displayName,
-      },
-      {
+    const payload = {
+      to: cleanTo,
+      subject,
+      html,
+      text,
+      senderName: displayName,
+    };
+    let data;
+    if (typeof fetch === 'function') {
+      const resp = await fetch(cfg.gasWebhookUrl, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        timeout: 6000,
-        maxRedirects: 5,
+        body: JSON.stringify(payload),
+        redirect: 'follow',
+        signal: AbortSignal.timeout(11000),
+      });
+      const rawText = await resp.text();
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        if (!resp.ok) throw new Error(`Google Apps Script lỗi HTTP ${resp.status}`);
+        data = { success: true };
       }
-    );
-    if (res.data && res.data.success === false) {
-      throw new Error(res.data.message || 'Google Apps Script trả về lỗi.');
+      if (!resp.ok) {
+        throw new Error(data?.message || `Google Apps Script trả về mã ${resp.status}`);
+      }
+    } else {
+      const res = await axios.post(cfg.gasWebhookUrl, payload, {
+        headers: { 'Content-Type': 'application/json' },
+        timeout: 11000,
+        maxRedirects: 5,
+      });
+      data = res.data;
     }
-    return { messageId: res.data?.messageId || 'gas-ok', previewUrl: null };
+    if (data && data.success === false) {
+      throw new Error(data.message || 'Google Apps Script trả về lỗi.');
+    }
+    return { messageId: data?.messageId || 'gas-ok', previewUrl: null };
   }
 
   return null;
