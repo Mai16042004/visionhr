@@ -1,7 +1,6 @@
 const Schedule = require('../models/Schedule');
 const Employee = require('../models/Employee');
 const User = require('../models/User');
-const { seedAndSyncDemoData } = require('../services/demoDataSeeder');
 const pool = require('../config/db');
 
 // Tính ngày Thứ 2 của tuần kế tiếp (YYYY-MM-DD) theo giờ địa phương
@@ -25,7 +24,6 @@ function formatVNDate(dateStr) {
 // Lấy lịch làm việc của chính nhân viên đang đăng nhập
 async function getMySchedule(req, res) {
   try {
-    await seedAndSyncDemoData({ daysBack: 30 }).catch(() => {});
     let employee = null;
     if (req.user && req.user.employeeId) {
       employee = await Employee.findById(req.user.employeeId);
@@ -58,11 +56,18 @@ async function getMySchedule(req, res) {
 // Lấy danh sách lịch phân ca (cho Manager / HR / Admin)
 async function getSchedules(req, res) {
   try {
-    await seedAndSyncDemoData({ daysBack: 30 }).catch(() => {});
     let { departmentId, startDate, endDate, employeeId } = req.query;
 
-    // Nếu là Manager, tự động giới hạn chỉ xem phòng ban mình quản lý
-    if (req.user && req.user.role === 'manager') {
+    if (req.user && req.user.role === 'employee') {
+      let myEmpId = req.user.employeeId || null;
+      if (!myEmpId && req.user.id) {
+        const emp = await Employee.findByAccountId(req.user.id);
+        myEmpId = emp?.id || null;
+      }
+      if (!myEmpId) return res.json([]);
+      employeeId = myEmpId;
+      departmentId = undefined;
+    } else if (req.user && req.user.role === 'manager') {
       const mgrDept = await User.resolveManagerDepartment(req.user);
       if (mgrDept && mgrDept.departmentId) {
         departmentId = mgrDept.departmentId;

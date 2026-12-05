@@ -5,7 +5,6 @@ const Employee = require('../models/Employee');
 const User = require('../models/User');
 const { detectFace, checkDuplicateFace } = require('../services/faceRecognitionService');
 const { sendOnboardingEmail } = require('../services/emailService');
-const { seedAndSyncDemoData } = require('../services/demoDataSeeder');
 const { logAudit } = require('../utils/auditLogger');
 const {
   assertSingleDepartmentManager,
@@ -21,7 +20,6 @@ function computeImageHash(base64Str) {
 
 async function getEmployees(req, res) {
   try {
-    await seedAndSyncDemoData({ daysBack: 30 }).catch(() => {});
     let employees = await Employee.findAll();
     if (req.user && req.user.role === 'manager') {
       const mgrDept = await User.resolveManagerDepartment(req.user);

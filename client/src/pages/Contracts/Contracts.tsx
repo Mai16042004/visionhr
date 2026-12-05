@@ -70,6 +70,7 @@ const emptyForm = {
 export default function Contracts() {
   const user = useAuthStore((s) => s.user);
   const role = user?.role || 'employee';
+  const isEmployeeRole = role === 'employee';
   const isHRDept = Boolean(user?.departmentName && user.departmentName.toLowerCase().includes('nhân sự'));
   const isHRorAdmin = role === 'admin' || role === 'hr' || (role === 'manager' && isHRDept);
 
@@ -112,13 +113,13 @@ export default function Contracts() {
       const [contractList, contractStats, empList, deptList] = await Promise.all([
         getContracts({
           search: searchTerm || undefined,
-          departmentId: selectedDept || undefined,
+          departmentId: !isEmployeeRole && selectedDept ? selectedDept : undefined,
           type: selectedType || undefined,
           status: selectedStatus || undefined,
         }),
-        getContractStats(),
+        !isEmployeeRole ? getContractStats() : Promise.resolve(null),
         isHRorAdmin ? getEmployees() : Promise.resolve([]),
-        getDepartments(),
+        isHRorAdmin ? getDepartments() : Promise.resolve([]),
       ]);
       setContracts(contractList);
       setStats(contractStats);
@@ -380,10 +381,16 @@ export default function Contracts() {
           </div>
           <div>
             <h1 style={{ fontSize: 22, fontWeight: 700, color: '#111827', margin: 0 }}>
-              Quản Lý Hợp Đồng Lao Động
+              {isEmployeeRole
+                ? 'Hợp Đồng Lao Động Của Tôi'
+                : role === 'manager' && !isHRDept && user?.departmentName
+                  ? `Hợp Đồng Lao Động — ${user.departmentName}`
+                  : 'Quản Lý Hợp Đồng Lao Động'}
             </h1>
             <p style={{ fontSize: 13, color: '#6b7280', margin: '4px 0 0 0' }}>
-              Quy chuẩn 26 công chuẩn, quỹ 12 ngày phép và cảnh báo gia hạn tự động
+              {isEmployeeRole
+                ? `Thông tin hợp đồng lao động cá nhân của bạn (${user?.name || 'Nhân viên'})`
+                : 'Quy chuẩn 26 công chuẩn, quỹ 12 ngày phép và cảnh báo gia hạn tự động'}
             </p>
           </div>
         </div>
@@ -418,7 +425,8 @@ export default function Contracts() {
         </div>
       </div>
 
-      {/* 2. THẺ THỐNG KÊ KPI GRID */}
+      {/* 2. THẺ THỐNG KÊ KPI GRID (Chỉ hiển thị cho quản lý/HR/Admin) */}
+      {!isEmployeeRole && (
       <div
         style={{
           display: 'grid',
@@ -531,6 +539,7 @@ export default function Contracts() {
           </div>
         </div>
       </div>
+      )}
 
       {/* 3. BỘ LỌC VÀ TÌM KIẾM */}
       <div
@@ -562,6 +571,7 @@ export default function Contracts() {
         </form>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+          {isHRorAdmin && (
           <select
             value={selectedDept}
             onChange={(e) => setSelectedDept(e.target.value)}
@@ -574,6 +584,7 @@ export default function Contracts() {
               </option>
             ))}
           </select>
+          )}
 
           <select
             value={selectedType}

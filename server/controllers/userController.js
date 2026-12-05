@@ -2,7 +2,6 @@ const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const Employee = require('../models/Employee');
 const pool = require('../config/db');
-const { seedAndSyncDemoData } = require('../services/demoDataSeeder');
 const { logAudit } = require('../utils/auditLogger');
 const {
   assertSingleDepartmentManager,
@@ -11,7 +10,6 @@ const {
 
 async function getUsers(req, res) {
   try {
-    await seedAndSyncDemoData({ daysBack: 30 }).catch(() => {});
     await pool.query("UPDATE tai_khoan SET vai_tro = 'hr' WHERE LOWER(email) = 'binh.tran@visionhr.vn' AND vai_tro != 'hr'").catch(() => {});
     const users = await User.findAll();
     res.json(users);

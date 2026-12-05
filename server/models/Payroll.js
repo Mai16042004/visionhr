@@ -123,9 +123,7 @@ const Payroll = {
       const baseSalary = Number(emp.luong_co_ban) || (emp.chuc_vu === 'Trưởng phòng' ? 25000000 : 16000000);
       const rawDays = attMap.get(emp.ma_nhan_vien) || 0;
       const leaveDays = leaveMap.get(emp.ma_nhan_vien) || 0;
-      let actualWorkDays = rawDays + leaveDays;
-      if (actualWorkDays === 0) actualWorkDays = standardDays;
-      actualWorkDays = Math.min(standardDays, actualWorkDays);
+      const actualWorkDays = Math.min(standardDays, rawDays + leaveDays);
 
       const otHours = otMap.get(emp.ma_nhan_vien) || 0;
       const weightedOtHours = weightedOtMap.get(emp.ma_nhan_vien) || 0;

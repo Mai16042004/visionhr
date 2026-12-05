@@ -105,28 +105,44 @@ const Contract = {
   },
 
   // Thống kê nhanh: tổng số, đang hiệu lực, sắp hết hạn (trong vòng 30 ngày), đã hết hạn
-  async getStats() {
+  async getStats({ employeeId = null, departmentId = null } = {}) {
+    const conditions = [];
+    const params = [];
+    if (employeeId) {
+      conditions.push('c.ma_nhan_vien = ?');
+      params.push(Number(employeeId));
+    }
+    if (departmentId) {
+      conditions.push('e.ma_phong_ban = ?');
+      params.push(Number(departmentId));
+    }
+    const whereSql = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
     // [MySQL Workbench gốc]: dùng CURDATE() và DATEDIFF(ngay_het_han, CURDATE())
     const statsSql = pool.isPostgres
       ? `
         SELECT
           COUNT(*) AS total,
-          SUM(CASE WHEN trang_thai = 'hieu_luc' AND (ngay_het_han IS NULL OR ngay_het_han >= CURRENT_DATE) THEN 1 ELSE 0 END) AS active,
-          SUM(CASE WHEN ngay_het_han IS NOT NULL AND (ngay_het_han::date - CURRENT_DATE) BETWEEN 0 AND 30 AND trang_thai != 'da_cham_dut' THEN 1 ELSE 0 END) AS "expiringSoon",
-          SUM(CASE WHEN (ngay_het_han IS NOT NULL AND ngay_het_han < CURRENT_DATE) OR trang_thai = 'het_han' THEN 1 ELSE 0 END) AS expired,
-          SUM(CASE WHEN trang_thai = 'da_cham_dut' THEN 1 ELSE 0 END) AS "terminated"
-        FROM hop_dong_lao_dong
+          COALESCE(SUM(CASE WHEN c.trang_thai = 'hieu_luc' AND (c.ngay_het_han IS NULL OR c.ngay_het_han >= CURRENT_DATE) THEN 1 ELSE 0 END), 0) AS active,
+          COALESCE(SUM(CASE WHEN c.ngay_het_han IS NOT NULL AND (c.ngay_het_han::date - CURRENT_DATE) BETWEEN 0 AND 30 AND c.trang_thai != 'da_cham_dut' THEN 1 ELSE 0 END), 0) AS "expiringSoon",
+          COALESCE(SUM(CASE WHEN (c.ngay_het_han IS NOT NULL AND c.ngay_het_han < CURRENT_DATE) OR c.trang_thai = 'het_han' THEN 1 ELSE 0 END), 0) AS expired,
+          COALESCE(SUM(CASE WHEN c.trang_thai = 'da_cham_dut' THEN 1 ELSE 0 END), 0) AS "terminated"
+        FROM hop_dong_lao_dong c
+        JOIN nhan_vien e ON e.ma_nhan_vien = c.ma_nhan_vien
+        ${whereSql}
       `
       : `
         SELECT
           COUNT(*) AS total,
-          SUM(CASE WHEN trang_thai = 'hieu_luc' AND (ngay_het_han IS NULL OR ngay_het_han >= CURDATE()) THEN 1 ELSE 0 END) AS active,
-          SUM(CASE WHEN ngay_het_han IS NOT NULL AND DATEDIFF(ngay_het_han, CURDATE()) BETWEEN 0 AND 30 AND trang_thai != 'da_cham_dut' THEN 1 ELSE 0 END) AS expiringSoon,
-          SUM(CASE WHEN (ngay_het_han IS NOT NULL AND ngay_het_han < CURDATE()) OR trang_thai = 'het_han' THEN 1 ELSE 0 END) AS expired,
-          SUM(CASE WHEN trang_thai = 'da_cham_dut' THEN 1 ELSE 0 END) AS \`terminated\`
-        FROM hop_dong_lao_dong
+          COALESCE(SUM(CASE WHEN c.trang_thai = 'hieu_luc' AND (c.ngay_het_han IS NULL OR c.ngay_het_han >= CURDATE()) THEN 1 ELSE 0 END), 0) AS active,
+          COALESCE(SUM(CASE WHEN c.ngay_het_han IS NOT NULL AND DATEDIFF(c.ngay_het_han, CURDATE()) BETWEEN 0 AND 30 AND c.trang_thai != 'da_cham_dut' THEN 1 ELSE 0 END), 0) AS expiringSoon,
+          COALESCE(SUM(CASE WHEN (c.ngay_het_han IS NOT NULL AND c.ngay_het_han < CURDATE()) OR c.trang_thai = 'het_han' THEN 1 ELSE 0 END), 0) AS expired,
+          COALESCE(SUM(CASE WHEN c.trang_thai = 'da_cham_dut' THEN 1 ELSE 0 END), 0) AS \`terminated\`
+        FROM hop_dong_lao_dong c
+        JOIN nhan_vien e ON e.ma_nhan_vien = c.ma_nhan_vien
+        ${whereSql}
       `;
-    const [rows] = await pool.query(statsSql);
+    const [rows] = await pool.query(statsSql, params);
     return rows[0];
   },
 

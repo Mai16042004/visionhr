@@ -1,12 +1,9 @@
 const pool = require('../config/db');
 const User = require('../models/User');
-const { seedAndSyncDemoData } = require('../services/demoDataSeeder');
 
 // Gộp dữ liệu cho các stat card + chart trên trang Dashboard
 async function getDashboardOverview(req, res) {
   try {
-    await seedAndSyncDemoData({ daysBack: 30 }).catch(() => {});
-
     const isPg = pool.isPostgres;
     const sqlCurDate = isPg ? 'CURRENT_DATE' : 'CURDATE()';
     const sqlMonthCur = isPg ? 'EXTRACT(MONTH FROM CURRENT_DATE)::int' : 'MONTH(CURDATE())';
@@ -113,6 +110,20 @@ async function getDashboardOverview(req, res) {
           recentLogs,
         });
       }
+
+      // Nhân viên chưa liên kết hồ sơ NV vẫn trả dashboard cá nhân rỗng, không được rơi xuống thống kê toàn công ty
+      return res.json({
+        isPersonal: true,
+        role: 'employee',
+        employee: null,
+        myWorkDays: 0,
+        myOtHours: 0,
+        myRemainingLeaves: 12,
+        myTodayCheckIn: null,
+        todayRecords: [],
+        weeklySchedule: [],
+        recentLogs: [],
+      });
     }
 
     // PHÂN QUYỀN 2 & 3: QUẢN LÝ BỘ PHẬN (MANAGER) HOẶC TOÀN CÔNG TY (ADMIN / HR)
@@ -204,8 +215,6 @@ async function getDashboardOverview(req, res) {
 // Thống kê hiệu suất hoàn thành công việc và KPI chi tiết từng nhân viên
 async function getKpiOverview(req, res) {
   try {
-    await seedAndSyncDemoData({ daysBack: 30 }).catch(() => {});
-
     let { month, departmentId } = req.query;
     const currentMonth = month || new Date().toISOString().slice(0, 7); // Format: YYYY-MM
 

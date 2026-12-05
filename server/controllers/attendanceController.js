@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
 const Attendance = require('../models/Attendance');
+const Employee = require('../models/Employee');
 const User = require('../models/User');
 const { processFaceCheckIn } = require('../services/attendanceService');
 const { seedAndSyncDemoData } = require('../services/demoDataSeeder');
@@ -8,15 +9,19 @@ const { logAudit } = require('../utils/auditLogger');
 
 async function getAttendanceRecords(req, res) {
   try {
-    // Tự động đồng bộ dữ liệu nhân sự & chấm công mẫu đến ngày hôm nay (CURDATE) nếu chưa có
-    await seedAndSyncDemoData({ daysBack: 30 }).catch(() => {});
-
     let filterEmployeeId = null;
     let filterDepartmentId = null;
 
     // Nếu là tài khoản nhân viên thường, chỉ cho phép xem chấm công của chính người đó
     if (req.user && req.user.role === 'employee') {
-      filterEmployeeId = req.user.employeeId;
+      filterEmployeeId = req.user.employeeId || null;
+      if (!filterEmployeeId && req.user.id) {
+        const emp = await Employee.findByAccountId(req.user.id);
+        filterEmployeeId = emp?.id || null;
+      }
+      if (!filterEmployeeId) {
+        return res.json([]);
+      }
     } else if (req.user && req.user.role === 'manager') {
       // Nếu là Quản lý bộ phận, chỉ xem chấm công của nhân viên thuộc bộ phận mình quản lý
       const mgrDept = await User.resolveManagerDepartment(req.user);

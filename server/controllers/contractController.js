@@ -3,6 +3,16 @@ const Employee = require('../models/Employee');
 const User = require('../models/User');
 const pool = require('../config/db');
 
+async function resolveUserEmployeeId(user) {
+  if (!user) return null;
+  if (user.employeeId) return Number(user.employeeId);
+  if (user.id) {
+    const emp = await Employee.findByAccountId(user.id);
+    if (emp?.id) return Number(emp.id);
+  }
+  return null;
+}
+
 // Lấy danh sách hợp đồng
 async function getContracts(req, res) {
   try {
@@ -12,16 +22,19 @@ async function getContracts(req, res) {
     // Phân quyền dữ liệu
     if (req.user.role === 'employee') {
       // Nhân viên thông thường chỉ xem hợp đồng của chính mình
-      if (!req.user.employeeId) {
+      const myEmpId = await resolveUserEmployeeId(req.user);
+      if (!myEmpId) {
         return res.json([]);
       }
-      filter.employeeId = req.user.employeeId;
+      filter.employeeId = myEmpId;
+      delete filter.departmentId;
     } else if (req.user.role === 'manager') {
       const mgrDept = await User.resolveManagerDepartment(req.user);
       const isHRDept = (mgrDept?.departmentName || req.user.departmentName || '').toLowerCase().includes('nhân sự');
       // Trưởng phòng các phòng ban khác (IT, Sales, MKT) chỉ xem nhân sự bộ phận mình.
       // Riêng Trưởng phòng Hành chính - Nhân sự (HR) có thẩm quyền xem và quản lý hợp đồng toàn công ty.
-      if (!isHRDept && mgrDept && mgrDept.departmentId) {
+      if (!isHRDept) {
+        if (!mgrDept?.departmentId) return res.json([]);
         filter.departmentId = mgrDept.departmentId;
       }
     }
@@ -37,7 +50,25 @@ async function getContracts(req, res) {
 // Lấy thống kê hợp đồng (Thẻ KPI đầu trang)
 async function getContractStats(req, res) {
   try {
-    const stats = await Contract.getStats();
+    let filter = {};
+    if (req.user.role === 'employee') {
+      const myEmpId = await resolveUserEmployeeId(req.user);
+      if (!myEmpId) {
+        return res.json({ total: 0, active: 0, expiringSoon: 0, expired: 0, terminated: 0 });
+      }
+      filter = { employeeId: myEmpId };
+    } else if (req.user.role === 'manager') {
+      const mgrDept = await User.resolveManagerDepartment(req.user);
+      const isHRDept = (mgrDept?.departmentName || req.user.departmentName || '').toLowerCase().includes('nhân sự');
+      if (!isHRDept) {
+        if (!mgrDept?.departmentId) {
+          return res.json({ total: 0, active: 0, expiringSoon: 0, expired: 0, terminated: 0 });
+        }
+        filter = { departmentId: mgrDept.departmentId };
+      }
+    }
+
+    const stats = await Contract.getStats(filter);
     res.json(stats);
   } catch (err) {
     console.error('[ContractController] getContractStats error:', err);
@@ -54,8 +85,17 @@ async function getContractById(req, res) {
     }
 
     // Bảo mật: Nếu là nhân viên, chỉ xem hợp đồng của mình
-    if (req.user.role === 'employee' && req.user.employeeId !== contract.employeeId) {
-      return res.status(403).json({ message: 'Bạn không có quyền xem hợp đồng của nhân viên khác.' });
+    if (req.user.role === 'employee') {
+      const myEmpId = await resolveUserEmployeeId(req.user);
+      if (!myEmpId || Number(myEmpId) !== Number(contract.employeeId)) {
+        return res.status(403).json({ message: 'Bạn không có quyền xem hợp đồng của nhân viên khác.' });
+      }
+    } else if (req.user.role === 'manager') {
+      const mgrDept = await User.resolveManagerDepartment(req.user);
+      const isHRDept = (mgrDept?.departmentName || req.user.departmentName || '').toLowerCase().includes('nhân sự');
+      if (!isHRDept && mgrDept?.departmentId && Number(mgrDept.departmentId) !== Number(contract.departmentId)) {
+        return res.status(403).json({ message: 'Bạn chỉ có quyền xem hợp đồng thuộc phòng ban mình quản lý.' });
+      }
     }
 
     res.json(contract);

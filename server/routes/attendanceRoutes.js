@@ -35,7 +35,7 @@ router.post('/face-checkin', requireKioskKey, faceCheckIn);
 
 router.use(auth);
 router.post('/manual', role(['admin', 'hr', 'manager']), createManualAttendance);
-router.post('/seed-demo', seedDemoAttendanceData);
+router.post('/seed-demo', role(['admin']), seedDemoAttendanceData);
 router.get('/', getAttendanceRecords);
 router.get('/:id', getAttendanceById);
 

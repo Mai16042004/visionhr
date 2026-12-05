@@ -299,9 +299,11 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
     }
 
     // 4. Đảm bảo tất cả nhân viên đang làm việc đều có Hợp đồng lao động để tính lương chuẩn
+    const faceTextCol = pool.isPostgres ? 'e.du_lieu_khuon_mat::text' : 'e.du_lieu_khuon_mat';
     const [allActiveEmps] = await pool.query(
       `SELECT e.ma_nhan_vien AS id, e.ma_so AS code, e.ho_ten AS name, e.chuc_vu AS position,
-              u.vai_tro AS role
+              u.vai_tro AS role,
+              (${faceTextCol} IS NOT NULL AND (${faceTextCol} LIKE '%"image"%' OR ${faceTextCol} LIKE 'data:image%')) AS has_face
        FROM nhan_vien e
        LEFT JOIN tai_khoan u ON u.ma_nhan_vien = e.ma_nhan_vien
        WHERE e.trang_thai = 'dang_lam_viec'`
@@ -373,6 +375,10 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
       if (isToday && nowTotalMin < 7 * 60) continue;
 
       for (const emp of allActiveEmps) {
+        // Tuyệt đối không tự tạo chấm công nhận diện khuôn mặt cho nhân viên chưa đăng ký khuôn mặt
+        if (!emp.has_face) {
+          continue;
+        }
         // Hôm nay: Dành riêng cho nhân viên test (NV004 Nguyễn Thị Hồng Mai) tự quét camera trực tiếp
         if (isToday && (emp.code === 'NV004' || emp.id === 4)) {
           continue;

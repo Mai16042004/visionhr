@@ -6,9 +6,13 @@ async function getLeaveRequests(req, res) {
   try {
     let requests = await Leave.findAll();
     if (req.user && req.user.role === 'employee') {
-      if (req.user.employeeId) {
-        requests = requests.filter((r) => Number(r.employeeId) === Number(req.user.employeeId));
+      let myEmpId = req.user.employeeId || null;
+      if (!myEmpId && req.user.id) {
+        const emp = await Employee.findByAccountId(req.user.id);
+        myEmpId = emp?.id || null;
       }
+      if (!myEmpId) return res.json([]);
+      requests = requests.filter((r) => Number(r.employeeId) === Number(myEmpId));
     } else if (req.user && req.user.role === 'manager') {
       const mgrDept = await User.resolveManagerDepartment(req.user);
       if (mgrDept && mgrDept.departmentId) {

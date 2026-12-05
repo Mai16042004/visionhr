@@ -1,7 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getEmployees, deleteEmployee } from '../../services/employeeApi';
-import { seedDemoData } from '../../services/attendanceApi';
 import Table, { Column } from '../../components/Table/Table';
 import Button from '../../components/Button/Button';
 import { useAuthStore } from '../../store/authStore';
@@ -10,7 +9,6 @@ import { Employee, EmployeeStatus } from '../../types';
 export default function EmployeeList() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [seeding, setSeeding] = useState<boolean>(false);
   const [selectedDept, setSelectedDept] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const navigate = useNavigate();
@@ -29,19 +27,6 @@ export default function EmployeeList() {
   useEffect(() => {
     load();
   }, []);
-
-  const handleSeedDemo = async () => {
-    try {
-      setSeeding(true);
-      const res = await seedDemoData(30);
-      load();
-      alert(res?.message || 'Đã đổ thêm dữ liệu nhân viên, tài khoản quản lý từng phòng ban và chấm công đến hôm nay thành công!');
-    } catch (err: any) {
-      alert(err?.response?.data?.message || 'Không thể đổ dữ liệu mẫu.');
-    } finally {
-      setSeeding(false);
-    }
-  };
 
   const uniqueDepartments = useMemo(() => {
     const set = new Set<string>();
@@ -364,9 +349,6 @@ export default function EmployeeList() {
         </div>
         {canEdit && (
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Button variant="secondary" onClick={handleSeedDemo} disabled={seeding}>
-              {seeding ? 'Đang cập nhật dữ liệu...' : '⚡ Đổ thêm NV & Chấm công mẫu'}
-            </Button>
             <Button onClick={() => navigate('/employees/new')}>+ Thêm nhân viên</Button>
           </div>
         )}

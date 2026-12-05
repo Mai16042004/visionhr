@@ -61,13 +61,9 @@ app.use((err, req, res, next) => {
 });
 
 const { ensureAIServiceRunning } = require('./services/aiProcessManager');
-const { seedAndSyncDemoData } = require('./services/demoDataSeeder');
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`VisionHR server đang chạy tại http://localhost:${PORT}`);
   ensureAIServiceRunning();
-  seedAndSyncDemoData({ daysBack: 30 }).catch((err) =>
-    console.warn('[Server] Không thể tự động đồng bộ dữ liệu mẫu khi khởi động:', err.message)
-  );
 });

@@ -18,7 +18,7 @@ import {
   Filter,
   PlusCircle,
 } from 'lucide-react';
-import { getAttendanceRecords, seedDemoData } from '../../services/attendanceApi';
+import { getAttendanceRecords } from '../../services/attendanceApi';
 import Table, { Column } from '../../components/Table/Table';
 import Button from '../../components/Button/Button';
 import { useAuthStore } from '../../store/authStore';
@@ -34,7 +34,6 @@ import { canAccessKiosk } from '../../config/featureFlags';
 export default function AttendanceList() {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [seeding, setSeeding] = useState(false);
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedDept, setSelectedDept] = useState<string>('all');
@@ -109,19 +108,6 @@ export default function AttendanceList() {
   useEffect(() => {
     loadAttendance();
   }, [isEmployeeRole, user?.employeeId]);
-
-  const handleSeedDemoAttendance = async () => {
-    try {
-      setSeeding(true);
-      const res = await seedDemoData(30);
-      loadAttendance();
-      alert(res?.message || 'Đã đổ thêm dữ liệu chấm công tự động đến ngày hôm nay!');
-    } catch (err: any) {
-      alert(err?.response?.data?.message || 'Lỗi khi đồng bộ dữ liệu chấm công mẫu.');
-    } finally {
-      setSeeding(false);
-    }
-  };
 
   // Danh sách các tháng có dữ liệu
   const availableMonths = useMemo(() => {
@@ -623,10 +609,6 @@ export default function AttendanceList() {
               >
                 <PlusCircle size={14} style={{ marginRight: 5 }} />
                 + Chấm công bù / Điều chỉnh
-              </Button>
-              <Button variant="secondary" onClick={handleSeedDemoAttendance} disabled={seeding}>
-                <Sparkles size={14} style={{ marginRight: 5 }} />
-                {seeding ? 'Đang cập nhật...' : 'Đồng bộ dữ liệu Chấm công đến hôm nay'}
               </Button>
               <Button variant="secondary" onClick={() => navigate('/shifts')}>
                 <Clock size={14} style={{ marginRight: 5 }} />
