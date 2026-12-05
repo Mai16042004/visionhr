@@ -42,7 +42,7 @@ const User = {
       LEFT JOIN nhan_vien e ON e.ma_nhan_vien = u.ma_nhan_vien
       LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
       LEFT JOIN phong_ban d_mgr ON d_mgr.ma_truong_phong = u.ma_nhan_vien AND u.ma_nhan_vien IS NOT NULL
-      WHERE u.email = ?
+      WHERE LOWER(u.email) = LOWER(?)
     `;
     const params = [email];
     if (excludeId) {

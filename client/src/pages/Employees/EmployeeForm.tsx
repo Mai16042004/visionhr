@@ -256,12 +256,32 @@ export default function EmployeeForm() {
         navigate('/employees');
       } else {
         const res = await createEmployee(form);
-        if (res?.emailDelivery?.success) {
-          alert(`Thêm nhân viên "${form.name}" thành công!\nHệ thống đã tự động gửi email thông tin tài khoản đến: ${form.newAccountEmail || form.email}`);
+        if (form.accountAction === 'create') {
+          if (res?.emailDelivery?.success) {
+            alert(
+              `Thêm nhân viên "${form.name}" (${res?.code || form.code || ''}) thành công!\nHệ thống đã tự động gửi email thông tin tài khoản đến: ${form.newAccountEmail || form.email}`
+            );
+            navigate('/employees');
+          } else {
+            // Đã lưu nhân viên & tài khoản nhưng gửi email lỗi -> mở Modal để HR xem lý do & lấy mật khẩu tạm gửi tay nếu cần
+            setCreatedEmpData({
+              ...form,
+              saved: true,
+              code: res?.code || form.code,
+              department: res?.department || departments.find((d) => String(d.id) === String(form.departmentId))?.name,
+              accountEmail: form.newAccountEmail || form.email,
+              emailDelivery: res?.emailDelivery || {
+                success: false,
+                message: 'Chưa gửi được email tự động. Bạn có thể sao chép thông tin đăng nhập bên dưới.',
+              },
+            });
+            setShowEmailModal(true);
+            return;
+          }
         } else {
           alert(`Thêm nhân viên "${form.name}" (${res?.code || form.code || ''}) thành công!`);
+          navigate('/employees');
         }
-        navigate('/employees');
       }
     } catch (err: any) {
       setErrorMsg(err?.response?.data?.message || 'Có lỗi xảy ra khi lưu thông tin.');
@@ -628,7 +648,7 @@ export default function EmployeeForm() {
       isOpen={showEmailModal}
       onClose={() => {
         setShowEmailModal(false);
-        if (!isEdit && createdEmpData) {
+        if (!isEdit && createdEmpData?.saved) {
           navigate('/employees');
         }
       }}
@@ -642,6 +662,7 @@ export default function EmployeeForm() {
         joinDate: form.joinDate,
         accountEmail: form.accountAction === 'create' ? form.newAccountEmail : form.email,
         accountRole: form.accountAction === 'create' ? form.newAccountRole : form.accountRole || 'employee',
+        emailDelivery: createdEmpData?.emailDelivery,
       }}
       tempPassword={form.newAccountPassword || generateRandomPassword()}
     />

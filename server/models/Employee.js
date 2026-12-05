@@ -222,14 +222,41 @@ const Employee = {
   },
 
   async saveFaceEmbedding(employeeId, faceData) {
+    const [rows] = await pool.query('SELECT du_lieu_khuon_mat FROM nhan_vien WHERE ma_nhan_vien = ? LIMIT 1', [employeeId]);
+    let merged = { ...faceData };
+    if (!merged.cv && rows[0]?.du_lieu_khuon_mat) {
+      try {
+        const prev =
+          typeof rows[0].du_lieu_khuon_mat === 'string'
+            ? JSON.parse(rows[0].du_lieu_khuon_mat)
+            : rows[0].du_lieu_khuon_mat;
+        if (prev && prev.cv) {
+          merged.cv = prev.cv;
+        }
+      } catch {}
+    }
     await pool.query('UPDATE nhan_vien SET du_lieu_khuon_mat = ? WHERE ma_nhan_vien = ?', [
-      JSON.stringify(faceData),
+      JSON.stringify(merged),
       employeeId,
     ]);
   },
 
   async deleteFaceEmbedding(employeeId) {
-    await pool.query('UPDATE nhan_vien SET du_lieu_khuon_mat = NULL WHERE ma_nhan_vien = ?', [
+    const [rows] = await pool.query('SELECT du_lieu_khuon_mat FROM nhan_vien WHERE ma_nhan_vien = ? LIMIT 1', [employeeId]);
+    let nextVal = null;
+    if (rows[0]?.du_lieu_khuon_mat) {
+      try {
+        const prev =
+          typeof rows[0].du_lieu_khuon_mat === 'string'
+            ? JSON.parse(rows[0].du_lieu_khuon_mat)
+            : rows[0].du_lieu_khuon_mat;
+        if (prev && prev.cv) {
+          nextVal = JSON.stringify({ cv: prev.cv });
+        }
+      } catch {}
+    }
+    await pool.query('UPDATE nhan_vien SET du_lieu_khuon_mat = ? WHERE ma_nhan_vien = ?', [
+      nextVal,
       employeeId,
     ]);
   },

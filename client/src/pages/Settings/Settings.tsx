@@ -198,33 +198,35 @@ export default function Settings() {
             style={{
               padding: '14px 18px',
               borderRadius: 12,
-              background: smtpStatus?.connected ? '#f0fdf4' : '#fffbeb',
-              border: `1px solid ${smtpStatus?.connected ? '#bbf7d0' : '#fde68a'}`,
+              background: (smtpStatus?.connected || smtpStatus?.isConfigured) ? '#f0fdf4' : '#fffbeb',
+              border: `1px solid ${(smtpStatus?.connected || smtpStatus?.isConfigured) ? '#bbf7d0' : '#fde68a'}`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 12,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              {smtpStatus?.connected ? (
-                <CheckCircle2 size={22} color="#16a34a" />
-              ) : (
-                <AlertCircle size={22} color="#d97706" />
-              )}
-              <div>
-                <div style={{ fontWeight: 800, fontSize: 14, color: smtpStatus?.connected ? '#166534' : '#92400e' }}>
-                  {smtpStatus?.connected
-                    ? 'Máy chủ gửi email đang hoạt động bình thường'
-                    : 'Chưa cấu hình máy chủ Email hoặc thông tin chưa chính xác'}
-                </div>
-                <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                  {smtpStatus?.connected
-                    ? `Đang kết nối: ${smtpStatus.user} qua ${smtpStatus.host}:${smtpStatus.port}`
-                    : 'Nhập thông tin Gmail App Password bên dưới để kích hoạt gửi email cấp tài khoản tự động.'}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                {(smtpStatus?.connected || smtpStatus?.isConfigured) ? (
+                  <CheckCircle2 size={22} color="#16a34a" />
+                ) : (
+                  <AlertCircle size={22} color="#d97706" />
+                )}
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: 14, color: (smtpStatus?.connected || smtpStatus?.isConfigured) ? '#166534' : '#92400e' }}>
+                    {(smtpStatus?.connected || smtpStatus?.isConfigured)
+                      ? 'Dịch vụ gửi email đã được cấu hình'
+                      : 'Chưa cấu hình máy chủ Email hoặc thông tin chưa chính xác'}
+                  </div>
+                  <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                    {(smtpStatus?.connected || smtpStatus?.isConfigured)
+                      ? smtpStatus?.provider && smtpStatus.provider !== 'smtp'
+                        ? `Đang dùng API HTTPS (${String(smtpStatus.provider).toUpperCase()}) qua cổng 443 — tương thích tốt với Render Free`
+                        : `Đang cấu hình SMTP: ${smtpStatus.user} qua ${smtpStatus.host}:${smtpStatus.port}${smtpStatus?.isRender ? ' (Lưu ý: Render Free chặn cổng SMTP 465/587, nên dùng BREVO_API_KEY / RESEND_API_KEY / GAS_EMAIL_URL)' : ''}`
+                      : 'Nhập Gmail App Password bên dưới (khi chạy Local) hoặc thêm BREVO_API_KEY / RESEND_API_KEY / GAS_EMAIL_URL trên Render.'}
+                  </div>
                 </div>
               </div>
-            </div>
           </div>
 
           {smtpMessage && (

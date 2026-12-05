@@ -114,13 +114,11 @@ async function changePassword(req, res) {
     // Ghi nhật ký hệ thống
     await logAudit(userId, `Người dùng ${user.ho_ten} (${user.email}) tự đổi mật khẩu tài khoản`, 'Bảo mật tài khoản');
 
-    // Gửi email cảnh báo bảo mật
-    try {
-      sendPasswordChangedEmail({
-        to: user.email,
-        userName: user.ho_ten,
-      });
-    } catch {}
+    // Gửi email cảnh báo bảo mật (chạy bất đồng bộ, có sẵn catch bên trong)
+    sendPasswordChangedEmail({
+      to: user.email,
+      userName: user.ho_ten,
+    }).catch(() => {});
 
     res.json({
       message: 'Đổi mật khẩu thành công! Email thông báo bảo mật đã được gửi đến bạn.',
@@ -139,7 +137,7 @@ async function forgotPassword(req, res) {
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const [users] = await pool.query('SELECT ma_tai_khoan, ho_ten, email FROM tai_khoan WHERE LOWER(email) = ?', [cleanEmail]);
+    const [users] = await pool.query('SELECT ma_tai_khoan, ho_ten, email, mat_khau_hash FROM tai_khoan WHERE LOWER(email) = ?', [cleanEmail]);
     const user = users[0];
 
     if (!user) {
@@ -153,21 +151,24 @@ async function forgotPassword(req, res) {
     const salt = await bcrypt.genSalt(10);
     const hash = await bcrypt.hash(tempPassword, salt);
 
+    // Gửi email trước khi ghi đè mật khẩu mới để tránh khóa tài khoản nếu gửi mail thất bại
+    const emailRes = await sendForgotPasswordEmail({
+      to: user.email,
+      userName: user.ho_ten,
+      tempPassword,
+      reqOrigin: req.headers.origin,
+    });
+
+    if (!emailRes || !emailRes.success) {
+      return res.status(502).json({
+        message: `Không thể gửi email khôi phục mật khẩu: ${emailRes?.message || emailRes?.error || 'Máy chủ gửi mail chưa sẵn sàng.'} Mật khẩu cũ của bạn vẫn được giữ nguyên; vui lòng liên hệ Quản trị viên nếu cần hỗ trợ.`,
+      });
+    }
+
     await pool.query('UPDATE tai_khoan SET mat_khau_hash = ? WHERE ma_tai_khoan = ?', [hash, user.ma_tai_khoan]);
 
     // Ghi nhật ký hệ thống
     await logAudit(user.ma_tai_khoan, `Khôi phục cấp lại mật khẩu qua Email cho tài khoản ${cleanEmail}`, 'Quên mật khẩu');
-
-    // Gửi email chứa mật khẩu mới
-    try {
-      await sendForgotPasswordEmail({
-        to: user.email,
-        userName: user.ho_ten,
-        tempPassword,
-      });
-    } catch (e) {
-      console.warn('[ForgotPassword] Email error:', e.message);
-    }
 
     res.json({
       message: `Mật khẩu tạm thời mới đã được gửi đến email ${cleanEmail}. Vui lòng kiểm tra hộp thư đến (hoặc Spam)!`,

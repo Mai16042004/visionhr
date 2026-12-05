@@ -94,12 +94,20 @@ async function createOvertimeRequest(req, res) {
         hours: Number(hours),
         reason: cleanReason,
         assignedBy,
+        reqOrigin: req.headers.origin,
       });
     }
 
+    const baseMsg = `Đã phân công tăng ca cho nhân viên ${emp.name} (${emp.code}).`;
+    const mailNote = !recipientEmail
+      ? ' (Nhân viên chưa có email nên chưa gửi thư thông báo.)'
+      : emailDelivery?.success
+        ? ` ${emailDelivery.message || 'Đã gửi email thông báo thành công!'}`
+        : ` Lệnh OT đã lưu nhưng chưa gửi được email: ${emailDelivery?.message || 'Lỗi cấu hình email.'}`;
+
     res.status(201).json({
       id,
-      message: `Đã phân công tăng ca cho nhân viên ${emp.name} (${emp.code}) và gửi thông báo thành công!`,
+      message: `${baseMsg}${mailNote}`,
       emailDelivery,
     });
   } catch (err) {
@@ -133,9 +141,10 @@ async function notifyOvertimeByEmail(req, res) {
       hours: record.hours,
       reason: record.reason,
       assignedBy,
+      reqOrigin: req.headers.origin,
     });
 
-    res.json(emailRes);
+    res.status(emailRes.success ? 200 : 400).json(emailRes);
   } catch (err) {
     console.error('[OvertimeController] notifyOvertimeByEmail error:', err);
     res.status(500).json({ message: 'Lỗi khi gửi email thông báo tăng ca: ' + err.message });

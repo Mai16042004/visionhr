@@ -12,6 +12,8 @@ export interface SmtpConfig {
 export interface SmtpStatus {
   connected?: boolean;
   isConfigured: boolean;
+  provider?: string;
+  isRender?: boolean;
   user: string;
   rawUser: string;
   host: string;

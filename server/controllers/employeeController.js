@@ -140,6 +140,7 @@ async function createEmployee(req, res) {
           position: req.body.position || 'Nhân viên',
           department: empDept,
           tempPassword: newAccountPassword.trim(),
+          reqOrigin: req.headers.origin,
         });
         const timeoutPromise = new Promise((_, reject) =>
           setTimeout(() => reject(new Error('Kết nối SMTP vượt quá 5 giây (đã lưu nhân viên thành công).')), 5000)
@@ -160,11 +161,12 @@ async function createEmployee(req, res) {
     res.status(201).json(result);
   } catch (err) {
     console.error('[EmployeeController] createEmployee error:', err);
-    if (err.code === 'ER_DUP_ENTRY') {
-      if (err.message.includes('ma_so')) {
+    if (err.code === 'ER_DUP_ENTRY' || err.code === '23505') {
+      const msg = `${err.message || ''} ${err.detail || ''} ${err.constraint || ''}`;
+      if (msg.includes('ma_so')) {
         return res.status(400).json({ message: 'Mã nhân viên này đã tồn tại.' });
       }
-      if (err.message.includes('email')) {
+      if (msg.includes('email')) {
         return res.status(400).json({ message: 'Email này đã tồn tại trong hệ thống.' });
       }
     }
@@ -262,11 +264,12 @@ async function updateEmployee(req, res) {
     res.json(updated);
   } catch (err) {
     console.error('[EmployeeController] updateEmployee error:', err);
-    if (err.code === 'ER_DUP_ENTRY') {
-      if (err.message.includes('ma_so')) {
+    if (err.code === 'ER_DUP_ENTRY' || err.code === '23505') {
+      const msg = `${err.message || ''} ${err.detail || ''} ${err.constraint || ''}`;
+      if (msg.includes('ma_so')) {
         return res.status(400).json({ message: 'Mã nhân viên này đã tồn tại.' });
       }
-      if (err.message.includes('email')) {
+      if (msg.includes('email')) {
         return res.status(400).json({ message: 'Email này đã tồn tại trong hệ thống.' });
       }
     }
@@ -407,21 +410,26 @@ async function enrollFace(req, res) {
 }
 
 async function deleteFaceEnrollment(req, res) {
-  const targetId = req.params.id;
-  const employee = await Employee.findById(targetId);
-  if (!employee) return res.status(404).json({ message: 'Không tìm thấy nhân viên.' });
+  try {
+    const targetId = req.params.id;
+    const employee = await Employee.findById(targetId);
+    if (!employee) return res.status(404).json({ message: 'Không tìm thấy nhân viên.' });
 
-  await Employee.deleteFaceEmbedding(targetId);
+    await Employee.deleteFaceEmbedding(targetId);
 
-  // Ghi nhật ký hệ thống (Audit Log)
-  const operatorName = req.user?.name || req.user?.email || 'Quản trị viên';
-  await logAudit(
-    req.user?.id || null,
-    `${operatorName} đã xóa dữ liệu khuôn mặt nhận diện của nhân viên ${employee.name} (${employee.code})`,
-    'Sinh trắc học Khuôn mặt'
-  );
+    // Ghi nhật ký hệ thống (Audit Log)
+    const operatorName = req.user?.name || req.user?.email || 'Quản trị viên';
+    await logAudit(
+      req.user?.id || null,
+      `${operatorName} đã xóa dữ liệu khuôn mặt nhận diện của nhân viên ${employee.name} (${employee.code})`,
+      'Sinh trắc học Khuôn mặt'
+    );
 
-  res.json({ message: `Đã xóa dữ liệu khuôn mặt của nhân viên ${employee.name}.` });
+    res.json({ message: `Đã xóa dữ liệu khuôn mặt của nhân viên ${employee.name}.` });
+  } catch (err) {
+    console.error('[EmployeeController] deleteFaceEnrollment error:', err);
+    res.status(500).json({ message: 'Lỗi khi xóa dữ liệu khuôn mặt: ' + err.message });
+  }
 }
 
 async function getMyProfile(req, res) {
@@ -549,12 +557,13 @@ async function sendEmployeeOnboardingEmail(req, res) {
       department,
       tempPassword,
       loginUrl: loginUrl || undefined,
+      reqOrigin: req.headers.origin,
     });
 
     res.json(result);
   } catch (err) {
     console.error('[EmployeeController] sendEmployeeOnboardingEmail error:', err);
-    res.status(500).json({ message: 'Không thể gửi email: ' + err.message });
+    res.status(400).json({ success: false, message: 'Không thể gửi email: ' + err.message });
   }
 }
 

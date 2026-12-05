@@ -1,4 +1,5 @@
 const Leave = require('../models/Leave');
+const Employee = require('../models/Employee');
 const User = require('../models/User');
 
 async function getLeaveRequests(req, res) {
@@ -34,7 +35,14 @@ async function createLeaveRequest(req, res) {
     if (!reason || !String(reason).trim()) {
       return res.status(400).json({ message: 'Vui lòng nhập lý do xin nghỉ phép.' });
     }
-    const employeeId = req.user.employeeId || req.user.id;
+    let employeeId = req.user.employeeId;
+    if (!employeeId && req.user.id) {
+      const emp = await Employee.findByAccountId(req.user.id);
+      employeeId = emp?.id || null;
+    }
+    if (!employeeId) {
+      return res.status(400).json({ message: 'Tài khoản chưa được liên kết với hồ sơ nhân viên nên không thể tạo đơn nghỉ phép.' });
+    }
     const id = await Leave.create({ ...req.body, fromDate, toDate, employeeId });
     res.status(201).json({ id });
   } catch (err) {
