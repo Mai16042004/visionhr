@@ -1,4 +1,8 @@
 const pool = require('../config/db');
+const { assertSingleDepartmentManager } = require('../utils/departmentManagerGuard');
+
+const faceTextCol = pool.isPostgres ? 'e.du_lieu_khuon_mat::text' : 'e.du_lieu_khuon_mat';
+const hasFaceExpr = `(${faceTextCol} IS NOT NULL AND (${faceTextCol} LIKE '%"image"%' OR ${faceTextCol} LIKE 'data:image%'))`;
 
 // Lấy danh sách tất cả phòng ban kèm thống kê vị trí, số lượng nhân sự, trạng thái đăng ký khuôn mặt
 async function getDepartments(req, res) {
@@ -15,8 +19,8 @@ async function getDepartments(req, res) {
               m.ma_nhan_vien AS managerId,
               COUNT(DISTINCT e.ma_nhan_vien) AS headcount,
               COUNT(DISTINCT NULLIF(TRIM(e.chuc_vu), '')) AS positionCount,
-              COUNT(DISTINCT CASE WHEN e.du_lieu_khuon_mat IS NOT NULL THEN e.ma_nhan_vien END) AS faceEnrolledCount,
-              COUNT(DISTINCT CASE WHEN e.du_lieu_khuon_mat IS NULL AND e.ma_nhan_vien IS NOT NULL THEN e.ma_nhan_vien END) AS facePendingCount,
+              COUNT(DISTINCT CASE WHEN ${hasFaceExpr} THEN e.ma_nhan_vien END) AS faceEnrolledCount,
+              COUNT(DISTINCT CASE WHEN NOT ${hasFaceExpr} AND e.ma_nhan_vien IS NOT NULL THEN e.ma_nhan_vien END) AS facePendingCount,
               ${positionsAgg} AS positions
        FROM phong_ban d
        LEFT JOIN nhan_vien m ON m.ma_nhan_vien = d.ma_truong_phong
@@ -45,8 +49,8 @@ async function getDepartmentById(req, res) {
               m.ho_ten AS manager,
               COUNT(DISTINCT e.ma_nhan_vien) AS headcount,
               COUNT(DISTINCT NULLIF(TRIM(e.chuc_vu), '')) AS positionCount,
-              COUNT(DISTINCT CASE WHEN e.du_lieu_khuon_mat IS NOT NULL THEN e.ma_nhan_vien END) AS faceEnrolledCount,
-              COUNT(DISTINCT CASE WHEN e.du_lieu_khuon_mat IS NULL AND e.ma_nhan_vien IS NOT NULL THEN e.ma_nhan_vien END) AS facePendingCount,
+              COUNT(DISTINCT CASE WHEN ${hasFaceExpr} THEN e.ma_nhan_vien END) AS faceEnrolledCount,
+              COUNT(DISTINCT CASE WHEN NOT ${hasFaceExpr} AND e.ma_nhan_vien IS NOT NULL THEN e.ma_nhan_vien END) AS facePendingCount,
               ${positionsAgg} AS positions
        FROM phong_ban d
        LEFT JOIN nhan_vien m ON m.ma_nhan_vien = d.ma_truong_phong
@@ -76,7 +80,7 @@ async function getDepartmentEmployees(req, res) {
               e.chuc_vu AS position,
               e.trang_thai AS status,
               e.ngay_vao_lam AS joinDate,
-              (e.du_lieu_khuon_mat IS NOT NULL) AS hasFace,
+              ${hasFaceExpr} AS hasFace,
               e.du_lieu_khuon_mat AS face_data,
               u.ma_tai_khoan AS accountId,
               u.email AS accountEmail,
@@ -140,12 +144,24 @@ async function updateDepartment(req, res) {
       return res.status(400).json({ message: `Phòng ban "${trimmedName}" đã tồn tại.` });
     }
 
+    if (managerId) {
+      await assertSingleDepartmentManager({
+        departmentId: targetId,
+        position: 'Trưởng phòng',
+        accountRole: 'manager',
+        excludeEmployeeId: Number(managerId),
+      });
+    }
+
     await pool.query(
       'UPDATE phong_ban SET ten_phong_ban=?, ma_truong_phong=? WHERE ma_phong_ban=?',
       [trimmedName, managerId || null, targetId]
     );
     res.json({ id: targetId, name: trimmedName, managerId });
   } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ message: err.message });
+    }
     console.error('[DepartmentController] updateDepartment error:', err);
     res.status(500).json({ message: err.message });
   }

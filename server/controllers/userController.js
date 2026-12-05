@@ -4,6 +4,10 @@ const Employee = require('../models/Employee');
 const pool = require('../config/db');
 const { seedAndSyncDemoData } = require('../services/demoDataSeeder');
 const { logAudit } = require('../utils/auditLogger');
+const {
+  assertSingleDepartmentManager,
+  syncDepartmentManager,
+} = require('../utils/departmentManagerGuard');
 
 async function getUsers(req, res) {
   try {
@@ -58,12 +62,14 @@ async function createUser(req, res) {
     // 2. Nếu có gắn với nhân viên, kiểm tra nhân viên có tồn tại và đã có tài khoản chưa
     let linkedEmployeeId = employeeId ? Number(employeeId) : null;
     const targetDeptId = departmentId ? Number(departmentId) : null;
+    let empForDeptCheck = null;
 
     if (linkedEmployeeId) {
       const emp = await Employee.findById(linkedEmployeeId);
       if (!emp) {
         return res.status(404).json({ message: 'Không tìm thấy nhân viên được chỉ định.' });
       }
+      empForDeptCheck = emp;
 
       const existingByEmp = await User.findByEmployeeId(linkedEmployeeId);
       if (existingByEmp) {
@@ -71,7 +77,17 @@ async function createUser(req, res) {
           message: `Nhân viên "${emp.name}" (${emp.code}) đã được liên kết với tài khoản "${existingByEmp.email}". Mỗi nhân viên chỉ được sở hữu duy nhất 1 tài khoản!`,
         });
       }
+    }
 
+    const effectiveDeptId = targetDeptId || empForDeptCheck?.department_id || null;
+    await assertSingleDepartmentManager({
+      departmentId: effectiveDeptId,
+      position: empForDeptCheck?.position || null,
+      accountRole: role || 'employee',
+      excludeEmployeeId: linkedEmployeeId,
+    });
+
+    if (linkedEmployeeId) {
       // Cập nhật bộ phận/phòng ban cho nhân viên nếu có chọn bộ phận
       if (targetDeptId) {
         await pool.query('UPDATE nhan_vien SET ma_phong_ban = ? WHERE ma_nhan_vien = ?', [targetDeptId, linkedEmployeeId]);
@@ -88,15 +104,20 @@ async function createUser(req, res) {
           name: name.trim(),
           email: cleanEmail,
           departmentId: targetDeptId,
-          position: role === 'manager' ? 'Quản lý bộ phận' : 'Nhân viên',
+          position: role === 'manager' ? 'Trưởng phòng' : 'Nhân viên',
         });
         linkedEmployeeId = createdEmp.id;
       }
     }
 
-    // Nếu vai trò là Quản lý (manager) và có bộ phận + nhân viên -> Gán làm Trưởng bộ phận đó
-    if (role === 'manager' && targetDeptId && linkedEmployeeId) {
-      await pool.query('UPDATE phong_ban SET ma_truong_phong = ? WHERE ma_phong_ban = ?', [linkedEmployeeId, targetDeptId]);
+    // Đồng bộ Trưởng bộ phận nếu role = manager
+    if (linkedEmployeeId && effectiveDeptId) {
+      await syncDepartmentManager({
+        departmentId: effectiveDeptId,
+        employeeId: linkedEmployeeId,
+        position: empForDeptCheck?.position || null,
+        accountRole: role || 'employee',
+      });
     }
 
     // 3. Hash mật khẩu
@@ -118,6 +139,9 @@ async function createUser(req, res) {
     const fullUser = await User.findById(newUser.id);
     res.status(201).json(fullUser || newUser);
   } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ message: err.message });
+    }
     console.error('[UserController] createUser error:', err);
     if (err.code === 'ER_DUP_ENTRY' || err.code === '23505') {
       const dupText = `${err.message || ''} ${err.detail || ''} ${err.constraint || ''}`;
@@ -154,13 +178,15 @@ async function updateUser(req, res) {
       }
     }
 
-    // 2. Kiểm tra nhân viên liên kết
+    // 2. Kiểm tra nhân viên liên kết & ràng buộc 1 Quản lý / phòng ban
     let linkedEmployeeId = employeeId !== undefined ? (employeeId ? Number(employeeId) : null) : existingUser.employeeId;
+    let empForDeptCheck = null;
     if (linkedEmployeeId) {
       const emp = await Employee.findById(linkedEmployeeId);
       if (!emp) {
         return res.status(404).json({ message: 'Không tìm thấy nhân viên được chỉ định.' });
       }
+      empForDeptCheck = emp;
 
       const duplicateEmpUser = await User.findByEmployeeId(linkedEmployeeId, targetId);
       if (duplicateEmpUser) {
@@ -168,7 +194,18 @@ async function updateUser(req, res) {
           message: `Nhân viên "${emp.name}" (${emp.code}) đã được liên kết với tài khoản "${duplicateEmpUser.email}".`,
         });
       }
+    }
 
+    const effectiveDeptId = targetDeptId || empForDeptCheck?.department_id || existingUser.departmentId || null;
+    await assertSingleDepartmentManager({
+      departmentId: effectiveDeptId,
+      position: empForDeptCheck?.position || null,
+      accountRole: finalRole,
+      excludeEmployeeId: linkedEmployeeId,
+      excludeUserId: targetId,
+    });
+
+    if (linkedEmployeeId) {
       // Nếu có chọn Bộ phận quản lý -> cập nhật bộ phận cho hồ sơ nhân viên đó
       if (departmentId !== undefined && targetDeptId) {
         await pool.query('UPDATE nhan_vien SET ma_phong_ban = ? WHERE ma_nhan_vien = ?', [targetDeptId, linkedEmployeeId]);
@@ -185,15 +222,20 @@ async function updateUser(req, res) {
           name: (name ? name.trim() : existingUser.name),
           email: cleanEmail,
           departmentId: targetDeptId,
-          position: finalRole === 'manager' ? 'Quản lý bộ phận' : 'Nhân viên',
+          position: finalRole === 'manager' ? 'Trưởng phòng' : 'Nhân viên',
         });
         linkedEmployeeId = createdEmp.id;
       }
     }
 
-    // Nếu vai trò là Quản lý (manager) và có bộ phận + nhân viên -> Cập nhật Trưởng bộ phận
-    if (finalRole === 'manager' && targetDeptId && linkedEmployeeId) {
-      await pool.query('UPDATE phong_ban SET ma_truong_phong = ? WHERE ma_phong_ban = ?', [linkedEmployeeId, targetDeptId]);
+    // Đồng bộ Trưởng bộ phận
+    if (linkedEmployeeId && effectiveDeptId) {
+      await syncDepartmentManager({
+        departmentId: effectiveDeptId,
+        employeeId: linkedEmployeeId,
+        position: empForDeptCheck?.position || null,
+        accountRole: finalRole,
+      });
     }
 
     // 3. Xử lý mật khẩu nếu có đổi
@@ -216,6 +258,9 @@ async function updateUser(req, res) {
 
     res.json(updated);
   } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ message: err.message });
+    }
     console.error('[UserController] updateUser error:', err);
     if (err.code === 'ER_DUP_ENTRY' || err.code === '23505') {
       const dupText = `${err.message || ''} ${err.detail || ''} ${err.constraint || ''}`;

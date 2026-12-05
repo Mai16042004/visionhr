@@ -107,13 +107,16 @@ const Employee = {
   },
 
   async findWithRegisteredFace() {
+    const faceCol = pool.isPostgres ? 'e.du_lieu_khuon_mat::text' : 'e.du_lieu_khuon_mat';
     const [rows] = await pool.query(
       `SELECT e.ma_nhan_vien AS id, e.ma_so AS code, e.ho_ten AS name, e.email,
               e.ma_phong_ban AS department_id, e.chuc_vu AS position,
               d.ten_phong_ban AS department, e.du_lieu_khuon_mat AS face_data
        FROM nhan_vien e
        LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
-       WHERE e.du_lieu_khuon_mat IS NOT NULL AND e.trang_thai = 'dang_lam_viec'`
+       WHERE ${faceCol} IS NOT NULL
+         AND (${faceCol} LIKE '%"image"%' OR ${faceCol} LIKE 'data:image%')
+         AND e.trang_thai = 'dang_lam_viec'`
     );
     return rows;
   },

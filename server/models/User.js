@@ -1,5 +1,8 @@
 const pool = require('../config/db');
 
+const faceTextCol = pool.isPostgres ? 'e.du_lieu_khuon_mat::text' : 'e.du_lieu_khuon_mat';
+const hasFaceExpr = `(${faceTextCol} IS NOT NULL AND (${faceTextCol} LIKE '%"image"%' OR ${faceTextCol} LIKE 'data:image%'))`;
+
 const User = {
   async findAll() {
     const [rows] = await pool.query(
@@ -13,7 +16,7 @@ const User = {
               e.ho_ten AS employeeName,
               e.chuc_vu AS employeePosition,
               e.trang_thai AS employeeStatus,
-              (e.du_lieu_khuon_mat IS NOT NULL) AS hasFace,
+              ${hasFaceExpr} AS hasFace,
               COALESCE(
                 (SELECT pm.ma_phong_ban FROM phong_ban pm WHERE pm.ma_truong_phong = u.ma_nhan_vien AND u.ma_nhan_vien IS NOT NULL LIMIT 1),
                 d.ma_phong_ban
@@ -60,7 +63,7 @@ const User = {
       `SELECT u.ma_tai_khoan AS id, u.ho_ten AS name, u.email, u.mat_khau_hash AS password_hash,
               u.vai_tro AS role, u.ma_nhan_vien AS employeeId,
               e.ma_so AS employeeCode, e.ho_ten AS employeeName, e.chuc_vu AS employeePosition,
-              (e.du_lieu_khuon_mat IS NOT NULL) AS hasFace,
+              ${hasFaceExpr} AS hasFace,
               COALESCE(d_mgr.ma_phong_ban, d.ma_phong_ban) AS departmentId,
               COALESCE(d_mgr.ten_phong_ban, d.ten_phong_ban) AS departmentName,
               u.ngay_tao AS createdAt
@@ -91,7 +94,7 @@ const User = {
     let sql = `
       SELECT e.ma_nhan_vien AS id, e.ma_so AS code, e.ho_ten AS name, e.email, e.chuc_vu AS position,
              e.ma_phong_ban AS department_id,
-             (e.du_lieu_khuon_mat IS NOT NULL) AS hasFace, d.ten_phong_ban AS department
+             ${hasFaceExpr} AS hasFace, d.ten_phong_ban AS department
       FROM nhan_vien e
       LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
       WHERE e.ma_nhan_vien NOT IN (

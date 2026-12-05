@@ -7,6 +7,10 @@ const { detectFace, checkDuplicateFace } = require('../services/faceRecognitionS
 const { sendOnboardingEmail } = require('../services/emailService');
 const { seedAndSyncDemoData } = require('../services/demoDataSeeder');
 const { logAudit } = require('../utils/auditLogger');
+const {
+  assertSingleDepartmentManager,
+  syncDepartmentManager,
+} = require('../utils/departmentManagerGuard');
 const pool = require('../config/db');
 
 function computeImageHash(base64Str) {
@@ -99,18 +103,13 @@ async function createEmployee(req, res) {
 
     const cleanEmail = email.trim().toLowerCase();
 
-    // Kiểm tra trùng email
+    // Kiểm tra trùng email nhân viên và email tài khoản trước khi chèn vào DB
     const existingEmail = await Employee.findByEmail(cleanEmail);
     if (existingEmail) {
       return res.status(400).json({ message: `Email "${cleanEmail}" đã được sử dụng cho nhân viên "${existingEmail.name}".` });
     }
 
-    const employee = await Employee.create(req.body);
-
-    // Xử lý liên kết hoặc tạo tài khoản nếu có yêu cầu
-    if (accountAction === 'link' && linkAccountId) {
-      await User.linkAccountToEmployee(Number(linkAccountId), employee.id);
-    } else if (accountAction === 'create') {
+    if (accountAction === 'create') {
       if (!newAccountPassword || !newAccountPassword.trim()) {
         return res.status(400).json({ message: 'Vui lòng nhập mật khẩu cho tài khoản đăng nhập mới.' });
       }
@@ -119,6 +118,37 @@ async function createEmployee(req, res) {
       if (existingUser) {
         return res.status(400).json({ message: `Email tài khoản "${accEmail}" đã được sử dụng bởi một tài khoản khác.` });
       }
+    }
+
+    // Ràng buộc mỗi phòng ban chỉ có tối đa 1 Trưởng phòng / Quản lý (Manager)
+    const targetRole = accountAction === 'create' ? newAccountRole || 'employee' : null;
+    await assertSingleDepartmentManager({
+      departmentId: req.body.departmentId,
+      position: req.body.position,
+      accountRole: targetRole,
+    });
+
+    const employee = await Employee.create(req.body);
+
+    // Xử lý liên kết hoặc tạo tài khoản nếu có yêu cầu
+    if (accountAction === 'link' && linkAccountId) {
+      const linkedAcc = await User.findById(Number(linkAccountId));
+      await assertSingleDepartmentManager({
+        departmentId: req.body.departmentId,
+        position: req.body.position,
+        accountRole: linkedAcc?.role || null,
+        excludeEmployeeId: employee.id,
+        excludeUserId: Number(linkAccountId),
+      });
+      await User.linkAccountToEmployee(Number(linkAccountId), employee.id);
+      await syncDepartmentManager({
+        departmentId: employee.department_id || req.body.departmentId,
+        employeeId: employee.id,
+        position: employee.position || req.body.position,
+        accountRole: linkedAcc?.role || null,
+      });
+    } else if (accountAction === 'create') {
+      const accEmail = (newAccountEmail || cleanEmail).trim().toLowerCase();
       const salt = await bcrypt.genSalt(10);
       const passwordHash = await bcrypt.hash(newAccountPassword.trim(), salt);
       await User.create({
@@ -127,6 +157,12 @@ async function createEmployee(req, res) {
         passwordHash,
         role: newAccountRole || 'employee',
         employeeId: employee.id,
+      });
+      await syncDepartmentManager({
+        departmentId: employee.department_id || req.body.departmentId,
+        employeeId: employee.id,
+        position: employee.position || req.body.position,
+        accountRole: newAccountRole || 'employee',
       });
 
       // Tự động gửi Email thật cấp tài khoản cho nhân viên (giới hạn 5 giây để không treo lưu hồ sơ nếu SMTP bị chặn)
@@ -152,6 +188,13 @@ async function createEmployee(req, res) {
         console.warn(`[EmployeeController] Auto email warning:`, emailErr.message);
         employee.emailDelivery = { success: false, message: emailErr.message };
       }
+    } else {
+      await syncDepartmentManager({
+        departmentId: employee.department_id || req.body.departmentId,
+        employeeId: employee.id,
+        position: employee.position || req.body.position,
+        accountRole: null,
+      });
     }
 
     const result = await Employee.findById(employee.id);
@@ -160,6 +203,9 @@ async function createEmployee(req, res) {
     }
     res.status(201).json(result);
   } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ message: err.message });
+    }
     console.error('[EmployeeController] createEmployee error:', err);
     if (err.code === 'ER_DUP_ENTRY' || err.code === '23505') {
       const msg = `${err.message || ''} ${err.detail || ''} ${err.constraint || ''}`;
@@ -208,9 +254,7 @@ async function updateEmployee(req, res) {
       }
     }
 
-    await Employee.update(targetId, req.body);
-
-    // Xử lý các thao tác tài khoản liên kết
+    // Kiểm tra ràng buộc 1 Quản lý / Trưởng phòng duy nhất trên 1 phòng ban trước khi cập nhật
     const {
       accountAction, // 'unlink', 'link', 'create', 'update', 'none'
       linkAccountId,
@@ -221,12 +265,37 @@ async function updateEmployee(req, res) {
       currentAccountPassword,
     } = req.body;
 
+    const effectiveDeptId = req.body.departmentId !== undefined ? req.body.departmentId : employee.department_id;
+    const effectivePosition = req.body.position !== undefined ? req.body.position : employee.position;
+    let effectiveRole = employee.accountRole || null;
+    if (accountAction === 'create') effectiveRole = newAccountRole || 'employee';
+    else if (accountAction === 'update') effectiveRole = currentAccountRole || employee.accountRole || 'employee';
+    else if (accountAction === 'unlink') effectiveRole = null;
+
+    await assertSingleDepartmentManager({
+      departmentId: effectiveDeptId,
+      position: effectivePosition,
+      accountRole: effectiveRole,
+      excludeEmployeeId: targetId,
+      excludeUserId: employee.accountId || null,
+    });
+
+    await Employee.update(targetId, req.body);
+
     if (accountAction === 'unlink') {
       await User.unlinkEmployee(targetId);
     } else if (accountAction === 'link' && linkAccountId) {
-      // Gỡ liên kết cũ nếu đang gắn tài khoản khác
+      const linkedAcc = await User.findById(Number(linkAccountId));
+      await assertSingleDepartmentManager({
+        departmentId: effectiveDeptId,
+        position: effectivePosition,
+        accountRole: linkedAcc?.role || null,
+        excludeEmployeeId: targetId,
+        excludeUserId: Number(linkAccountId),
+      });
       await User.unlinkEmployee(targetId);
       await User.linkAccountToEmployee(Number(linkAccountId), targetId);
+      effectiveRole = linkedAcc?.role || effectiveRole;
     } else if (accountAction === 'create') {
       if (!newAccountPassword || !newAccountPassword.trim()) {
         return res.status(400).json({ message: 'Vui lòng nhập mật khẩu cho tài khoản mới.' });
@@ -260,9 +329,26 @@ async function updateEmployee(req, res) {
       });
     }
 
+    // Nếu chuyển nhân viên sang phòng khác -> gỡ slot trưởng phòng ở phòng cũ (nếu có)
+    if (employee.department_id && Number(employee.department_id) !== Number(effectiveDeptId)) {
+      await pool.query(
+        'UPDATE phong_ban SET ma_truong_phong = NULL WHERE ma_phong_ban = ? AND ma_truong_phong = ?',
+        [employee.department_id, targetId]
+      );
+    }
+    await syncDepartmentManager({
+      departmentId: effectiveDeptId,
+      employeeId: targetId,
+      position: effectivePosition,
+      accountRole: effectiveRole,
+    });
+
     const updated = await Employee.findById(targetId);
     res.json(updated);
   } catch (err) {
+    if (err.status === 400) {
+      return res.status(400).json({ message: err.message });
+    }
     console.error('[EmployeeController] updateEmployee error:', err);
     if (err.code === 'ER_DUP_ENTRY' || err.code === '23505') {
       const msg = `${err.message || ''} ${err.detail || ''} ${err.constraint || ''}`;
