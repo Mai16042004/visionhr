@@ -129,11 +129,11 @@ async function createEmployee(req, res) {
         employeeId: employee.id,
       });
 
-      // Tự động gửi Email thật cấp tài khoản cho nhân viên
+      // Tự động gửi Email thật cấp tài khoản cho nhân viên (giới hạn 5 giây để không treo lưu hồ sơ nếu SMTP bị chặn)
       try {
         const empCode = employee.code || req.body.code;
         const empDept = employee.department || 'VisionHR';
-        const emailRes = await sendOnboardingEmail({
+        const emailPromise = sendOnboardingEmail({
           to: accEmail,
           employeeName: name.trim(),
           employeeCode: empCode,
@@ -141,6 +141,10 @@ async function createEmployee(req, res) {
           department: empDept,
           tempPassword: newAccountPassword.trim(),
         });
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Kết nối SMTP vượt quá 5 giây (đã lưu nhân viên thành công).')), 5000)
+        );
+        const emailRes = await Promise.race([emailPromise, timeoutPromise]);
         employee.emailDelivery = emailRes;
         console.log(`[EmployeeController] Auto-sent real onboarding email to ${accEmail}:`, emailRes.message);
       } catch (emailErr) {

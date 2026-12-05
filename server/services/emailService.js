@@ -72,12 +72,19 @@ async function getTransporter() {
   const port = Number(stored.port || process.env.SMTP_PORT) || 587;
   const secure = stored.secure === true || process.env.SMTP_SECURE === 'true' || port === 465;
 
+  const timeoutOpts = {
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 7000,
+  };
+
   if (user && pass) {
     return {
       transporter: nodemailer.createTransport({
         host,
         port,
         secure,
+        ...timeoutOpts,
         auth: { user, pass },
       }),
       isConfigured: true,
@@ -93,6 +100,7 @@ async function getTransporter() {
       host: 'smtp.ethereal.email',
       port: 587,
       secure: false,
+      ...timeoutOpts,
       auth: {
         user: testAccount.user,
         pass: testAccount.pass,
@@ -135,6 +143,9 @@ async function verifyAndSaveSmtp({ host = 'smtp.gmail.com', port = 587, user, pa
     host: host.trim(),
     port: numPort,
     secure,
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 7000,
     auth: { user: cleanUser, pass: cleanPass },
   });
 
