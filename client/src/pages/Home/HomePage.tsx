@@ -82,16 +82,17 @@ export default function HomePage() {
                 >
                   <LayoutDashboard size={14} />
                   <span>Dashboard</span>
-                  <ArrowRight size={14} />
+                  <ArrowRight size={14} className="vhr-hide-mobile-icon" />
                 </button>
                 <button
                   type="button"
                   onClick={() => logout()}
-                  className="vhr-nav-btn outline-btn"
+                  className="vhr-nav-btn outline-btn vhr-nav-logout"
                   title="Đăng xuất"
+                  aria-label="Đăng xuất"
                 >
                   <LogOut size={14} />
-                  <span>Đăng xuất</span>
+                  <span className="vhr-nav-btn-text-sm">Đăng xuất</span>
                 </button>
               </>
             ) : (
@@ -111,7 +112,8 @@ export default function HomePage() {
         <section className="vhr-welcome-header">
           {/* <div className="vhr-pill">Đồ án Tốt nghiệp • Nền tảng Quản trị Nhân sự & Chấm công Sinh trắc học AI</div> */}
           <h1 className="vhr-title">
-            Giải Pháp Quản Trị Nhân Sự & Điểm Danh <br />
+            Giải Pháp Quản Trị Nhân Sự &amp; Điểm Danh{' '}
+            <br className="vhr-desktop-br" />
             <span className="vhr-gradient">Nhận Diện Khuôn Mặt AI Toàn Diện</span>
           </h1>
           <p className="vhr-subtitle">
@@ -126,9 +128,9 @@ export default function HomePage() {
           <div className="vhr-portal-card kiosk-card">
             <div className="vhr-card-head">
               <div className="vhr-card-icon-wrap kiosk-bg">
-                <Camera size={24} />
+                <Camera size={22} />
               </div>
-              <div>
+              <div className="vhr-card-head-text">
                 <div className="vhr-card-tag">Điểm danh nhanh</div>
                 <h2 className="vhr-card-title">Kiosk Chấm Công AI</h2>
               </div>
@@ -154,11 +156,11 @@ export default function HomePage() {
           <div className="vhr-portal-card dashboard-card">
             <div className="vhr-card-head">
               <div className="vhr-card-icon-wrap dashboard-bg">
-                <LayoutDashboard size={24} />
+                <LayoutDashboard size={22} />
               </div>
-              <div>
-                <div className="vhr-card-tag">Quản trị & Nghiệp vụ</div>
-                <h2 className="vhr-card-title">Cổng Quản Trị & Hồ Sơ</h2>
+              <div className="vhr-card-head-text">
+                <div className="vhr-card-tag">Quản trị &amp; Nghiệp vụ</div>
+                <h2 className="vhr-card-title">Cổng Quản Trị &amp; Hồ Sơ</h2>
               </div>
             </div>
             <p className="vhr-card-desc">
@@ -183,9 +185,9 @@ export default function HomePage() {
           <div className="vhr-portal-card ai-card">
             <div className="vhr-card-head">
               <div className="vhr-card-icon-wrap ai-bg">
-                <Bot size={24} />
+                <Bot size={22} />
               </div>
-              <div>
+              <div className="vhr-card-head-text">
                 <div className="vhr-card-tag">Trợ lý ảo 24/7</div>
                 <h2 className="vhr-card-title">Trợ Lý AI HR Agent</h2>
               </div>

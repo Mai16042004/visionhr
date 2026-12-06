@@ -266,19 +266,25 @@
 
 .vhr-card-head {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 14px;
   margin-bottom: 14px;
 }
 
+.vhr-card-head-text {
+  min-width: 0;
+  flex: 1;
+}
+
 .vhr-card-icon-wrap {
-  width: 50px;
-  height: 50px;
-  border-radius: 14px;
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 26px;
+  font-size: 24px;
   flex-shrink: 0;
 }
 
@@ -799,6 +805,9 @@
 }
 
 @media (max-width: 768px) {
+  .vhr-desktop-br {
+    display: none;
+  }
   .vhr-modules-grid {
     grid-template-columns: 1fr;
   }
@@ -812,7 +821,7 @@
     grid-template-columns: 1fr;
   }
   .vhr-title {
-    font-size: 28px;
+    font-size: 26px;
   }
   .vhr-nav-inner {
     padding: 0 16px;
@@ -831,47 +840,109 @@
   .vhr-nav-inner {
     padding: 0 12px;
     gap: 8px;
-    height: 58px;
+    height: 56px;
   }
   .vhr-brand {
     gap: 8px;
     min-width: 0;
+    flex: 1 1 auto;
   }
   .vhr-brand-logo-sq {
     width: 32px;
     height: 32px;
     font-size: 16px;
-    border-radius: 8px;
+    border-radius: 9px;
   }
   .vhr-brand-name {
     font-size: 17px;
   }
   .vhr-brand-tag,
-  .vhr-user-pill {
+  .vhr-user-pill,
+  .vhr-nav-btn-text-sm,
+  .vhr-hide-mobile-icon {
     display: none;
+  }
+  .vhr-nav-right {
+    gap: 6px;
   }
   .vhr-nav-btn {
     padding: 6px 10px;
-    font-size: 12.5px;
+    font-size: 12px;
+    border-radius: 8px;
+  }
+  .vhr-nav-btn.vhr-nav-logout {
+    padding: 7px 8px;
+    color: #e2e8f0;
+    border-color: rgba(255, 255, 255, 0.28);
   }
   .vhr-simple-main {
-    padding: 20px 12px 36px 12px;
-    gap: 32px;
+    padding: 20px 14px 36px 14px;
+    gap: 24px;
   }
   .vhr-title {
-    font-size: 24px;
+    font-size: 22px;
+    line-height: 1.32;
+    margin-bottom: 10px;
   }
   .vhr-subtitle {
-    font-size: 14px;
+    font-size: 13.5px;
+    line-height: 1.55;
   }
-  .vhr-portal-card,
+  .vhr-portal-grid {
+    gap: 14px;
+  }
+  .vhr-portal-card {
+    padding: 18px 16px;
+    border-radius: 14px;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);
+  }
+  .vhr-card-head {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  .vhr-card-icon-wrap {
+    width: 42px;
+    height: 42px;
+    border-radius: 11px;
+  }
+  .vhr-card-title {
+    font-size: 17px;
+    line-height: 1.25;
+  }
+  .vhr-card-desc {
+    font-size: 13px;
+    margin-bottom: 16px;
+  }
+  .vhr-card-btn {
+    padding: 10px 14px;
+    font-size: 13.5px;
+  }
   .vhr-module-item,
   .vhr-role-panel,
   .vhr-tech-card {
-    padding: 20px 16px;
+    padding: 18px 16px;
+  }
+  .vhr-module-head {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+  }
+  .vhr-feature-strip {
+    padding: 14px;
+    gap: 12px;
+  }
+  .vhr-feature-pill {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+  .vhr-section-h2 {
+    font-size: 21px;
   }
   .vhr-project-banner {
-    padding: 22px 18px;
+    padding: 20px 16px;
   }
   .vhr-project-actions {
     width: 100%;
@@ -896,6 +967,6 @@
 @media (max-width: 480px) {
   .vhr-feature-strip {
     grid-template-columns: 1fr;
-    padding: 16px;
+    padding: 14px 16px;
   }
 }

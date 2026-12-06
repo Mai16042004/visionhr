@@ -206,6 +206,25 @@ function translateToPostgresSql(rawSql) {
   return pgSql;
 }
 
+async function syncPostgresSequence(pgPool, tableName, pk) {
+  try {
+    const seqRes = await pgPool.query('SELECT pg_get_serial_sequence($1, $2) AS seq', [tableName, pk]);
+    const seq = seqRes.rows[0]?.seq;
+    if (!seq) return;
+    const maxRes = await pgPool.query(`SELECT COALESCE(MAX("${pk}"), 0) AS max_id FROM "${tableName}"`);
+    const maxId = Number(maxRes.rows[0]?.max_id || 0);
+    await pgPool.query('SELECT setval($1, $2, $3)', [seq, Math.max(maxId, 1), maxId > 0]);
+  } catch (err) {
+    console.warn(`[Database] Không thể đồng bộ sequence cho ${tableName}:`, err.message);
+  }
+}
+
+async function syncAllPostgresSequences(pgPool) {
+  for (const [tableName, pk] of Object.entries(TABLE_PRIMARY_KEYS)) {
+    await syncPostgresSequence(pgPool, tableName, pk);
+  }
+}
+
 function createNeonPostgresPool() {
   // Giữ định dạng string YYYY-MM-DD, HH:MM:SS giống dateStrings: true của MySQL
   pgTypes.setTypeParser(1082, (val) => val); // DATE
@@ -227,6 +246,9 @@ function createNeonPostgresPool() {
     client.query("SET TIME ZONE 'Asia/Ho_Chi_Minh'").catch(() => {});
   });
 
+  // Tự động đồng bộ sequence của cả 12 bảng ngay khi khởi động để tránh lỗi trùng khóa chính (_pkey)
+  const sequenceSyncPromise = syncAllPostgresSequences(pgPool).catch(() => {});
+
   const compatPool = {
     isPostgres: true,
     dbMode: 'neon',
@@ -244,19 +266,35 @@ function createNeonPostgresPool() {
         upper.startsWith('EXPLAIN');
 
       // Tự động thêm RETURNING <pk> cho INSERT để trả về insertId tương thích mysql2
+      let insertTableName = null;
       let insertPk = null;
       if (upper.startsWith('INSERT')) {
         const matchTable = pgSql.match(/^INSERT\s+INTO\s+"?([a-zA-Z0-9_]+)"?/i);
         if (matchTable) {
-          const tableName = matchTable[1].toLowerCase();
-          insertPk = TABLE_PRIMARY_KEYS[tableName] || null;
+          insertTableName = matchTable[1].toLowerCase();
+          insertPk = TABLE_PRIMARY_KEYS[insertTableName] || null;
           if (insertPk && !/\bRETURNING\b/i.test(pgSql)) {
             pgSql = `${pgSql.replace(/;+\s*$/, '')} RETURNING "${insertPk}"`;
           }
         }
       }
 
-      const result = await pgPool.query(pgSql, expandedParams);
+      let result;
+      try {
+        result = await pgPool.query(pgSql, expandedParams);
+      } catch (err) {
+        if (
+          err.code === '23505' &&
+          insertTableName &&
+          insertPk &&
+          String(err.constraint || err.message || '').endsWith('_pkey')
+        ) {
+          await syncPostgresSequence(pgPool, insertTableName, insertPk);
+          result = await pgPool.query(pgSql, expandedParams);
+        } else {
+          throw err;
+        }
+      }
 
       if (isSelectLike) {
         return [result.rows, result.fields];
@@ -275,6 +313,7 @@ function createNeonPostgresPool() {
     },
 
     async end() {
+      await sequenceSyncPromise.catch(() => {});
       return pgPool.end();
     },
   };

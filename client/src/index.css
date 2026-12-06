@@ -318,8 +318,28 @@ a {
     display: none !important;
   }
 
+  .vhr-topbar {
+    padding: 0 10px !important;
+    gap: 8px !important;
+  }
+
+  .vhr-topbar-left {
+    gap: 8px !important;
+  }
+
   .vhr-topbar-search {
-    max-width: 165px !important;
+    flex: 1 1 auto !important;
+    width: auto !important;
+    max-width: none !important;
+    min-width: 0 !important;
+  }
+
+  .vhr-user-chip-name {
+    display: none !important;
+  }
+
+  .vhr-user-chip {
+    padding: 3px !important;
   }
 
   /* Lịch làm việc của tôi xếp thành danh sách từng ngày 1 cột rõ ràng */
