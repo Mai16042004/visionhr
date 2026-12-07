@@ -16,7 +16,6 @@ import {
   RefreshCw,
   ShieldAlert,
   UserCheck,
-  Search,
   UserX,
 } from 'lucide-react';
 import {
@@ -602,14 +601,15 @@ export default function AttendanceTerminal() {
         </div>
       </div>
 
-      {/* CHẾ ĐỘ NHẬN DIỆN 1:N (MẶC ĐỊNH) & TÙY CHỌN DỰ PHÒNG 1:1 */}
+      {/* KHỐI XÁC MINH DỰ PHÒNG 1:1 (Ẩn mặc định; chỉ tự mở nếu gặp 2 khuôn mặt tương đồng sát nhau) */}
+      {(showManualFallback || Boolean(selectedEmpCode)) && (
         <div
           style={{
             width: '100%',
             background: '#ffffff',
             borderRadius: 14,
             padding: '14px 18px',
-            border: selectedEmpCode ? '2px solid #2563eb' : '1.5px solid #bbf7d0',
+            border: selectedEmpCode ? '2px solid #2563eb' : '1.5px solid #fde68a',
             boxShadow: '0 4px 12px rgba(0,0,0,0.03)',
           }}
         >
@@ -617,8 +617,8 @@ export default function AttendanceTerminal() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <div
                 style={{
-                  background: selectedEmpCode ? '#eff6ff' : '#f0fdf4',
-                  color: selectedEmpCode ? '#2563eb' : '#15803d',
+                  background: selectedEmpCode ? '#eff6ff' : '#fffbeb',
+                  color: selectedEmpCode ? '#2563eb' : '#b45309',
                   padding: '6px 10px',
                   borderRadius: 8,
                   fontSize: 13,
@@ -629,130 +629,99 @@ export default function AttendanceTerminal() {
                 }}
               >
                 <UserCheck size={16} />
-                {selectedEmpCode ? `Chế độ dự phòng 1:1 (Mã ${selectedEmpCode})` : 'Nhận diện tự động 1:N (Không cần nhập mã)'}
+                {selectedEmpCode ? `Đang xác minh 1:1 (Mã ${selectedEmpCode})` : 'Xác nhận Mã nhân viên (khi có khuôn mặt tương đồng)'}
               </div>
-              <span style={{ fontSize: 12.5, color: '#475569' }}>
-                {selectedEmpCode
-                  ? 'Chỉ đối chiếu với nhân viên đã chọn'
-                  : 'Chỉ đứng 1 người trong khung · Ngưỡng tin cậy >= 55% · Chống trùng Top-2'}
-              </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {selectedEmpCode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchEmpText('');
-                    applySelectedEmployeeCode('');
-                    setShowManualFallback(false);
-                  }}
-                  style={{
-                    background: '#fee2e2',
-                    color: '#dc2626',
-                    border: 'none',
-                    borderRadius: 6,
-                    padding: '5px 10px',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                  }}
-                >
-                  <UserX size={14} /> Quay lại tự động 1:N
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setShowManualFallback((prev) => !prev)}
-                style={{
-                  background: '#f1f5f9',
-                  color: '#334155',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: 6,
-                  padding: '5px 10px',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-              >
-                <Search size={13} />
-                {showManualFallback ? 'Ẩn chọn mã (1:1)' : 'Chọn mã dự phòng (1:1)'}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchEmpText('');
+                applySelectedEmployeeCode('');
+                setShowManualFallback(false);
+              }}
+              style={{
+                background: '#fee2e2',
+                color: '#dc2626',
+                border: 'none',
+                borderRadius: 6,
+                padding: '5px 10px',
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <UserX size={14} /> Đóng &amp; Quay lại 1:N
+            </button>
           </div>
 
-          {(showManualFallback || Boolean(selectedEmpCode)) && (
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginTop: 12, paddingTop: 12, borderTop: '1px dashed #e2e8f0' }}>
-              <div style={{ flex: '1 1 240px', minWidth: 220, position: 'relative' }}>
-                <select
-                  value={selectedEmpCode}
-                  onChange={(e) => applySelectedEmployeeCode(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    borderRadius: 8,
-                    border: selectedEmpCode ? '2px solid #2563eb' : '1px solid #cbd5e1',
-                    fontSize: 14,
-                    fontWeight: selectedEmpCode ? 600 : 400,
-                    color: selectedEmpCode ? '#1e40af' : '#334155',
-                    background: selectedEmpCode ? '#f8faff' : '#ffffff',
-                    outline: 'none',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <option value="">-- Tự động nhận diện 1:N (Không chọn mã) --</option>
-                  {employeesList
-                    .filter((emp) => emp.hasFace !== false)
-                    .map((emp) => (
-                      <option key={emp.id} value={emp.code || emp.id}>
-                        {emp.code ? `[${emp.code}] ` : ''}{emp.name} {emp.department ? `- ${emp.department}` : ''}
-                      </option>
-                    ))}
-                </select>
-              </div>
-
-              <div style={{ flex: '0 0 auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-                <span style={{ fontSize: 13, color: '#64748b' }}>hoặc nhập mã:</span>
-                <input
-                  type="text"
-                  placeholder="VD: NV001"
-                  value={searchEmpText}
-                  onChange={(e) => setSearchEmpText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && searchEmpText.trim()) {
-                      applySelectedEmployeeCode(searchEmpText.trim());
-                    }
-                  }}
-                  style={{
-                    padding: '9px 12px',
-                    borderRadius: 8,
-                    border: '1px solid #cbd5e1',
-                    fontSize: 13,
-                    width: 140,
-                    outline: 'none',
-                  }}
-                />
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    if (searchEmpText.trim()) {
-                      applySelectedEmployeeCode(searchEmpText.trim());
-                    }
-                  }}
-                >
-                  Xác nhận mã
-                </Button>
-              </div>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginTop: 12, paddingTop: 12, borderTop: '1px dashed #e2e8f0' }}>
+            <div style={{ flex: '1 1 240px', minWidth: 220, position: 'relative' }}>
+              <select
+                value={selectedEmpCode}
+                onChange={(e) => applySelectedEmployeeCode(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '10px 14px',
+                  borderRadius: 8,
+                  border: selectedEmpCode ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                  fontSize: 14,
+                  fontWeight: selectedEmpCode ? 600 : 400,
+                  color: selectedEmpCode ? '#1e40af' : '#334155',
+                  background: selectedEmpCode ? '#f8faff' : '#ffffff',
+                  outline: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                <option value="">-- Tự động nhận diện 1:N --</option>
+                {employeesList
+                  .filter((emp) => emp.hasFace !== false)
+                  .map((emp) => (
+                    <option key={emp.id} value={emp.code || emp.id}>
+                      {emp.code ? `[${emp.code}] ` : ''}{emp.name} {emp.department ? `- ${emp.department}` : ''}
+                    </option>
+                  ))}
+              </select>
             </div>
-          )}
+
+            <div style={{ flex: '0 0 auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span style={{ fontSize: 13, color: '#64748b' }}>hoặc nhập mã:</span>
+              <input
+                type="text"
+                placeholder="VD: NV001"
+                value={searchEmpText}
+                onChange={(e) => setSearchEmpText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && searchEmpText.trim()) {
+                    applySelectedEmployeeCode(searchEmpText.trim());
+                  }
+                }}
+                style={{
+                  padding: '9px 12px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  fontSize: 13,
+                  width: 140,
+                  outline: 'none',
+                }}
+              />
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  if (searchEmpText.trim()) {
+                    applySelectedEmployeeCode(searchEmpText.trim());
+                  }
+                }}
+              >
+                Xác nhận mã
+              </Button>
+            </div>
+          </div>
         </div>
+      )}
 
       {/* Màn hình Camera & Scanning Frame */}
       <div
