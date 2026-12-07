@@ -64,8 +64,8 @@ CREATE TABLE cham_cong (
   gio_ra TIME NULL,
   trang_thai ENUM('dung_gio', 'di_muon', 'vang_mat') DEFAULT 'dung_gio',
   phuong_thuc ENUM('nhan_dien_khuon_mat', 'thu_cong') DEFAULT 'nhan_dien_khuon_mat',
-  anh_vao VARCHAR(255) NULL,
-  anh_ra VARCHAR(255) NULL,
+  anh_vao LONGTEXT NULL,
+  anh_ra LONGTEXT NULL,
   FOREIGN KEY (ma_nhan_vien) REFERENCES nhan_vien(ma_nhan_vien) ON DELETE CASCADE
 );
 

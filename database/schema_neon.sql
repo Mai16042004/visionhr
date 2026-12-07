@@ -75,8 +75,8 @@ CREATE TABLE cham_cong (
   gio_ra TIME NULL,
   trang_thai VARCHAR(20) DEFAULT 'dung_gio' CHECK (trang_thai IN ('dung_gio', 'di_muon', 'vang_mat')),
   phuong_thuc VARCHAR(30) DEFAULT 'nhan_dien_khuon_mat' CHECK (phuong_thuc IN ('nhan_dien_khuon_mat', 'thu_cong')),
-  anh_vao VARCHAR(255) NULL,
-  anh_ra VARCHAR(255) NULL
+  anh_vao TEXT NULL,
+  anh_ra TEXT NULL
 );
 
 -- 6. Bảng đơn nghỉ phép

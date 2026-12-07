@@ -14,9 +14,13 @@ client/dist/
 dist/
 build/
 
-# Uploads & Data runtime
-server/uploads/
-server/data/
+# Uploads & Data runtime (Giữ lại ảnh snapshot Kiosk thực tế trong uploads/attendance và snapshots JSON cho Deploy)
+server/uploads/*
+!server/uploads/attendance/
+server/uploads/attendance/*
+!server/uploads/attendance/*.jpg
+server/data/*
+!server/data/attendance_snapshots.json
 
 # Python cache
 __pycache__/

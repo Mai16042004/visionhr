@@ -391,13 +391,16 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
         const outSec = String((emp.id * 13) % 60).padStart(2, '0');
         const plannedOutTime = `17:${String(outMin).padStart(2, '0')}:${outSec}`;
 
+        const profilePhotoUrl = `/uploads/attendance/profile_${emp.id}.jpg`;
         if (existingAttMap.has(key)) {
-          // Nếu hôm nay đã qua giờ tan ca của nhân viên và bản ghi chưa có giờ ra thì cập nhật giờ ra
+          // Nếu hôm nay đã qua giờ tan ca của nhân viên và bản ghi chưa có giờ ra thì cập nhật giờ ra + ảnh ra
           const ex = existingAttMap.get(key);
           if (isToday && !ex.gio_ra && nowTotalMin >= 17 * 60 && plannedOutTime <= nowTimeStr) {
             await pool.query(
-              `UPDATE cham_cong SET gio_ra = ? WHERE ma_nhan_vien = ? AND ${attDateExpr} = ? AND gio_ra IS NULL`,
-              [plannedOutTime, emp.id, dateStr]
+              `UPDATE cham_cong
+               SET gio_ra = ?, anh_ra = COALESCE(anh_ra, ?)
+               WHERE ma_nhan_vien = ? AND ${attDateExpr} = ? AND gio_ra IS NULL`,
+              [plannedOutTime, profilePhotoUrl, emp.id, dateStr]
             );
           }
           continue;
@@ -434,9 +437,9 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
         }
 
         await pool.query(
-          `INSERT INTO cham_cong (ma_nhan_vien, ngay, gio_vao, gio_ra, trang_thai, phuong_thuc)
-           VALUES (?, ?, ?, ?, ?, 'nhan_dien_khuon_mat')`,
-          [emp.id, dateStr, checkInTime, checkOutTime, status]
+          `INSERT INTO cham_cong (ma_nhan_vien, ngay, gio_vao, gio_ra, trang_thai, phuong_thuc, anh_vao, anh_ra)
+           VALUES (?, ?, ?, ?, ?, 'nhan_dien_khuon_mat', ?, ?)`,
+          [emp.id, dateStr, checkInTime, checkOutTime, status, profilePhotoUrl, checkOutTime ? profilePhotoUrl : null]
         );
         existingAttMap.set(key, { gio_ra: checkOutTime });
         addedAttendances++;

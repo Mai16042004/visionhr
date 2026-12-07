@@ -1032,7 +1032,13 @@ export default function AttendanceList() {
                         alt={r.employeeName}
                         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
                         onError={(e) => {
-                          (e.currentTarget as HTMLImageElement).style.display = 'none';
+                          const img = e.currentTarget as HTMLImageElement;
+                          const fallbackAvatar = (r as any).avatar ? resolveAssetUrl((r as any).avatar) : '';
+                          if (fallbackAvatar && img.src !== fallbackAvatar) {
+                            img.src = fallbackAvatar;
+                          } else {
+                            img.style.display = 'none';
+                          }
                         }}
                       />
                       <div

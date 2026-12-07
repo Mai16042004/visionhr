@@ -8,6 +8,21 @@ const uploadsDir = path.join(__dirname, '../uploads/attendance');
 
 let dirsEnsured = false;
 let snapshotsCache = null;
+let photoColumnsEnsured = false;
+
+async function ensureAttendancePhotoColumns() {
+  if (photoColumnsEnsured) return;
+  try {
+    if (pool.isPostgres) {
+      await pool.query('ALTER TABLE cham_cong ALTER COLUMN anh_vao TYPE TEXT, ALTER COLUMN anh_ra TYPE TEXT');
+    } else {
+      await pool.query('ALTER TABLE cham_cong MODIFY COLUMN anh_vao LONGTEXT NULL, MODIFY COLUMN anh_ra LONGTEXT NULL');
+    }
+    photoColumnsEnsured = true;
+  } catch (err) {
+    console.warn('[SnapshotService] ensureAttendancePhotoColumns:', err.message);
+  }
+}
 
 function ensureDirs() {
   if (dirsEnsured) return;
@@ -46,7 +61,7 @@ function saveAttendanceSnapshot(attendanceId, { imageBase64, action = 'check_in'
   const store = loadSnapshots();
   const key = String(attendanceId);
 
-  // Lưu file ảnh tĩnh vào uploads/attendance
+  // Lưu file ảnh tĩnh vào uploads/attendance (dùng cho Local / kiểm tra trực tiếp)
   let imageUrl = null;
   try {
     const base64Data = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
@@ -58,12 +73,15 @@ function saveAttendanceSnapshot(attendanceId, { imageBase64, action = 'check_in'
     console.warn('[SnapshotService] Failed to write image file, using base64:', e.message);
   }
 
+  // Trên môi trường Render Free ổ đĩa bị reset khi restart -> lưu trực tiếp base64 vào DB để ảnh chụp Kiosk thật không bị mất
+  const dbStoredValue = process.env.RENDER ? imageBase64 : (imageUrl || imageBase64);
+
   const existing = store[key] || {};
   if (action === 'check_out') {
-    existing.outImage = imageUrl || imageBase64;
+    existing.outImage = dbStoredValue;
     existing.outTime = new Date().toISOString();
   } else {
-    existing.inImage = imageUrl || imageBase64;
+    existing.inImage = dbStoredValue;
     existing.inTime = new Date().toISOString();
   }
 
@@ -75,14 +93,15 @@ function saveAttendanceSnapshot(attendanceId, { imageBase64, action = 'check_in'
   store[key] = existing;
   saveSnapshots(store);
 
-  // Lưu trực tiếp đường dẫn ảnh snapshot vào bảng cham_cong trong MySQL
-  if (attendanceId && imageUrl) {
+  // Lưu trực tiếp vào bảng cham_cong (cột anh_vao / anh_ra) trong MySQL & Neon
+  if (attendanceId && dbStoredValue) {
     const col = action === 'check_out' ? 'anh_ra' : 'anh_vao';
-    pool.query(`UPDATE cham_cong SET ${col} = ? WHERE ma_cham_cong = ?`, [imageUrl, attendanceId])
-      .catch((e) => console.warn('[SnapshotService] Failed to update MySQL cham_cong:', e.message));
+    ensureAttendancePhotoColumns()
+      .then(() => pool.query(`UPDATE cham_cong SET ${col} = ? WHERE ma_cham_cong = ?`, [dbStoredValue, attendanceId]))
+      .catch((e) => console.warn('[SnapshotService] Failed to update cham_cong photo:', e.message));
   }
 
-  return imageUrl || imageBase64;
+  return dbStoredValue;
 }
 
 function getAttendanceSnapshot(attendanceId) {
@@ -91,8 +110,77 @@ function getAttendanceSnapshot(attendanceId) {
   return store[String(attendanceId)] || null;
 }
 
+function decodeBase64ToBuffer(rawImg) {
+  if (!rawImg || typeof rawImg !== 'string') return null;
+  const clean = rawImg.includes(',') ? rawImg.split(',')[1] : rawImg;
+  try {
+    return Buffer.from(clean.trim(), 'base64');
+  } catch {
+    return null;
+  }
+}
+
+function extractImageFromFaceData(rawFace) {
+  if (!rawFace) return null;
+  try {
+    const parsed = typeof rawFace === 'string' ? JSON.parse(rawFace) : rawFace;
+    return parsed?.image || null;
+  } catch {
+    return typeof rawFace === 'string' && rawFace.startsWith('data:image') ? rawFace : null;
+  }
+}
+
+// Route fallback phục vụ ảnh /uploads/attendance/profile_<empId>.jpg hoặc att_<id>_...jpg trực tiếp từ DB nếu chưa có file tĩnh trên đĩa
+async function serveAttendancePhotoFallback(req, res) {
+  try {
+    const fileName = String(req.params.fileName || '');
+    const profileMatch = fileName.match(/^profile_(\d+)\.jpg$/i);
+    let imgStr = null;
+
+    if (profileMatch) {
+      const empId = Number(profileMatch[1]);
+      const [rows] = await pool.query('SELECT du_lieu_khuon_mat FROM nhan_vien WHERE ma_nhan_vien = ? LIMIT 1', [empId]);
+      imgStr = extractImageFromFaceData(rows[0]?.du_lieu_khuon_mat);
+    } else {
+      const attMatch = fileName.match(/^att_(\d+)_(check_in|check_out)_/i);
+      if (attMatch) {
+        const attId = Number(attMatch[1]);
+        const action = attMatch[2];
+        const [rows] = await pool.query(
+          `SELECT a.anh_vao, a.anh_ra, e.du_lieu_khuon_mat
+           FROM cham_cong a
+           JOIN nhan_vien e ON e.ma_nhan_vien = a.ma_nhan_vien
+           WHERE a.ma_cham_cong = ? LIMIT 1`,
+          [attId]
+        );
+        if (rows[0]) {
+          const colVal = action === 'check_out' ? rows[0].anh_ra : rows[0].anh_vao;
+          if (colVal && String(colVal).startsWith('data:image')) {
+            imgStr = colVal;
+          } else {
+            imgStr = extractImageFromFaceData(rows[0].du_lieu_khuon_mat);
+          }
+        }
+      }
+    }
+
+    const buf = decodeBase64ToBuffer(imgStr);
+    if (!buf) {
+      return res.status(404).end();
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.send(buf);
+  } catch (err) {
+    console.warn('[SnapshotService] Photo fallback error:', err.message);
+    return res.status(404).end();
+  }
+}
+
 module.exports = {
   saveAttendanceSnapshot,
   getAttendanceSnapshot,
   loadSnapshots,
+  ensureAttendancePhotoColumns,
+  serveAttendancePhotoFallback,
 };

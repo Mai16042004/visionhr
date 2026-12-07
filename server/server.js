@@ -20,6 +20,7 @@ const contractRoutes = require('./routes/contractRoutes');
 const path = require('path');
 
 const pool = require('./config/db');
+const { serveAttendancePhotoFallback } = require('./services/attendanceSnapshotService');
 const app = express();
 
 const allowedOrigins = (process.env.CORS_ORIGIN || process.env.APP_URL || '')
@@ -35,6 +36,7 @@ app.use(
 );
 app.use(express.json({ limit: '10mb' })); // limit lớn hơn mặc định vì có ảnh base64 từ camera
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.get('/uploads/attendance/:fileName', serveAttendancePhotoFallback);
 
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
