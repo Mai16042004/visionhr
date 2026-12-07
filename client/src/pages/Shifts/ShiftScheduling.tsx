@@ -11,6 +11,7 @@ import {
   Lock,
   Flame,
   CalendarCheck2,
+  RefreshCw,
 } from 'lucide-react';
 import Button from '../../components/Button/Button';
 import Modal from '../../components/Modal/Modal';
@@ -21,6 +22,7 @@ import {
   getSchedules,
   assignSchedule,
   bulkAssignSchedule,
+  syncSchedulesFromContracts,
   deleteSchedule,
   ScheduleItem,
 } from '../../services/scheduleApi';
@@ -139,8 +141,10 @@ export default function ShiftScheduling() {
   const thisMonday = getMonday(new Date());
   const nextMonday = getNextMonday(new Date());
   const nextMondayStr = formatDate(nextMonday);
+  const todayStr = formatDate(new Date());
 
   const [currentMonday, setCurrentMonday] = useState<Date>(() => getMonday(new Date()));
+  const [syncingContracts, setSyncingContracts] = useState(false);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [selectedDeptId, setSelectedDeptId] = useState<string>(() => {
     if (user?.role === 'manager' && user?.departmentId) {
@@ -190,7 +194,7 @@ export default function ShiftScheduling() {
 
   const startDateStr = formatDate(weekDays[0]);
   const endDateStr = formatDate(weekDays[6]);
-  const isEditableWeek = startDateStr >= nextMondayStr;
+  const isEditableWeek = endDateStr >= todayStr;
 
   const loadAll = async () => {
     try {
@@ -251,8 +255,8 @@ export default function ShiftScheduling() {
 
   const handleOpenCell = (emp: Employee, dateObj: Date) => {
     const dateStr = formatDate(dateObj);
-    // Chặn xếp lịch vào ngày hôm nay, quá khứ hoặc tuần hiện tại
-    if (dateStr < nextMondayStr) {
+    // Chỉ khóa chỉnh sửa ngày trong quá khứ
+    if (dateStr < todayStr) {
       return;
     }
     const existingList = scheduleListMap.get(`${emp.id}_${dateStr}`) || [];
@@ -321,16 +325,33 @@ export default function ShiftScheduling() {
   };
 
   const handleOpenBulkModal = () => {
-    // Nếu đang ở tuần hiện tại hoặc quá khứ, tự động gợi ý khoảng ngày của Tuần sau (T2 -> T7)
-    const targetMonday = startDateStr >= nextMondayStr ? new Date(currentMonday) : new Date(nextMonday);
+    const targetMonday = startDateStr >= todayStr ? new Date(currentMonday) : new Date(nextMonday);
     const targetSaturday = new Date(targetMonday);
     targetSaturday.setDate(targetMonday.getDate() + 5);
 
-    setBulkStartDate(formatDate(targetMonday));
+    setBulkStartDate(formatDate(targetMonday) < todayStr ? todayStr : formatDate(targetMonday));
     setBulkEndDate(formatDate(targetSaturday));
     setBulkEmpIds(filteredEmployees.map((e) => e.id));
-    setBulkNote('Phân ca chuẩn tuần mới (Thứ 2 - Thứ 7)');
+    setBulkNote('Điều chỉnh ca làm việc ngoại lệ');
     setBulkModalOpen(true);
+  };
+
+  const handleSyncFromContracts = async () => {
+    if (!window.confirm('Hệ thống sẽ tự động phân công/đồng bộ lịch làm việc (T2–T7) xuyên suốt từ Ngày hiệu lực đến Ngày hết hạn của tất cả Hợp đồng lao động đang hiệu lực. Tiếp tục?')) {
+      return;
+    }
+    setSyncingContracts(true);
+    try {
+      const res = await syncSchedulesFromContracts({
+        departmentId: selectedDeptId || undefined,
+      });
+      alert(res.message);
+      loadAll();
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Đồng bộ lịch từ hợp đồng thất bại.');
+    } finally {
+      setSyncingContracts(false);
+    }
   };
 
   const handleSaveBulk = async (e: React.FormEvent) => {
@@ -339,8 +360,8 @@ export default function ShiftScheduling() {
       alert('Vui lòng chọn nhân viên, ca làm và khoảng ngày.');
       return;
     }
-    if (bulkStartDate < nextMondayStr) {
-      alert(`Chỉ được phép phân lịch cho tuần kế tiếp (từ ngày ${formatVNFullDate(nextMondayStr)} trở đi).`);
+    if (bulkStartDate < todayStr || bulkEndDate < bulkStartDate) {
+      alert(`Chỉ được điều chỉnh ca từ hôm nay (${formatVNFullDate(todayStr)}) trở đi.`);
       return;
     }
     setSavingBulk(true);
@@ -410,40 +431,39 @@ export default function ShiftScheduling() {
       >
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>
-            Phân Lịch Làm Việc & Xếp Ca Tuần
+            Lịch Làm Việc Theo Hợp Đồng & Điều Chỉnh Ca
           </h1>
           <p style={{ fontSize: 13, color: '#64748b', margin: 0 }}>
-            Lịch chuẩn từ Thứ 2 – Thứ 7 (26 công/tháng). Chỉ mở xếp lịch & phân thêm ca cuối tuần (tính Tăng ca OT) cho{' '}
-            <strong style={{ color: '#1e40af' }}>Tuần sau trở đi</strong>.
+            Lịch làm việc (T2–T7, nghỉ CN) được hệ thống{' '}
+            <strong style={{ color: '#1e40af' }}>tự động phân công xuyên suốt theo thời hạn Hợp đồng</strong>. Chỉ cần điều chỉnh khi đổi ca đột xuất hoặc xếp thêm tăng ca Chủ Nhật (OT 200%).
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          {!isEditableWeek && (
-            <button
-              type="button"
-              onClick={() => setCurrentMonday(new Date(nextMonday))}
-              style={{
-                padding: '9px 14px',
-                borderRadius: 8,
-                border: '1px solid #bfdbfe',
-                background: '#eff6ff',
-                color: '#1d4ed8',
-                fontSize: 13,
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-              }}
-            >
-              <CalendarCheck2 size={15} />
-              <span>Chuyển sang Tuần sau để xếp ca →</span>
-            </button>
-          )}
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleSyncFromContracts}
+            disabled={syncingContracts}
+            style={{
+              padding: '9px 14px',
+              borderRadius: 8,
+              border: '1px solid #86efac',
+              background: '#f0fdf4',
+              color: '#15803d',
+              fontSize: 13,
+              fontWeight: 700,
+              cursor: syncingContracts ? 'wait' : 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <RefreshCw size={15} />
+            <span>{syncingContracts ? 'Đang đồng bộ...' : 'Đồng bộ lịch từ Hợp đồng'}</span>
+          </button>
           <Button onClick={handleOpenBulkModal} style={{ background: '#184a8c', color: '#ffffff' }}>
             <Sparkles size={15} />
-            <span>Phân ca nhanh tuần tới</span>
+            <span>Điều chỉnh ca theo khoảng ngày</span>
           </Button>
         </div>
       </div>
@@ -574,9 +594,9 @@ export default function ShiftScheduling() {
                 alignItems: 'center',
                 gap: 5,
               }}
-              title="Không được xếp ca ngay ngày hôm nay hoặc tuần hiện tại. Hãy bấm 'Tuần sau (Xếp ca)'."
+              title="Tuần trong quá khứ đã chốt dữ liệu lịch sử chấm công."
             >
-              <Lock size={12} /> Đã chốt lịch (Chỉ xem)
+              <Lock size={12} /> Lịch sử tuần đã qua
             </span>
           )}
         </div>
@@ -800,7 +820,7 @@ export default function ShiftScheduling() {
                     const dateStr = formatDate(d);
                     const isToday = dateStr === formatDate(new Date());
                     const isSunday = d.getDay() === 0;
-                    const isLockedCell = dateStr < nextMondayStr;
+                    const isLockedCell = dateStr < todayStr;
                     const cellShifts = scheduleListMap.get(`${emp.id}_${dateStr}`) || [];
 
                     return (
@@ -809,10 +829,12 @@ export default function ShiftScheduling() {
                         onClick={() => !isLockedCell && handleOpenCell(emp, d)}
                         title={
                           isLockedCell
-                            ? 'Lịch đã khóa (Chỉ được xếp ca hoặc thêm ca cuối tuần cho Tuần sau trở đi)'
+                            ? 'Lịch ngày đã qua (Đã chốt dữ liệu lịch sử)'
                             : isSunday
                             ? 'Bấm để xếp thêm ca làm việc Chủ Nhật (tự động tính Tăng ca OT)'
-                            : 'Bấm để phân ca / điều chỉnh ca làm việc'
+                            : cellShifts[0]?.note?.includes('[Tự động từ HĐ')
+                            ? `${cellShifts[0].note} — Bấm để điều chỉnh ngoại lệ`
+                            : 'Bấm để điều chỉnh ca làm việc'
                         }
                         style={{
                           padding: 6,
@@ -962,8 +984,8 @@ export default function ShiftScheduling() {
           selectedCell?.isSunday
             ? 'Xếp Ca Làm Thêm Chủ Nhật (Tính Tăng Ca OT)'
             : selectedCell?.existing
-            ? 'Điều Chỉnh Ca Làm Việc Tuần Tới'
-            : 'Gán Ca Làm Việc Tuần Tới'
+            ? 'Điều Chỉnh Ca Làm Việc'
+            : 'Gán Ca Làm Việc'
         }
       >
         {selectedCell && (
@@ -1075,11 +1097,11 @@ export default function ShiftScheduling() {
         )}
       </Modal>
 
-      {/* Modal Phân ca nhanh hàng loạt cho tuần kế tiếp */}
+      {/* Modal Điều chỉnh ca theo khoảng ngày */}
       <Modal
         open={bulkModalOpen}
         onClose={() => setBulkModalOpen(false)}
-        title="Phân Ca Hàng Loạt Cho Tuần Kế Tiếp (Thứ 2 - Thứ 7)"
+        title="Điều Chỉnh Ca Làm Việc Theo Khoảng Ngày (Thứ 2 - Thứ 7)"
       >
         <form onSubmit={handleSaveBulk} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div
@@ -1092,7 +1114,7 @@ export default function ShiftScheduling() {
               color: '#1e40af',
             }}
           >
-            📌 Lịch phân ca hàng loạt chỉ áp dụng từ <strong>Tuần sau ({formatVNFullDate(nextMondayStr)} trở đi)</strong> và mặc định bỏ qua Chủ Nhật. Nếu cần điều động nhân sự trực Chủ Nhật (tính OT), hãy bấm trực tiếp vào ô Chủ Nhật của nhân viên đó.
+            📌 Ca chuẩn đã được hệ thống <strong>tự động tạo theo Hợp đồng lao động</strong>. Dùng form này khi cần đổi ca hàng loạt trong một khoảng ngày (từ {formatVNFullDate(todayStr)} trở đi, bỏ qua Chủ Nhật).
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
@@ -1102,7 +1124,7 @@ export default function ShiftScheduling() {
               </label>
               <input
                 type="date"
-                min={nextMondayStr}
+                min={todayStr}
                 value={bulkStartDate}
                 onChange={(e) => setBulkStartDate(e.target.value)}
                 required
@@ -1115,7 +1137,7 @@ export default function ShiftScheduling() {
               </label>
               <input
                 type="date"
-                min={bulkStartDate || nextMondayStr}
+                min={bulkStartDate || todayStr}
                 value={bulkEndDate}
                 onChange={(e) => setBulkEndDate(e.target.value)}
                 required
@@ -1219,7 +1241,7 @@ export default function ShiftScheduling() {
               Hủy
             </Button>
             <Button type="submit" disabled={savingBulk}>
-              {savingBulk ? 'Đang phân ca...' : 'Áp dụng cho tuần tới'}
+              {savingBulk ? 'Đang cập nhật...' : 'Áp dụng khoảng ngày'}
             </Button>
           </div>
         </form>

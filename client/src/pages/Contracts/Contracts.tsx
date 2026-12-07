@@ -27,8 +27,9 @@ import {
   getNextContractCode,
 } from '../../services/contractApi';
 import { getEmployees, getDepartments } from '../../services/employeeApi';
+import { getShifts } from '../../services/attendanceApi';
 import { useAuthStore } from '../../store/authStore';
-import { Employee, Department } from '../../types';
+import { Employee, Department, Shift } from '../../types';
 import Button from '../../components/Button/Button';
 import { formatVND, formatDisplayDate } from '../../utils/formatters';
 import ContractFormModal from './ContractFormModal';
@@ -61,6 +62,7 @@ const emptyForm = {
   standardWorkDays: '26',
   annualLeaveDays: '12',
   salaryPercentage: '100',
+  shiftId: '',
   position: '',
   workLocation: 'Trụ sở chính VisionHR',
   note: '',
@@ -78,6 +80,7 @@ export default function Contracts() {
   const [stats, setStats] = useState<ContractStats | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [shifts, setShifts] = useState<Shift[]>([]);
   const [loading, setLoading] = useState(false);
 
   // Bộ lọc
@@ -104,13 +107,19 @@ export default function Contracts() {
     newEffectiveDate: '',
     newExpireDate: '',
     newBaseSalary: '',
+    shiftId: '',
     note: '',
   });
+
+  const getDefaultShiftId = (shiftList: Shift[]) => {
+    const hc = shiftList.find((s) => (s.name || '').toLowerCase().includes('hành chính'));
+    return hc ? String(hc.id) : shiftList[0] ? String(shiftList[0].id) : '';
+  };
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [contractList, contractStats, empList, deptList] = await Promise.all([
+      const [contractList, contractStats, empList, deptList, shiftList] = await Promise.all([
         getContracts({
           search: searchTerm || undefined,
           departmentId: !isEmployeeRole && selectedDept ? selectedDept : undefined,
@@ -120,11 +129,13 @@ export default function Contracts() {
         !isEmployeeRole ? getContractStats() : Promise.resolve(null),
         isHRorAdmin ? getEmployees() : Promise.resolve([]),
         isHRorAdmin ? getDepartments() : Promise.resolve([]),
+        isHRorAdmin ? getShifts() : Promise.resolve([]),
       ]);
       setContracts(contractList);
       setStats(contractStats);
       setEmployees(empList);
       setDepartments(deptList);
+      setShifts(shiftList);
     } catch (err) {
       console.error('Error loading contracts:', err);
     } finally {
@@ -142,6 +153,10 @@ export default function Contracts() {
   };
 
   const handleOpenCreateModal = async () => {
+    const defShift = getDefaultShiftId(shifts);
+    const nextYear = new Date();
+    nextYear.setFullYear(nextYear.getFullYear() + 1);
+    const defaultExpire = nextYear.toISOString().split('T')[0];
     try {
       const { nextCode } = await getNextContractCode('xac_dinh_thoi_han');
       setFormData({
@@ -149,11 +164,13 @@ export default function Contracts() {
         contractCode: nextCode,
         signDate: new Date().toISOString().split('T')[0],
         effectiveDate: new Date().toISOString().split('T')[0],
+        expireDate: defaultExpire,
+        shiftId: defShift,
       });
       setFormError('');
       setCreateModalOpen(true);
     } catch {
-      setFormData(emptyForm);
+      setFormData({ ...emptyForm, expireDate: defaultExpire, shiftId: defShift });
       setCreateModalOpen(true);
     }
   };
@@ -172,6 +189,7 @@ export default function Contracts() {
     let newExpire = '';
     let newLeave = '12';
     let newSalaryPct = '100';
+    let newInsurance = formData.insuranceSalary === '0' ? '5000000' : formData.insuranceSalary;
 
     if (type === 'thu_viec') {
       const d = new Date(today);
@@ -189,6 +207,13 @@ export default function Contracts() {
       newExpire = '';
       newLeave = '12';
       newSalaryPct = '100';
+    } else if (type === 'thoi_vu') {
+      const d = new Date(today);
+      d.setMonth(d.getMonth() + 3);
+      newExpire = d.toISOString().split('T')[0];
+      newLeave = '0';
+      newSalaryPct = '100';
+      newInsurance = '0';
     }
 
     try {
@@ -200,6 +225,7 @@ export default function Contracts() {
         expireDate: newExpire,
         annualLeaveDays: newLeave,
         salaryPercentage: newSalaryPct,
+        insuranceSalary: newInsurance,
       }));
     } catch {
       setFormData((prev) => ({
@@ -208,6 +234,7 @@ export default function Contracts() {
         expireDate: newExpire,
         annualLeaveDays: newLeave,
         salaryPercentage: newSalaryPct,
+        insuranceSalary: newInsurance,
       }));
     }
   };
@@ -222,7 +249,7 @@ export default function Contracts() {
 
     setSaving(true);
     try {
-      await createContract({
+      const res = await createContract({
         contractCode: formData.contractCode,
         employeeId: Number(formData.employeeId),
         contractType: formData.contractType,
@@ -234,12 +261,14 @@ export default function Contracts() {
         standardWorkDays: Number(formData.standardWorkDays) || 26,
         annualLeaveDays: Number(formData.annualLeaveDays) || 12,
         salaryPercentage: Number(formData.salaryPercentage) || 100,
+        shiftId: formData.shiftId ? Number(formData.shiftId) : null,
         position: formData.position,
         workLocation: formData.workLocation,
         note: formData.note,
         status: formData.status,
       });
       setCreateModalOpen(false);
+      alert(res.message);
       loadData();
     } catch (err: any) {
       setFormError(err?.response?.data?.message || 'Có lỗi xảy ra khi lưu hợp đồng.');
@@ -268,6 +297,8 @@ export default function Contracts() {
       ? 'Đánh giá thử việc đạt yêu cầu -> Xét duyệt lên nhân viên chính thức, ký HĐ xác định thời hạn 01 năm.'
       : 'Thành tích tốt, hoàn thành xuất sắc nhiệm vụ -> Ký gia hạn hợp đồng thêm 01 năm.';
 
+    const defShift = c.shiftId ? String(c.shiftId) : getDefaultShiftId(shifts);
+
     try {
       const { nextCode } = await getNextContractCode('xac_dinh_thoi_han');
       setRenewForm({
@@ -276,6 +307,7 @@ export default function Contracts() {
         newEffectiveDate: nextEffective,
         newExpireDate: nextExpireDate.toISOString().split('T')[0],
         newBaseSalary: nextSalary,
+        shiftId: defShift,
         note: defaultNote,
       });
     } catch {
@@ -285,6 +317,7 @@ export default function Contracts() {
         newEffectiveDate: nextEffective,
         newExpireDate: nextExpireDate.toISOString().split('T')[0],
         newBaseSalary: nextSalary,
+        shiftId: defShift,
         note: defaultNote,
       });
     }
@@ -296,15 +329,17 @@ export default function Contracts() {
     if (!selectedContract) return;
     setSaving(true);
     try {
-      await renewContract(selectedContract.id, {
+      const res = await renewContract(selectedContract.id, {
         newContractCode: renewForm.newContractCode || undefined,
         newContractType: renewForm.newContractType,
         newEffectiveDate: renewForm.newEffectiveDate,
         newExpireDate: renewForm.newExpireDate,
         newBaseSalary: Number(renewForm.newBaseSalary),
+        shiftId: renewForm.shiftId ? Number(renewForm.shiftId) : undefined,
         note: renewForm.note,
       });
       setRenewModalOpen(false);
+      alert(res.message);
       loadData();
     } catch (err: any) {
       alert(err?.response?.data?.message || 'Lỗi khi gia hạn hợp đồng.');
@@ -622,10 +657,11 @@ export default function Contracts() {
           boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
         }}
       >
-        <div style={{ overflowX: 'auto', overflowY: 'auto', maxHeight: 'calc(100vh - 330px)', minHeight: 260 }}>
+        <div style={{ overflowX: 'auto', overflowY: 'auto', maxHeight: 'calc(100vh - 210px)', minHeight: 420 }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
             <thead style={{ position: 'sticky', top: 0, zIndex: 10, background: '#f9fafb' }}>
               <tr style={{ background: '#f9fafb', borderBottom: '2px solid #e5e7eb', color: '#4b5563', fontWeight: 600, boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}>
+                <th style={{ padding: '12px 12px', textAlign: 'center', width: 52, background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>STT</th>
                 <th style={{ padding: '12px 16px', background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>Số Hợp Đồng</th>
                 <th style={{ padding: '12px 16px', background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>Nhân Viên</th>
                 <th style={{ padding: '12px 16px', background: '#f9fafb', position: 'sticky', top: 0, zIndex: 10 }}>Loại Hợp Đồng</th>
@@ -639,12 +675,12 @@ export default function Contracts() {
             <tbody>
               {contracts.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>
+                  <td colSpan={9} style={{ padding: 48, textAlign: 'center', color: '#9ca3af' }}>
                     Chưa có hợp đồng nào phù hợp.
                   </td>
                 </tr>
               ) : (
-                contracts.map((c) => {
+                contracts.map((c, idx) => {
                   const typeMeta = CONTRACT_TYPE_MAP[c.contractType] || {
                     label: c.contractType,
                     bg: '#f3f4f6',
@@ -656,7 +692,9 @@ export default function Contracts() {
                     bg: '#f3f4f6',
                     color: '#374151',
                   };
-                  const isExpiring = c.daysRemaining !== null && c.daysRemaining !== undefined && c.daysRemaining >= 0 && c.daysRemaining <= 30 && c.status !== 'da_cham_dut';
+                  const isTerminated = c.status === 'da_cham_dut';
+                  const isExpired = !isTerminated && (c.status === 'het_han' || (c.daysRemaining !== null && c.daysRemaining !== undefined && c.daysRemaining < 0));
+                  const isExpiring = !isTerminated && !isExpired && c.daysRemaining !== null && c.daysRemaining !== undefined && c.daysRemaining >= 0 && c.daysRemaining <= 30;
 
                   return (
                     <tr
@@ -670,6 +708,11 @@ export default function Contracts() {
                       onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                       title="Nhấn vào dòng để xem chi tiết & in hợp đồng"
                     >
+                      {/* STT */}
+                      <td style={{ padding: '14px 12px', textAlign: 'center', fontWeight: 600, color: '#6b7280' }}>
+                        {idx + 1}
+                      </td>
+
                       {/* Số HĐ */}
                       <td style={{ padding: '14px 16px' }}>
                         <span style={{ fontWeight: 700, color: '#2563eb', fontFamily: 'monospace', fontSize: 13 }}>
@@ -731,6 +774,24 @@ export default function Contracts() {
                             <Clock size={11} /> Còn {c.daysRemaining} ngày
                           </div>
                         )}
+                        {isExpired && c.daysRemaining !== null && c.daysRemaining !== undefined && (
+                          <div
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              color: '#b91c1c',
+                              background: '#fee2e2',
+                              padding: '2px 6px',
+                              borderRadius: 4,
+                              marginTop: 4,
+                            }}
+                          >
+                            <AlertTriangle size={11} /> Quá hạn {Math.abs(c.daysRemaining)} ngày
+                          </div>
+                        )}
                       </td>
 
                       {/* Lương */}
@@ -761,6 +822,11 @@ export default function Contracts() {
                         <div style={{ fontSize: 11, color: '#6b7280', marginTop: 4 }}>
                           {c.annualLeaveDays} ngày phép/năm
                         </div>
+                        {c.shiftName && (
+                          <div style={{ fontSize: 10.5, color: '#047857', fontWeight: 700, marginTop: 3 }}>
+                            🕒 {c.shiftName.replace(/\s*\([^)]*\)\s*/g, '').trim()}
+                          </div>
+                        )}
                       </td>
 
                       {/* Trạng thái */}
@@ -772,12 +838,12 @@ export default function Contracts() {
                             borderRadius: 20,
                             fontSize: 11,
                             fontWeight: 700,
-                            background: isExpiring ? '#fef3c7' : statusMeta.bg,
-                            color: isExpiring ? '#92400e' : statusMeta.color,
-                            border: isExpiring ? '1px solid #fde68a' : 'none',
+                            background: isExpired ? '#fee2e2' : isExpiring ? '#fef3c7' : statusMeta.bg,
+                            color: isExpired ? '#991b1b' : isExpiring ? '#92400e' : statusMeta.color,
+                            border: isExpired ? '1px solid #fecaca' : isExpiring ? '1px solid #fde68a' : 'none',
                           }}
                         >
-                          {isExpiring ? 'Sắp hết hạn' : statusMeta.label}
+                          {isExpired ? 'Đã hết hạn' : isExpiring ? 'Sắp hết hạn' : statusMeta.label}
                         </span>
                       </td>
 
@@ -888,6 +954,7 @@ export default function Contracts() {
         formData={formData}
         setFormData={setFormData}
         employees={employees}
+        shifts={shifts}
         saving={saving}
         formError={formError}
         onEmployeeSelect={handleEmployeeSelect}
@@ -902,6 +969,7 @@ export default function Contracts() {
         contract={selectedContract}
         renewForm={renewForm}
         setRenewForm={setRenewForm}
+        shifts={shifts}
         saving={saving}
       />
 

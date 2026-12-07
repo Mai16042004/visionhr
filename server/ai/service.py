@@ -35,7 +35,11 @@ try:
 except Exception as e:
     USE_INSIGHTFACE = False
     print(f"[VisionHR] [WARN] InsightFace not available ({e}), falling back to OpenCV Haar+Histogram")
-    _face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    _face_cascade = (
+        cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+        if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "data")
+        else None
+    )
 
 # ─── FastAPI setup ────────────────────────────────────────────────────────────
 app = FastAPI(title="VisionHR AI Service", version="3.0.0")
@@ -59,6 +63,11 @@ class MatchPayload(BaseModel):
     croppedFace: str
     candidates: Optional[List[Dict[str, Any]]] = None
     embedding: Optional[List[float]] = None
+    secondCroppedFace: Optional[str] = None
+    secondEmbedding: Optional[List[float]] = None
+    mode: Optional[str] = None
+    threshold: Optional[float] = None
+    margin: Optional[float] = None
 
 class CheckDuplicatePayload(BaseModel):
     imageBase64: str
@@ -94,6 +103,32 @@ def extract_faces(img: np.ndarray):
             resized = cv2.resize(img, (int(w * scale), int(h * scale)))
             faces = _app.get(resized)
     return faces
+
+
+def filter_valid_faces(faces, img_shape):
+    """Lọc bỏ nhiễu quá nhỏ, giữ lại các khuôn mặt thực sự xuất hiện trong khung hình."""
+    if not faces:
+        return []
+    h, w = img_shape[:2]
+    min_w = max(24.0, w * 0.045)
+    min_h = max(24.0, h * 0.045)
+    valid = []
+    for f in faces:
+        score = float(getattr(f, "det_score", 1.0))
+        bw = float(f.bbox[2] - f.bbox[0])
+        bh = float(f.bbox[3] - f.bbox[1])
+        if score >= 0.45 and bw >= min_w and bh >= min_h:
+            valid.append(f)
+    return valid if valid else faces
+
+
+def _opencv_detect_faces(img: np.ndarray):
+    """Phát hiện tất cả khuôn mặt trong chế độ dự phòng OpenCV."""
+    if img is None or _face_cascade is None:
+        return []
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    faces = _face_cascade.detectMultiScale(gray, 1.08, 4, minSize=(45, 45))
+    return list(faces) if len(faces) > 0 else []
 
 def enhance_low_light(img: np.ndarray) -> np.ndarray:
     """Tăng cường ánh sáng thông minh (Gamma thích ứng + CLAHE) cho phòng tối và giảm lóa kính cận."""
@@ -223,13 +258,22 @@ def detect_face(payload: ImagePayload):
             mean_lum = float(np.mean(gray_check))
             work_img = enhance_low_light(image) if mean_lum < 115.0 else image
 
-            faces = extract_faces(work_img)
+            faces = filter_valid_faces(extract_faces(work_img), work_img.shape)
             if not faces and work_img is image:
-                faces = extract_faces(enhance_low_light(image))
+                faces = filter_valid_faces(extract_faces(enhance_low_light(image)), image.shape)
             if not faces:
-                return {"faceDetected": False, "boundingBox": None, "croppedFace": None,
+                return {"faceDetected": False, "faceCount": 0, "boundingBox": None, "croppedFace": None,
                         "message": "Không phát hiện khuôn mặt. Hãy hướng thẳng mặt vào camera."}
-            face = max(faces, key=lambda f: (f.bbox[2]-f.bbox[0])*(f.bbox[3]-f.bbox[1]))
+            if len(faces) > 1:
+                return {
+                    "faceDetected": False,
+                    "multipleFaces": True,
+                    "faceCount": len(faces),
+                    "boundingBox": None,
+                    "croppedFace": None,
+                    "message": f"Phát hiện {len(faces)} khuôn mặt trong khung hình! Vui lòng chỉ đứng 1 người duy nhất trước camera để tránh nhầm lẫn.",
+                }
+            face = faces[0]
             x1, y1, x2, y2 = [int(v) for v in face.bbox]
             # Thêm padding 25% để giữ đầy đủ ngữ cảnh khuôn mặt cho so khớp nâng cao
             pw, ph = int((x2-x1)*0.25), int((y2-y1)*0.25)
@@ -240,16 +284,37 @@ def detect_face(payload: ImagePayload):
             emb = face.normed_embedding.tolist() if (hasattr(face, "normed_embedding") and face.normed_embedding is not None) else None
             return {
                 "faceDetected": True,
+                "faceCount": 1,
                 "boundingBox": [x1, y1, x2-x1, y2-y1],
                 "croppedFace": encode_image_base64(cropped),
                 "confidence": round(det_score, 2),
                 "embedding": emb,
             }
         else:
+            cv_faces = _opencv_detect_faces(image)
+            if not cv_faces:
+                return {
+                    "faceDetected": False,
+                    "faceCount": 0,
+                    "boundingBox": None,
+                    "croppedFace": None,
+                    "message": "Không phát hiện khuôn mặt. Hãy hướng thẳng mặt vào camera.",
+                }
+            if len(cv_faces) > 1:
+                return {
+                    "faceDetected": False,
+                    "multipleFaces": True,
+                    "faceCount": len(cv_faces),
+                    "boundingBox": None,
+                    "croppedFace": None,
+                    "message": f"Phát hiện {len(cv_faces)} khuôn mặt trong khung hình! Vui lòng chỉ đứng 1 người duy nhất trước camera để tránh nhầm lẫn.",
+                }
+            x, y, w, h = [int(v) for v in cv_faces[0]]
             return {
                 "faceDetected": True,
-                "boundingBox": [0, 0, image.shape[1], image.shape[0]],
-                "croppedFace": encode_image_base64(image),
+                "faceCount": 1,
+                "boundingBox": [x, y, w, h],
+                "croppedFace": encode_image_base64(image[y:y+h, x:x+w]),
                 "confidence": 0.85,
                 "embedding": None,
             }
@@ -324,15 +389,23 @@ def liveness_check(payload: LivenessPayload):
         if image is None:
             return {"isLive": False, "score": 0.0, "message": "Ảnh không hợp lệ"}
 
-        faces = extract_faces(image)
+        faces = filter_valid_faces(extract_faces(image), image.shape)
         if not faces:
             return {
                 "isLive": False,
                 "score": 0.0,
+                "faceCount": 0,
                 "message": "Không phát hiện khuôn mặt trong khung hình. Vui lòng đứng trước camera.",
             }
+        if len(faces) > 1:
+            return {
+                "isLive": False,
+                "score": 0.0,
+                "faceCount": len(faces),
+                "message": f"Phát hiện {len(faces)} khuôn mặt trong khung hình! Vui lòng chỉ đứng 1 người duy nhất trước camera.",
+            }
 
-        face = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+        face = faces[0]
 
         # 0. Kiểm tra khuôn mặt nằm gọn trong khung quét trung tâm và không bị cắt mép
         frame_err = _validate_face_in_frame(image, face.bbox)
@@ -354,9 +427,16 @@ def liveness_check(payload: LivenessPayload):
         if payload.secondImageBase64:
             img2 = decode_base64_image(payload.secondImageBase64)
             if img2 is not None:
-                faces2 = extract_faces(img2)
+                faces2 = filter_valid_faces(extract_faces(img2), img2.shape)
+                if len(faces2) > 1:
+                    return {
+                        "isLive": False,
+                        "score": 0.0,
+                        "faceCount": len(faces2),
+                        "message": f"Phát hiện {len(faces2)} khuôn mặt trong khung hình! Vui lòng chỉ đứng 1 người duy nhất trước camera.",
+                    }
                 if faces2:
-                    face2 = max(faces2, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+                    face2 = faces2[0]
                     x2_1, y2_1, x2_2, y2_2 = [max(0, int(v)) for v in face2.bbox]
                     face2_gray = cv2.cvtColor(img2, cv2.COLOR_BGR2GRAY)[y2_1:y2_2, x2_1:x2_2]
                     if face2_gray.size > 0:
@@ -406,6 +486,15 @@ def check_duplicate_face(payload: CheckDuplicatePayload):
 
         if USE_INSIGHTFACE:
             # ── ArcFace path ─────────────────────────────────────────────────
+            faces = filter_valid_faces(extract_faces(probe_img), probe_img.shape)
+            if len(faces) > 1:
+                return {
+                    "faceDetected": False,
+                    "multipleFaces": True,
+                    "faceCount": len(faces),
+                    "isDuplicate": False,
+                    "message": f"Phát hiện {len(faces)} khuôn mặt trong khung hình! Vui lòng chỉ đứng 1 người duy nhất khi đăng ký.",
+                }
             probe_emb = get_embedding(probe_img)
             if probe_emb is None:
                 return {"faceDetected": False, "isDuplicate": False,
@@ -418,36 +507,10 @@ def check_duplicate_face(payload: CheckDuplicatePayload):
                 if payload.targetEmployeeId and str(cand_id) == str(payload.targetEmployeeId):
                     continue
 
-                # Thử lấy embedding đã lưu trước (nếu có)
-                saved_emb = None
-                raw = cand.get("face_data") or cand.get("du_lieu_khuon_mat")
-                if isinstance(raw, dict):
-                    saved_emb_list = raw.get("embedding")
-                    if saved_emb_list:
-                        saved_emb = np.array(saved_emb_list, dtype=np.float32)
-                elif isinstance(raw, str):
-                    try:
-                        parsed = json.loads(raw)
-                        emb_list = parsed.get("embedding")
-                        if emb_list:
-                            saved_emb = np.array(emb_list, dtype=np.float32)
-                    except Exception:
-                        pass
-
-                if saved_emb is not None:
-                    sim = cosine_similarity(probe_emb, saved_emb)
-                else:
-                    # Fallback: giải mã ảnh và tính embedding real-time
-                    cand_img_str = get_candidate_image_str(cand)
-                    if not cand_img_str:
-                        continue
-                    cand_img = decode_base64_image(cand_img_str)
-                    if cand_img is None:
-                        continue
-                    saved_emb = get_embedding(cand_img)
-                    if saved_emb is None:
-                        continue
-                    sim = cosine_similarity(probe_emb, saved_emb)
+                cand_embs = _extract_saved_embeddings(cand, allow_image_decode=True)
+                if not cand_embs:
+                    continue
+                sim = max(cosine_similarity(probe_emb, se) for se in cand_embs)
 
                 if sim >= DUPLICATE_THRESHOLD:
                     return {
@@ -462,6 +525,15 @@ def check_duplicate_face(payload: CheckDuplicatePayload):
 
         else:
             # ── Fallback OpenCV path ──────────────────────────────────────────
+            cv_faces = _opencv_detect_faces(probe_img)
+            if len(cv_faces) > 1:
+                return {
+                    "faceDetected": False,
+                    "multipleFaces": True,
+                    "faceCount": len(cv_faces),
+                    "isDuplicate": False,
+                    "message": f"Phát hiện {len(cv_faces)} khuôn mặt trong khung hình! Vui lòng chỉ đứng 1 người duy nhất khi đăng ký.",
+                }
             probe_face = _opencv_extract_face(probe_img)
             for cand in candidates:
                 cand_id = cand.get("id") or cand.get("ma_nhan_vien")
@@ -489,6 +561,81 @@ def check_duplicate_face(payload: CheckDuplicatePayload):
     except Exception as e:
         return {"isDuplicate": False, "error": str(e)}
 
+def _normalize_emb(arr) -> Optional[np.ndarray]:
+    if not arr:
+        return None
+    vec = np.array(arr, dtype=np.float32)
+    norm = float(np.linalg.norm(vec))
+    return (vec / norm) if norm > 0 else None
+
+
+def _extract_saved_embeddings(cand: dict, allow_image_decode: bool = True, include_enhanced: bool = False) -> List[np.ndarray]:
+    embs: List[np.ndarray] = []
+    raw = cand.get("face_data") or cand.get("du_lieu_khuon_mat")
+    parsed = None
+    if isinstance(raw, dict):
+        parsed = raw
+    elif isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            parsed = None
+
+    if isinstance(parsed, dict):
+        if parsed.get("embedding"):
+            normed = _normalize_emb(parsed["embedding"])
+            if normed is not None:
+                embs.append(normed)
+        if isinstance(parsed.get("embeddings"), list):
+            for item in parsed["embeddings"]:
+                normed = _normalize_emb(item)
+                if normed is not None:
+                    embs.append(normed)
+
+    if allow_image_decode and (not embs or include_enhanced):
+        cand_img_str = get_candidate_image_str(cand)
+        if cand_img_str:
+            cand_img = decode_base64_image(cand_img_str)
+            if cand_img is not None:
+                if not embs:
+                    c_raw = get_embedding(cand_img, try_enhance=False)
+                    if c_raw is not None:
+                        embs.append(c_raw)
+                if include_enhanced:
+                    c_enh = get_embedding(enhance_low_light(cand_img), try_enhance=False)
+                    if c_enh is not None:
+                        embs.append(c_enh)
+    return embs
+
+
+def _rank_candidates(probe_embs: List[np.ndarray], candidates: List[Dict[str, Any]], include_enhanced: bool = False):
+    scored = []
+    for cand in candidates:
+        cand_embs = _extract_saved_embeddings(cand, allow_image_decode=True, include_enhanced=include_enhanced)
+        if not cand_embs:
+            continue
+        sim = max(cosine_similarity(pe, ce) for pe in probe_embs for ce in cand_embs)
+        scored.append((sim, cand))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return scored
+
+
+def _extract_probe_embeddings(img: Optional[np.ndarray], raw_emb: Optional[List[float]], with_enhance: bool = False) -> List[np.ndarray]:
+    embs: List[np.ndarray] = []
+    normed = _normalize_emb(raw_emb)
+    if normed is not None:
+        embs.append(normed)
+    elif img is not None:
+        fast_emb = get_embedding(img, try_enhance=False)
+        if fast_emb is not None:
+            embs.append(fast_emb)
+    if with_enhance and img is not None:
+        enh_emb = get_embedding(enhance_low_light(img), try_enhance=False)
+        if enh_emb is not None:
+            embs.append(enh_emb)
+    return embs
+
+
 @app.post("/match-face")
 def match_face(payload: MatchPayload):
     try:
@@ -500,95 +647,116 @@ def match_face(payload: MatchPayload):
         if probe_img is None and not payload.embedding:
             return {"employeeId": None, "employeeName": None, "confidence": 0.0}
 
+        is_one_to_many = (str(payload.mode or "").upper() == "1:N") or (len(candidates) > 1)
+
         if USE_INSIGHTFACE:
-            # ── ArcFace Fast-Path + Fallback bù sáng Gamma/CLAHE cho phòng tối & đeo kính ──
-            MATCH_THRESHOLD = 0.40 if len(candidates) == 1 else 0.42
+            # 1:1 mặc định 0.40; 1:N siết chặt mặc định 0.55 kèm kiểm tra chênh lệch Top-1/Top-2 >= 0.08
+            default_threshold = 0.55 if is_one_to_many else 0.40
+            match_threshold = float(payload.threshold) if payload.threshold is not None else default_threshold
+            margin_required = float(payload.margin) if payload.margin is not None else (0.08 if is_one_to_many else 0.0)
 
-            # Tầng 1 (Fast-Path < 1ms): So khớp trực tiếp bằng vector đã trích xuất sẵn nếu đủ sáng
-            fast_probe_emb = np.array(payload.embedding, dtype=np.float32) if payload.embedding else None
-            if fast_probe_emb is None and probe_img is not None:
-                fast_probe_emb = get_embedding(probe_img, try_enhance=False)
+            probe_embs = _extract_probe_embeddings(probe_img, payload.embedding, with_enhance=False)
+            scored = _rank_candidates(probe_embs, candidates, include_enhanced=False) if probe_embs else []
 
-            best_match = None
-            best_score = -1.0
+            # Tầng 2 (Fallback bù sáng Gamma/CLAHE nếu tầng 1 chưa đạt ngưỡng)
+            if (not scored or scored[0][0] < match_threshold) and probe_img is not None:
+                probe_embs = _extract_probe_embeddings(probe_img, payload.embedding, with_enhance=True)
+                if probe_embs:
+                    scored = _rank_candidates(probe_embs, candidates, include_enhanced=(not is_one_to_many))
 
-            if fast_probe_emb is not None:
-                for cand in candidates:
-                    saved_emb = None
-                    raw = cand.get("face_data") or cand.get("du_lieu_khuon_mat")
-                    if isinstance(raw, dict) and raw.get("embedding"):
-                        saved_emb = np.array(raw["embedding"], dtype=np.float32)
-                    elif isinstance(raw, str):
-                        try:
-                            parsed = json.loads(raw)
-                            if parsed.get("embedding"):
-                                saved_emb = np.array(parsed["embedding"], dtype=np.float32)
-                        except Exception:
-                            pass
-                    if saved_emb is not None:
-                        sim = cosine_similarity(fast_probe_emb, saved_emb)
-                        if sim > best_score:
-                            best_score = sim
-                            best_match = cand
-
-            # Nếu Fast-Path đã vượt ngưỡng tin cậy thì trả kết quả tức thì (0 lần chạy lại mạng nơ-ron)
-            if best_match and best_score >= MATCH_THRESHOLD:
+            if not scored:
                 return {
-                    "employeeId": best_match.get("id") or best_match.get("ma_nhan_vien"),
-                    "employeeName": best_match.get("name") or best_match.get("ho_ten"),
-                    "confidence": round(best_score, 3),
+                    "employeeId": None,
+                    "employeeName": None,
+                    "confidence": 0.0,
+                    "reason": "no_valid_embedding",
+                    "message": "Không trích xuất được đặc trưng khuôn mặt hợp lệ.",
                 }
 
-            # Tầng 2 (Fallback thông minh khi phòng tối / lóa kính cận hoặc ảnh cũ chưa có sẵn embedding)
-            probe_embs = [fast_probe_emb] if fast_probe_emb is not None else []
-            if probe_img is not None:
-                enh_p = get_embedding(enhance_low_light(probe_img), try_enhance=False)
-                if enh_p is not None:
-                    probe_embs.append(enh_p)
+            best_score, best_match = scored[0]
+            best_id = best_match.get("id") or best_match.get("ma_nhan_vien")
+            best_name = best_match.get("name") or best_match.get("ho_ten")
+            second_score = scored[1][0] if len(scored) >= 2 else None
 
-            if not probe_embs:
-                return {"employeeId": None, "employeeName": None, "confidence": 0.0}
-
-            for cand in candidates:
-                cand_embs = []
-                raw = cand.get("face_data") or cand.get("du_lieu_khuon_mat")
-                if isinstance(raw, dict) and raw.get("embedding"):
-                    cand_embs.append(np.array(raw["embedding"], dtype=np.float32))
-                elif isinstance(raw, str):
-                    try:
-                        parsed = json.loads(raw)
-                        if parsed.get("embedding"):
-                            cand_embs.append(np.array(parsed["embedding"], dtype=np.float32))
-                    except Exception:
-                        pass
-
-                cand_img_str = get_candidate_image_str(cand)
-                if cand_img_str and (not cand_embs or len(candidates) == 1):
-                    cand_img = decode_base64_image(cand_img_str)
-                    if cand_img is not None:
-                        if not cand_embs:
-                            c_raw = get_embedding(cand_img, try_enhance=False)
-                            if c_raw is not None:
-                                cand_embs.append(c_raw)
-                        c_enh = get_embedding(enhance_low_light(cand_img), try_enhance=False)
-                        if c_enh is not None:
-                            cand_embs.append(c_enh)
-
-                if not cand_embs:
-                    continue
-
-                sim = max(cosine_similarity(pe, ce) for pe in probe_embs for ce in cand_embs)
-                if sim > best_score:
-                    best_score = sim
-                    best_match = cand
-
-            if best_match and best_score >= MATCH_THRESHOLD:
+            if best_score < match_threshold:
                 return {
-                    "employeeId": best_match.get("id") or best_match.get("ma_nhan_vien"),
-                    "employeeName": best_match.get("name") or best_match.get("ho_ten"),
-                    "confidence": round(best_score, 3),
+                    "employeeId": None,
+                    "employeeName": None,
+                    "confidence": round(max(0.0, best_score), 3),
+                    "reason": "below_threshold",
+                    "message": (
+                        f"Chưa khớp đủ độ tin cậy 1:N ({max(0.0, best_score) * 100:.1f}% < {match_threshold * 100:.0f}%). "
+                        "Vui lòng đứng thẳng chính diện, đủ sáng hoặc nhập Mã NV xác minh 1:1."
+                    ) if is_one_to_many else None,
                 }
-            return {"employeeId": None, "employeeName": None, "confidence": 0.0}
+
+            # Luật cách biệt Top-1 vs Top-2 cho chế độ 1:N để tránh nhận nhầm khi 2 người mặt giống nhau
+            if is_one_to_many and second_score is not None and (best_score - second_score) < margin_required:
+                return {
+                    "employeeId": None,
+                    "employeeName": None,
+                    "confidence": round(best_score, 3),
+                    "secondConfidence": round(second_score, 3),
+                    "ambiguous": True,
+                    "reason": "ambiguous_top2",
+                    "message": (
+                        f"Phát hiện 2 hồ sơ có độ tương đồng sát nhau ({best_score * 100:.1f}% và {second_score * 100:.1f}%). "
+                        "Để tránh chấm nhầm người, vui lòng quét lại chính diện hoặc chọn Mã NV để xác minh 1:1!"
+                    ),
+                }
+
+            # Đồng thuận 2 khung hình liên tiếp cho chế độ 1:N
+            final_conf = best_score
+            if is_one_to_many and (payload.secondEmbedding or payload.secondCroppedFace):
+                second_img = decode_base64_image(payload.secondCroppedFace) if payload.secondCroppedFace else None
+                probe2_embs = _extract_probe_embeddings(second_img, payload.secondEmbedding, with_enhance=False)
+                scored2 = _rank_candidates(probe2_embs, candidates, include_enhanced=False) if probe2_embs else []
+                if (not scored2 or scored2[0][0] < match_threshold) and second_img is not None:
+                    probe2_embs = _extract_probe_embeddings(second_img, payload.secondEmbedding, with_enhance=True)
+                    if probe2_embs:
+                        scored2 = _rank_candidates(probe2_embs, candidates, include_enhanced=False)
+
+                if not scored2:
+                    return {
+                        "employeeId": None,
+                        "employeeName": None,
+                        "confidence": round(best_score, 3),
+                        "reason": "frame_mismatch",
+                        "message": "Không nhận diện ổn định ở khung hình thứ 2. Vui lòng giữ thẳng mặt trước camera!",
+                    }
+
+                top2_score, top2_match = scored2[0]
+                top2_id = top2_match.get("id") or top2_match.get("ma_nhan_vien")
+                if str(top2_id) != str(best_id) or top2_score < match_threshold:
+                    return {
+                        "employeeId": None,
+                        "employeeName": None,
+                        "confidence": round(best_score, 3),
+                        "reason": "frame_mismatch",
+                        "message": "Kết quả nhận diện giữa 2 khung hình liên tiếp chưa đồng nhất. Vui lòng giữ thẳng mặt ổn định!",
+                    }
+                if len(scored2) >= 2 and (top2_score - scored2[1][0]) < margin_required:
+                    return {
+                        "employeeId": None,
+                        "employeeName": None,
+                        "confidence": round(top2_score, 3),
+                        "secondConfidence": round(scored2[1][0], 3),
+                        "ambiguous": True,
+                        "reason": "ambiguous_top2",
+                        "message": (
+                            f"Khung hình thứ 2 có 2 hồ sơ sát điểm ({top2_score * 100:.1f}% và {scored2[1][0] * 100:.1f}%). "
+                            "Vui lòng quét lại chính diện hoặc xác minh theo Mã NV!"
+                        ),
+                    }
+                final_conf = min(best_score, top2_score)
+
+            return {
+                "employeeId": best_id,
+                "employeeName": best_name,
+                "confidence": round(final_conf, 3),
+                "secondConfidence": round(second_score, 3) if second_score is not None else 0.0,
+                "mode": "1:N" if is_one_to_many else "1:1",
+            }
 
         else:
             # ── Fallback OpenCV path ──────────────────────────────────────────

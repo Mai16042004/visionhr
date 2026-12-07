@@ -256,6 +256,118 @@ const Schedule = {
     return result.insertId || result.affectedRows;
   },
 
+  // Tìm ca mặc định (ưu tiên Ca được chỉ định, tiếp theo là Ca Hành chính)
+  async resolveDefaultShift(shiftId = null) {
+    if (shiftId) {
+      const [rows] = await pool.query(
+        'SELECT ma_ca AS id, ten_ca AS name, gio_bat_dau AS startTime, gio_ket_thuc AS endTime FROM ca_lam_viec WHERE ma_ca = ? LIMIT 1',
+        [Number(shiftId)]
+      );
+      if (rows[0]) return rows[0];
+    }
+    const [hcRows] = await pool.query(
+      "SELECT ma_ca AS id, ten_ca AS name, gio_bat_dau AS startTime, gio_ket_thuc AS endTime FROM ca_lam_viec WHERE LOWER(ten_ca) LIKE '%hành chính%' ORDER BY ma_ca ASC LIMIT 1"
+    );
+    if (hcRows[0]) return hcRows[0];
+    const [anyRows] = await pool.query(
+      'SELECT ma_ca AS id, ten_ca AS name, gio_bat_dau AS startTime, gio_ket_thuc AS endTime FROM ca_lam_viec ORDER BY ma_ca ASC LIMIT 1'
+    );
+    return anyRows[0] || null;
+  },
+
+  // Tự động phân công ca làm việc (Thứ 2 - Thứ 7) xuyên suốt thời hạn hợp đồng
+  async assignForContract({ employeeId, shiftId = null, startDate, endDate = null, contractCode = '', assignedBy = null }) {
+    if (!employeeId || !startDate) return { scheduledDays: 0, shift: null, effectiveEndDate: startDate };
+    const shift = await this.resolveDefaultShift(shiftId);
+    if (!shift) return { scheduledDays: 0, shift: null, effectiveEndDate: startDate };
+
+    const cleanStart = String(startDate).slice(0, 10);
+    const [sy, sm, sd] = cleanStart.split('-').map(Number);
+    const start = new Date(sy, sm - 1, sd, 12, 0, 0);
+
+    let end;
+    if (endDate) {
+      const cleanEnd = String(endDate).slice(0, 10);
+      const [ey, em, ed] = cleanEnd.split('-').map(Number);
+      end = new Date(ey, em - 1, ed, 12, 0, 0);
+    } else {
+      // Hợp đồng không xác định thời hạn: tự động tạo trước 12 tháng
+      end = new Date(start);
+      end.setFullYear(end.getFullYear() + 1);
+      end.setDate(end.getDate() - 1);
+    }
+
+    // Giới hạn tối đa 730 ngày lịch (~2 năm) mỗi lần đồng bộ để tối ưu hiệu năng
+    const maxEnd = new Date(start);
+    maxEnd.setDate(maxEnd.getDate() + 730);
+    if (end > maxEnd) end = maxEnd;
+    if (end < start) return { scheduledDays: 0, shift, effectiveEndDate: cleanStart };
+
+    const dates = [];
+    for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+      if (d.getDay() === 0) continue; // Nghỉ Chủ Nhật cố định
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      dates.push(`${y}-${m}-${day}`);
+    }
+
+    if (dates.length === 0) {
+      return { scheduledDays: 0, shift, effectiveEndDate: cleanStart };
+    }
+
+    const effectiveEndDate = dates[dates.length - 1];
+    const notSundayCond = pool.isPostgres
+      ? 'EXTRACT(DOW FROM ngay_lam_viec) != 0'
+      : 'DAYOFWEEK(ngay_lam_viec) != 1';
+
+    await pool.query(
+      `DELETE FROM lich_lam_viec
+       WHERE ma_nhan_vien = ?
+         AND ngay_lam_viec BETWEEN ? AND ?
+         AND ${notSundayCond}`,
+      [Number(employeeId), dates[0], effectiveEndDate]
+    );
+
+    const note = contractCode
+      ? `[Tự động từ HĐ ${contractCode}] Ca cố định theo hợp đồng`
+      : '[Tự động từ HĐ] Ca cố định theo hợp đồng';
+
+    let totalInserted = 0;
+    const CHUNK_SIZE = 200;
+    for (let i = 0; i < dates.length; i += CHUNK_SIZE) {
+      const slice = dates.slice(i, i + CHUNK_SIZE);
+      const values = slice.map((dt) => [
+        Number(employeeId),
+        Number(shift.id),
+        dt,
+        note,
+        assignedBy ? Number(assignedBy) : null,
+        'da_phan_cong',
+      ]);
+      const [res] = await pool.query(
+        `INSERT INTO lich_lam_viec (ma_nhan_vien, ma_ca, ngay_lam_viec, ghi_chu, nguoi_phan_cong, trang_thai)
+         VALUES ?`,
+        [values]
+      );
+      totalInserted += Number(res.affectedRows || values.length);
+    }
+
+    return { scheduledDays: totalInserted, shift, effectiveEndDate };
+  },
+
+  // Xóa lịch tự động trong tương lai khi hợp đồng bị chấm dứt/thanh lý
+  async clearFutureContractSchedules(employeeId, fromDateStr = null) {
+    if (!employeeId) return 0;
+    const todayExpr = pool.isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
+    const sql = fromDateStr
+      ? `DELETE FROM lich_lam_viec WHERE ma_nhan_vien = ? AND ngay_lam_viec >= ? AND ghi_chu LIKE '[Tự động từ HĐ%'`
+      : `DELETE FROM lich_lam_viec WHERE ma_nhan_vien = ? AND ngay_lam_viec > ${todayExpr} AND ghi_chu LIKE '[Tự động từ HĐ%'`;
+    const params = fromDateStr ? [Number(employeeId), fromDateStr] : [Number(employeeId)];
+    const [res] = await pool.query(sql, params);
+    return Number(res.affectedRows || 0);
+  },
+
   // Phân ca hàng loạt theo khoảng ngày (Thứ 2 - Thứ 7)
   async bulkAssign({ employeeIds, shiftId, startDate, endDate, note, assignedBy }) {
     if (!employeeIds || employeeIds.length === 0) return 0;

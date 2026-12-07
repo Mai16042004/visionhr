@@ -131,11 +131,13 @@ CREATE TABLE hop_dong_lao_dong (
   so_cong_chuan INT NOT NULL DEFAULT 26,
   so_ngay_phep_nam INT NOT NULL DEFAULT 12,
   phan_tram_luong INT NOT NULL DEFAULT 100,
+  ma_ca INT NULL,
   chuc_danh VARCHAR(150) NULL,
   dia_diem_lam_viec VARCHAR(255) DEFAULT 'Trụ sở chính VisionHR',
   ghi_chu TEXT NULL,
   trang_thai ENUM('hieu_luc', 'sap_het_han', 'het_han', 'da_cham_dut') NOT NULL DEFAULT 'hieu_luc',
   ngay_tao TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   ngay_cap_nhat TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  FOREIGN KEY (ma_nhan_vien) REFERENCES nhan_vien(ma_nhan_vien) ON DELETE CASCADE
+  FOREIGN KEY (ma_nhan_vien) REFERENCES nhan_vien(ma_nhan_vien) ON DELETE CASCADE,
+  FOREIGN KEY (ma_ca) REFERENCES ca_lam_viec(ma_ca) ON DELETE SET NULL
 );

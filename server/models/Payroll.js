@@ -28,16 +28,25 @@ const Payroll = {
     // Đồng bộ các ca Chủ Nhật trên Lịch làm việc vào bảng don_tang_ca trước khi tính lương
     await Schedule.syncSundayOvertime().catch(() => {});
 
-    // 1. Lấy tất cả nhân viên đang làm việc kèm hợp đồng và phòng ban
-    const [employees] = await pool.query(`
+    // 1. Lấy tất cả nhân viên đang làm việc kèm hợp đồng hiệu lực mới nhất và phòng ban
+    const [rawEmployees] = await pool.query(`
       SELECT e.ma_nhan_vien, e.ma_so, e.ho_ten, e.chuc_vu, e.ma_phong_ban,
-             hd.luong_co_ban, hd.phan_tram_luong, d.ten_phong_ban
+             hd.ma_hop_dong, hd.loai_hop_dong, hd.luong_co_ban, hd.luong_dong_bao_hiem,
+             hd.phan_tram_luong, hd.so_cong_chuan, d.ten_phong_ban
       FROM nhan_vien e
       LEFT JOIN hop_dong_lao_dong hd ON hd.ma_nhan_vien = e.ma_nhan_vien AND hd.trang_thai IN ('hieu_luc', 'sap_het_han')
       LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
       WHERE e.trang_thai = 'dang_lam_viec'
-      ORDER BY e.ma_phong_ban, e.ma_nhan_vien
+      ORDER BY e.ma_phong_ban, e.ma_nhan_vien, hd.ma_hop_dong DESC
     `);
+
+    const empMap = new Map();
+    for (const row of rawEmployees) {
+      if (!empMap.has(row.ma_nhan_vien)) {
+        empMap.set(row.ma_nhan_vien, row);
+      }
+    }
+    const employees = Array.from(empMap.values());
 
     // 2. Lấy số ngày công từ bảng cham_cong trong tháng
     // [MySQL Workbench gốc]: COUNT(DISTINCT DATE(ngay)) / DATE_FORMAT(ngay, '%Y-%m')
@@ -55,21 +64,33 @@ const Payroll = {
     const attMap = new Map();
     attRows.forEach((r) => attMap.set(r.ma_nhan_vien, Number(r.workDays || 0)));
 
-    // 3. Lấy số ngày nghỉ phép có hưởng lương (da_duyet) trong tháng
-    // [MySQL Workbench gốc]: SUM(DATEDIFF(den_ngay, tu_ngay) + 1) / DATE_FORMAT(tu_ngay, '%Y-%m')
+    // 3. Lấy số ngày nghỉ trong tháng: chỉ cộng công hưởng lương cho đơn "Nghỉ phép năm" (trừ quỹ 12 phép/năm),
+    // còn "Nghỉ không lương / Chế độ khác" không cộng ngày công; nếu nghỉ không lương >= 14 ngày/tháng thì không trích BHXH tháng đó.
     const leaveDaysExpr = pool.isPostgres ? 'SUM((den_ngay::date - tu_ngay::date) + 1)' : 'SUM(DATEDIFF(den_ngay, tu_ngay) + 1)';
     const monthFilterTuNgay = pool.isPostgres ? "TO_CHAR(tu_ngay, 'YYYY-MM') = ?" : "DATE_FORMAT(tu_ngay, '%Y-%m') = ?";
     const [leaveRows] = await pool.query(
       `
-      SELECT ma_nhan_vien, ${leaveDaysExpr} as leaveDays
+      SELECT ma_nhan_vien, loai_phep AS type, ${leaveDaysExpr} AS leaveDays
       FROM don_nghi_phep
       WHERE trang_thai = 'da_duyet' AND ${monthFilterTuNgay}
-      GROUP BY ma_nhan_vien
+      GROUP BY ma_nhan_vien, loai_phep
     `,
       [month]
     );
     const leaveMap = new Map();
-    leaveRows.forEach((r) => leaveMap.set(r.ma_nhan_vien, Number(r.leaveDays || 0)));
+    const unpaidLeaveMap = new Map();
+    leaveRows.forEach((r) => {
+      const t = String(r.type || '').toLowerCase();
+      const days = Number(r.leaveDays || 0);
+      const isPaidAnnual =
+        t.includes('phép năm') ||
+        (!t.includes('không lương') && !t.includes('thai sản') && !t.includes('chế độ') && !t.includes('việc riêng') && !t.includes('bệnh'));
+      if (isPaidAnnual) {
+        leaveMap.set(r.ma_nhan_vien, (leaveMap.get(r.ma_nhan_vien) || 0) + days);
+      } else {
+        unpaidLeaveMap.set(r.ma_nhan_vien, (unpaidLeaveMap.get(r.ma_nhan_vien) || 0) + days);
+      }
+    });
 
     // 4. Lấy tổng số giờ tăng ca (da_duyet) trong tháng (Ngày thường x1.5, Chủ Nhật x2.0 theo Điều 98 BLLĐ 2019)
     // [MySQL Workbench gốc]: DAYOFWEEK(ngay) = 1 (CN)
@@ -120,20 +141,31 @@ const Payroll = {
       `;
 
     for (const emp of employees) {
+      const empStandardDays = Number(emp.so_cong_chuan) || standardDays;
       const baseSalary = Number(emp.luong_co_ban) || (emp.chuc_vu === 'Trưởng phòng' ? 25000000 : 16000000);
+      const salaryPercentage = emp.phan_tram_luong !== null && emp.phan_tram_luong !== undefined ? Number(emp.phan_tram_luong) : 100;
+      const unpaidDays = unpaidLeaveMap.get(emp.ma_nhan_vien) || 0;
+      const insuranceSalary =
+        emp.loai_hop_dong === 'thoi_vu' || unpaidDays >= 14
+          ? 0
+          : emp.luong_dong_bao_hiem !== null && emp.luong_dong_bao_hiem !== undefined
+            ? Number(emp.luong_dong_bao_hiem)
+            : null;
       const rawDays = attMap.get(emp.ma_nhan_vien) || 0;
       const leaveDays = leaveMap.get(emp.ma_nhan_vien) || 0;
-      const actualWorkDays = Math.min(standardDays, rawDays + leaveDays);
+      const actualWorkDays = Math.min(empStandardDays, rawDays + leaveDays);
 
       const otHours = otMap.get(emp.ma_nhan_vien) || 0;
       const weightedOtHours = weightedOtMap.get(emp.ma_nhan_vien) || 0;
 
-      const { otPay, insuranceDeduction, allowance, netSalary } = calculateEmployeePayroll({
+      const { effectiveBaseSalary, otPay, insuranceDeduction, allowance, netSalary } = calculateEmployeePayroll({
         baseSalary,
         actualWorkDays,
-        standardDays,
+        standardDays: empStandardDays,
         weightedOtHours,
         position: emp.chuc_vu,
+        insuranceSalary,
+        salaryPercentage,
       });
 
       await pool.query(
@@ -141,7 +173,7 @@ const Payroll = {
         [
           emp.ma_nhan_vien,
           month,
-          baseSalary,
+          effectiveBaseSalary,
           otPay,
           netSalary,
           actualWorkDays,

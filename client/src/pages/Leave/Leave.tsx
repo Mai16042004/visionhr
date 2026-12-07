@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import {
   getLeaveRequests,
+  getMyLeaveQuota,
+  LeaveQuotaSummary,
   createLeaveRequest,
   approveLeaveRequest,
   rejectLeaveRequest,
@@ -22,12 +24,19 @@ import { useAuthStore } from '../../store/authStore';
 import { LeaveRequest, LeaveStatus } from '../../types';
 import { emitSystemNotification } from '../../utils/notificationService';
 
-const LEAVE_TYPES = ['Nghỉ việc riêng', 'Nghỉ phép năm', 'Nghỉ bệnh', 'Nghỉ thai sản', 'Nghỉ không lương'];
+const LEAVE_TYPES = ['Nghỉ phép năm', 'Nghỉ không lương / Chế độ khác'];
 
-const emptyForm = { type: 'Nghỉ việc riêng', fromDate: '', toDate: '', reason: '' };
+const emptyForm = { type: 'Nghỉ phép năm', fromDate: '', toDate: '', reason: '' };
+
+function addDaysToDateStr(dateStr: string, daysToAdd: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, (d || 1) + daysToAdd, 12, 0, 0);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
 
 export default function Leave() {
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
+  const [quota, setQuota] = useState<LeaveQuotaSummary | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
@@ -35,26 +44,23 @@ export default function Leave() {
   const role = user?.role;
   const canApprove = role === 'admin' || role === 'hr' || role === 'manager';
 
-  const load = () => getLeaveRequests().then(setRequests).catch(() => setRequests([]));
+  const load = () => {
+    getLeaveRequests().then(setRequests).catch(() => setRequests([]));
+    getMyLeaveQuota().then(setQuota).catch(() => setQuota(null));
+  };
 
   useEffect(() => {
     load();
   }, []);
 
-  // QUY ĐỊNH HẠN MỨC: Nghỉ việc riêng tối đa 3 lượt/tháng
-  const MAX_PERSONAL_LEAVE_PER_MONTH = 3;
-  const currentMonthStr = new Date().toISOString().slice(0, 7); // 'YYYY-MM'
-  const currentMonthName = `Tháng ${new Date().getMonth() + 1}/${new Date().getFullYear()}`;
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const tomorrowStr = addDaysToDateStr(todayStr, 1);
 
-  // Thống kê các đơn nghỉ việc riêng trong tháng hiện tại
-  const personalLeavesThisMonth = requests.filter((r) => {
-    const isPersonal = r.type === 'Nghỉ việc riêng' || r.type?.toLowerCase().includes('việc riêng');
-    const inCurrentMonth = r.fromDate && r.fromDate.slice(0, 7) === currentMonthStr;
-    return isPersonal && inCurrentMonth;
-  });
-
-  const usedPersonalLeavesCount = personalLeavesThisMonth.length;
-  const remainingPersonalLeaves = Math.max(0, MAX_PERSONAL_LEAVE_PER_MONTH - usedPersonalLeavesCount);
+  const annualQuota = quota ? quota.annualQuota : 12;
+  const usedAnnualDays = quota ? quota.usedAnnualDays : 0;
+  const remainingAnnualDays = quota ? quota.remainingAnnualDays : 12;
+  const usedUnpaidDays = quota ? quota.usedUnpaidDays : 0;
 
   // Tổng số đơn chờ duyệt
   const pendingRequestsCount = requests.filter((r) => r.status === 'cho_duyet').length;
@@ -68,9 +74,18 @@ export default function Leave() {
         ) + 1
       : 0;
 
-  const isPersonalLeaveType =
-    form.type === 'Nghỉ việc riêng' || form.type?.toLowerCase().includes('việc riêng');
-  const isExceedingQuota = isPersonalLeaveType && remainingPersonalLeaves <= 0;
+  const isAnnualPaidType = form.type === 'Nghỉ phép năm';
+  const requiredNoticeDays = isAnnualPaidType ? (formLeaveDays >= 3 ? 3 : 1) : 0;
+  const minAllowedFromDate = isAnnualPaidType ? tomorrowStr : todayStr;
+  const advanceDaysGiven =
+    form.fromDate
+      ? Math.round(
+          (new Date(form.fromDate + 'T12:00:00').getTime() - new Date(todayStr + 'T12:00:00').getTime()) /
+            (1000 * 3600 * 24)
+        )
+      : 0;
+  const isNoticeTooShort = isAnnualPaidType && Boolean(form.fromDate) && advanceDaysGiven < requiredNoticeDays;
+  const isExceedingQuota = isAnnualPaidType && (remainingAnnualDays <= 0 || (formLeaveDays > 0 && formLeaveDays > remainingAnnualDays));
 
   const handleApprove = async (id: number) => {
     try {
@@ -108,22 +123,29 @@ export default function Leave() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (form.fromDate < todayStr) {
+      alert('Không thể chọn ngày bắt đầu nghỉ trong quá khứ. Vui lòng chọn từ hôm nay trở đi.');
+      return;
+    }
     if (new Date(form.fromDate) > new Date(form.toDate)) {
       alert('Ngày bắt đầu phải trước ngày kết thúc.');
       return;
     }
-
-    let finalReason = form.reason || '';
+    if (isNoticeTooShort) {
+      alert(`Đơn "Nghỉ phép năm" ${formLeaveDays || 1} ngày phải gửi trước tối thiểu ${requiredNoticeDays} ngày so với ngày bắt đầu nghỉ!`);
+      return;
+    }
     if (isExceedingQuota) {
-      finalReason = `[VƯỢT ĐỊNH MỨC THÁNG: Đã dùng ${usedPersonalLeavesCount}/${MAX_PERSONAL_LEAVE_PER_MONTH} lượt] ${finalReason}`.trim();
+      alert(`Quỹ phép năm theo hợp đồng chỉ còn ${remainingAnnualDays}/${annualQuota} ngày. Vui lòng giảm số ngày hoặc chọn "Nghỉ không lương / Chế độ khác"!`);
+      return;
     }
 
     setSaving(true);
     try {
-      await createLeaveRequest({ ...form, reason: finalReason });
+      await createLeaveRequest({ ...form });
       emitSystemNotification({
         title: 'Đã tạo đơn xin nghỉ phép mới',
-        message: `Đơn xin ${form.type} (${form.fromDate} đến ${form.toDate}, ${formLeaveDays} ngày) đã được gửi và đang chờ duyệt.${isExceedingQuota ? ' (Lưu ý: Vượt định mức việc riêng tháng)' : ''}`,
+        message: `Đơn xin ${form.type} (${form.fromDate} đến ${form.toDate}, ${formLeaveDays} ngày) đã được gửi và đang chờ duyệt.`,
         type: 'leave',
         link: '/leave',
       });
@@ -160,9 +182,9 @@ export default function Leave() {
       render: (row) => (
         <span
           style={{
-            background: row.type.includes('việc riêng') ? '#fef3c7' : '#eff6ff',
-            color: row.type.includes('việc riêng') ? '#92400e' : '#1e40af',
-            border: `1px solid ${row.type.includes('việc riêng') ? '#fde68a' : '#bfdbfe'}`,
+            background: row.type.toLowerCase().includes('phép năm') ? '#eff6ff' : '#fef3c7',
+            color: row.type.toLowerCase().includes('phép năm') ? '#1e40af' : '#92400e',
+            border: `1px solid ${row.type.toLowerCase().includes('phép năm') ? '#bfdbfe' : '#fde68a'}`,
             padding: '2px 8px',
             borderRadius: 6,
             fontSize: 12,
@@ -256,8 +278,8 @@ export default function Leave() {
           </h1>
           <p style={{ color: '#6b7280', margin: '0 0 4px 0', fontSize: 14 }}>
             {role === 'employee'
-              ? 'Theo dõi định mức nghỉ phép trong tháng và gửi đơn xin nghỉ trực tuyến'
-              : 'Quản lý định mức số lượt được nghỉ và phê duyệt đơn xin nghỉ của nhân viên'}
+              ? 'Theo dõi quỹ 12 ngày phép năm theo Hợp đồng và gửi đơn xin nghỉ trực tuyến'
+              : 'Quản lý quỹ phép năm theo Hợp đồng và phê duyệt đơn xin nghỉ của nhân viên'}
           </p>
         </div>
         <Button
@@ -270,7 +292,7 @@ export default function Leave() {
         </Button>
       </div>
 
-      {/* KPI STATS: XÁC ĐỊNH ĐỊNH MỨC SỐ LƯỢT ĐƯỢC NGHỈ TRONG THÁNG */}
+      {/* KPI STATS: QUỸ 12 NGÀY PHÉP NĂM THEO HỢP ĐỒNG & NGHỈ KHÔNG LƯƠNG */}
       <div
         style={{
           display: 'grid',
@@ -279,7 +301,7 @@ export default function Leave() {
           marginBottom: 20,
         }}
       >
-        {/* Card 1: Định mức tháng */}
+        {/* Card 1: Quỹ phép năm theo Hợp đồng */}
         <div
           style={{
             background: '#ffffff',
@@ -291,21 +313,21 @@ export default function Leave() {
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
             <span style={{ fontSize: 12.5, fontWeight: 600, color: '#64748b' }}>
-              Định mức việc riêng ({currentMonthName})
+              Quỹ phép năm {quota?.year || now.getFullYear()} (Hợp đồng)
             </span>
             <div style={{ padding: 6, background: '#eff6ff', borderRadius: 8, color: '#2563eb' }}>
               <Calendar size={16} />
             </div>
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, color: '#0f172a' }}>
-            {MAX_PERSONAL_LEAVE_PER_MONTH} <span style={{ fontSize: 13, fontWeight: 500, color: '#64748b' }}>lượt / tháng</span>
+            {annualQuota} <span style={{ fontSize: 13, fontWeight: 500, color: '#64748b' }}>ngày / năm</span>
           </div>
           <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 4 }}>
-            Quy định nghỉ việc riêng tiêu chuẩn
+            {quota?.contractCode ? `Theo HĐ ${quota.contractCode}` : 'Điều 113 BLLĐ 2019 (hưởng 100% lương)'}
           </div>
         </div>
 
-        {/* Card 2: Đã sử dụng */}
+        {/* Card 2: Đã nghỉ phép năm */}
         <div
           style={{
             background: '#ffffff',
@@ -317,15 +339,15 @@ export default function Leave() {
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
             <span style={{ fontSize: 12.5, fontWeight: 600, color: '#64748b' }}>
-              Đã dùng trong tháng
+              Phép năm đã sử dụng
             </span>
             <div style={{ padding: 6, background: '#fef3c7', borderRadius: 8, color: '#d97706' }}>
               <Clock size={16} />
             </div>
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, color: '#d97706' }}>
-            {usedPersonalLeavesCount} / {MAX_PERSONAL_LEAVE_PER_MONTH}{' '}
-            <span style={{ fontSize: 13, fontWeight: 500, color: '#64748b' }}>lượt</span>
+            {usedAnnualDays} / {annualQuota}{' '}
+            <span style={{ fontSize: 13, fontWeight: 500, color: '#64748b' }}>ngày</span>
           </div>
           <div
             style={{
@@ -339,15 +361,15 @@ export default function Leave() {
             <div
               style={{
                 height: '100%',
-                width: `${Math.min(100, (usedPersonalLeavesCount / MAX_PERSONAL_LEAVE_PER_MONTH) * 100)}%`,
-                background: usedPersonalLeavesCount >= MAX_PERSONAL_LEAVE_PER_MONTH ? '#ef4444' : '#f59e0b',
+                width: `${annualQuota > 0 ? Math.min(100, (usedAnnualDays / annualQuota) * 100) : 100}%`,
+                background: usedAnnualDays >= annualQuota ? '#ef4444' : '#f59e0b',
                 borderRadius: 999,
               }}
             />
           </div>
         </div>
 
-        {/* Card 3: Số lượt còn lại */}
+        {/* Card 3: Số ngày phép còn lại */}
         <div
           style={{
             background: '#ffffff',
@@ -359,31 +381,33 @@ export default function Leave() {
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
             <span style={{ fontSize: 12.5, fontWeight: 600, color: '#64748b' }}>
-              Số lượt còn lại
+              Phép năm còn lại
             </span>
             <div
               style={{
                 padding: 6,
-                background: remainingPersonalLeaves > 0 ? '#f0fdf4' : '#fef2f2',
+                background: remainingAnnualDays > 0 ? '#f0fdf4' : '#fef2f2',
                 borderRadius: 8,
-                color: remainingPersonalLeaves > 0 ? '#16a34a' : '#dc2626',
+                color: remainingAnnualDays > 0 ? '#16a34a' : '#dc2626',
               }}
             >
-              {remainingPersonalLeaves > 0 ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+              {remainingAnnualDays > 0 ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
             </div>
           </div>
           <div
             style={{
               fontSize: 22,
               fontWeight: 700,
-              color: remainingPersonalLeaves > 0 ? '#16a34a' : '#dc2626',
+              color: remainingAnnualDays > 0 ? '#16a34a' : '#dc2626',
             }}
           >
-            {remainingPersonalLeaves}{' '}
-            <span style={{ fontSize: 13, fontWeight: 500, color: '#64748b' }}>lượt</span>
+            {remainingAnnualDays}{' '}
+            <span style={{ fontSize: 13, fontWeight: 500, color: '#64748b' }}>ngày</span>
           </div>
           <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 4 }}>
-            {remainingPersonalLeaves > 0 ? 'Đủ điều kiện tạo đơn tự do' : '⚠️ Đã chạm ngưỡng định mức'}
+            {remainingAnnualDays > 0
+              ? `Nghỉ không lương trong năm: ${usedUnpaidDays} ngày`
+              : 'Đã hết phép năm → Chọn Nghỉ không lương'}
           </div>
         </div>
 
@@ -438,39 +462,57 @@ export default function Leave() {
           onSubmit={handleSubmit}
           style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
         >
-          {/* Thông báo định mức số lượt */}
+          {/* Thông báo quỹ phép năm theo Hợp đồng & quy định báo trước */}
           <div
             style={{
               padding: '10px 14px',
               borderRadius: 8,
-              background: isExceedingQuota ? '#fef2f2' : '#eff6ff',
-              border: `1px solid ${isExceedingQuota ? '#fecaca' : '#bfdbfe'}`,
-              color: isExceedingQuota ? '#b91c1c' : '#1e40af',
+              background: isExceedingQuota || isNoticeTooShort ? '#fef2f2' : '#eff6ff',
+              border: `1px solid ${isExceedingQuota || isNoticeTooShort ? '#fecaca' : '#bfdbfe'}`,
+              color: isExceedingQuota || isNoticeTooShort ? '#b91c1c' : '#1e40af',
               fontSize: 12.5,
               display: 'flex',
               alignItems: 'flex-start',
               gap: 8,
             }}
           >
-            {isExceedingQuota ? (
+            {isExceedingQuota || isNoticeTooShort ? (
               <ShieldAlert size={18} style={{ flexShrink: 0, marginTop: 1 }} />
             ) : (
               <Info size={18} style={{ flexShrink: 0, marginTop: 1 }} />
             )}
             <div>
-              <div style={{ fontWeight: 700, marginBottom: 2 }}>
-                Định mức nghỉ việc riêng {currentMonthName}: {MAX_PERSONAL_LEAVE_PER_MONTH} lượt/tháng
-              </div>
-              <div>
-                Bạn đã sử dụng <strong>{usedPersonalLeavesCount}/{MAX_PERSONAL_LEAVE_PER_MONTH} lượt</strong>.
-                {isExceedingQuota ? (
-                  <span style={{ display: 'block', marginTop: 4, color: '#dc2626', fontWeight: 600 }}>
-                    ⚠️ Bạn đã hết hạn mức việc riêng tháng này. Đơn này sẽ được chuyển sang diện phê duyệt đặc biệt!
-                  </span>
-                ) : (
-                  <span> Còn lại <strong>{remainingPersonalLeaves} lượt</strong> trong tháng này.</span>
-                )}
-              </div>
+              {isAnnualPaidType ? (
+                <>
+                  <div style={{ fontWeight: 700, marginBottom: 2 }}>
+                    Quỹ phép năm theo Hợp đồng: {remainingAnnualDays}/{annualQuota} ngày còn lại
+                  </div>
+                  <div>
+                    Nghỉ <strong>1–2 ngày</strong> cần báo trước tối thiểu <strong>1 ngày</strong>; nghỉ từ{' '}
+                    <strong>3 ngày trở lên</strong> cần báo trước tối thiểu <strong>3 ngày</strong>.
+                  </div>
+                  {isNoticeTooShort && (
+                    <span style={{ display: 'block', marginTop: 4, color: '#dc2626', fontWeight: 600 }}>
+                      ⚠️ Ngày nghỉ bắt đầu quá gần — đơn {formLeaveDays || 1} ngày cần gửi trước ít nhất {requiredNoticeDays} ngày!
+                    </span>
+                  )}
+                  {isExceedingQuota && (
+                    <span style={{ display: 'block', marginTop: 4, color: '#dc2626', fontWeight: 600 }}>
+                      ⚠️ Số ngày vượt quỹ phép năm còn lại ({remainingAnnualDays} ngày). Vui lòng chuyển sang "Nghỉ không lương / Chế độ khác"!
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div style={{ fontWeight: 700, marginBottom: 2 }}>
+                    Nghỉ không lương / Chế độ khác (Việc riêng, Ốm, Thai sản...)
+                  </div>
+                  <div>
+                    Không trừ vào quỹ {annualQuota} ngày phép năm và không tính lương từ công ty. Lưu ý: nghỉ không lương từ{' '}
+                    <strong>14 ngày làm việc/tháng</strong> trở lên sẽ không trích đóng BHXH tháng đó.
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -495,9 +537,17 @@ export default function Leave() {
               <label style={labelStyle}>Từ ngày *</label>
               <input
                 type="date"
+                min={minAllowedFromDate}
                 style={inputStyle}
                 value={form.fromDate}
-                onChange={(e) => setForm({ ...form, fromDate: e.target.value })}
+                onChange={(e) => {
+                  const nextFrom = e.target.value;
+                  setForm((prev) => ({
+                    ...prev,
+                    fromDate: nextFrom,
+                    toDate: prev.toDate && prev.toDate < nextFrom ? nextFrom : prev.toDate,
+                  }));
+                }}
                 required
               />
             </div>
@@ -505,6 +555,7 @@ export default function Leave() {
               <label style={labelStyle}>Đến ngày *</label>
               <input
                 type="date"
+                min={form.fromDate || minAllowedFromDate}
                 style={inputStyle}
                 value={form.toDate}
                 onChange={(e) => setForm({ ...form, toDate: e.target.value })}

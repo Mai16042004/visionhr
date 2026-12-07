@@ -44,6 +44,8 @@ interface ScanResult {
   statusLabel: string;
   shiftName?: string;
   avatar?: string | null;
+  confidence?: number;
+  matchMode?: '1:1' | '1:N';
 }
 
 export default function AttendanceTerminal() {
@@ -53,7 +55,7 @@ export default function AttendanceTerminal() {
   const role = user?.role;
   const canEnroll = role === 'admin' || role === 'hr';
 
-  const defaultPromptMsg = 'Bước 1: Vui lòng chọn hoặc nhập Mã nhân viên ở trên để bắt đầu xác minh 1:1';
+  const defaultPromptMsg = 'Đứng một mình, nhìn thẳng chính diện vào camera để AI tự động nhận diện (1:N)...';
 
   const [currentTime, setCurrentTime] = useState(new Date().toLocaleTimeString('vi-VN'));
   const [currentDate] = useState(
@@ -72,10 +74,11 @@ export default function AttendanceTerminal() {
   const [cooldown, setCooldown] = useState(false);
   const [cameraKey, setCameraKey] = useState(0);
 
-  // Danh sách nhân viên & Lựa chọn 1:1
+  // Danh sách nhân viên & Chế độ dự phòng 1:1 tùy chọn (mặc định quét 1:N không cần nhập mã)
   const [employeesList, setEmployeesList] = useState<Employee[]>([]);
   const [selectedEmpCode, setSelectedEmpCode] = useState<string>('');
   const [searchEmpText, setSearchEmpText] = useState<string>('');
+  const [showManualFallback, setShowManualFallback] = useState<boolean>(false);
   const [kioskStatus, setKioskStatus] = useState<'checking' | 'allowed' | 'locked'>('checking');
   const [kioskKeyInput, setKioskKeyInput] = useState<string>('');
   const [kioskAuthError, setKioskAuthError] = useState<string>('');
@@ -225,22 +228,22 @@ export default function AttendanceTerminal() {
     setStatusType('normal');
     setSelectedEmpCode('');
     setSearchEmpText('');
+    setShowManualFallback(false);
     setMessage(defaultPromptMsg);
   }, [defaultPromptMsg]);
 
-  // Hàm xử lý gửi ảnh lên backend để so khớp 1:1
+  // Hàm xử lý gửi ảnh lên backend: mặc định 1:N (không cần nhập mã NV), hoặc 1:1 nếu đã chọn mã
   const processImageForCheckIn = async (imageBase64: string, secondImageBase64?: string | null) => {
     if (scanning || cooldown) return;
     const activeCode = selectedEmpCodeRef.current.trim();
-    if (!activeCode) {
-      setStatusType('error');
-      setMessage('Vui lòng chọn hoặc nhập Mã nhân viên ở Bước 1 trước khi quét khuôn mặt (Chế độ 1:1)!');
-      return;
-    }
 
     setScanning(true);
     setStatusType('scanning');
-    setMessage(`Đang kiểm tra Liveness & đối chiếu 1:1 với mẫu của mã ${activeCode}...`);
+    setMessage(
+      activeCode
+        ? `Đang kiểm tra Liveness & đối chiếu 1:1 với mã ${activeCode}...`
+        : 'Đang kiểm tra 1 người / Liveness & nhận diện tự động 1:N...'
+    );
 
     try {
       const result: ScanResult = await checkInWithFace({
@@ -248,7 +251,7 @@ export default function AttendanceTerminal() {
         secondImageBase64: secondImageBase64 || undefined,
         actionType,
         shiftMode,
-        employeeCode: activeCode,
+        ...(activeCode ? { employeeCode: activeCode } : {}),
       });
       setLastResult(result);
 
@@ -276,14 +279,19 @@ export default function AttendanceTerminal() {
           setFrozenImage(null);
           setLastResult(null);
           setStatusType('normal');
-          setMessage(`Đã chọn mã ${activeCode}. Vui lòng nhìn thẳng vào camera để quét lại.`);
+          setMessage(
+            activeCode
+              ? `Đã chọn mã ${activeCode}. Vui lòng nhìn thẳng vào camera để quét lại.`
+              : defaultPromptMsg
+          );
         }, 3500);
       } else {
         setFrozenImage(imageBase64);
         setStatusType('success');
+        const modeLabel = activeCode ? 'Xác minh 1:1' : 'Nhận diện 1:N';
         setMessage(
           (result as any).message ||
-          `Xác minh 1:1 thành công! ${result.employeeName} (${result.employeeCode}) - ${result.action === 'check_out' ? 'Ghi nhận Giờ Ra' : 'Ghi nhận Giờ Vào'
+          `${modeLabel} thành công! ${result.employeeName} (${result.employeeCode}) - ${result.action === 'check_out' ? 'Ghi nhận Giờ Ra' : 'Ghi nhận Giờ Vào'
           } ${result.shiftName ? `[${result.shiftName}]` : ''} lúc ${result.time}`
         );
 
@@ -292,26 +300,29 @@ export default function AttendanceTerminal() {
       }
     } catch (err: any) {
       setStatusType('error');
-      setMessage(err?.response?.data?.message || 'Khuôn mặt không khớp với mẫu nhân viên đã chọn hoặc chưa đăng ký.');
+      const errMsg = err?.response?.data?.message || 'Không nhận diện được khuôn mặt khớp đủ độ tin cậy.';
+      setMessage(errMsg);
+      if (err?.response?.data?.ambiguous) {
+        setShowManualFallback(true);
+      }
       setCooldown(true);
       setTimeout(() => {
         setCooldown(false);
         setStatusType('normal');
-        setMessage(`Đang chọn mã ${activeCode}. Vui lòng giữ thẳng mặt chính diện camera để thử lại.`);
-      }, 2500);
+        setMessage(
+          activeCode
+            ? `Đang chọn mã ${activeCode}. Vui lòng giữ thẳng mặt chính diện camera để thử lại.`
+            : defaultPromptMsg
+        );
+      }, 2800);
     } finally {
       setScanning(false);
     }
   };
 
-  // Chụp 2 khung hình liên tiếp từ react-webcam để xác thực chuyển động sống trực tiếp (chống ảnh tĩnh)
+  // Chụp 2 khung hình liên tiếp từ react-webcam để xác thực chuyển động sống & đồng thuận 2 khung hình
   const captureFromVideo = async () => {
     if (!webcamRef.current || scanning || cooldown || cameraOffline) return;
-    if (!selectedEmpCodeRef.current.trim()) {
-      setStatusType('error');
-      setMessage('Vui lòng chọn hoặc nhập Mã nhân viên ở Bước 1 trước khi bấm quét khuôn mặt!');
-      return;
-    }
     const screenshot1 = webcamRef.current.getScreenshot();
     if (!screenshot1) return;
 
@@ -321,9 +332,9 @@ export default function AttendanceTerminal() {
     processImageForCheckIn(screenshot1, screenshot2);
   };
 
-  // Tự động quét ở chế độ 1:1 CHỈ KHI thiết bị đã được cấp quyền Kiosk và đã chọn Mã nhân viên
+  // Tự động quét ở chế độ 1:N (hoặc 1:1 nếu đã chọn mã) khi thiết bị đã được cấp quyền Kiosk
   useEffect(() => {
-    if (kioskStatus !== 'allowed' || !autoScanEnabled || cooldown || scanning || cameraOffline || !selectedEmpCode.trim()) return;
+    if (kioskStatus !== 'allowed' || !autoScanEnabled || cooldown || scanning || cameraOffline) return;
     const firstShot = setTimeout(() => {
       if (webcamRef.current) captureFromVideo();
     }, 1500);
@@ -591,46 +602,78 @@ export default function AttendanceTerminal() {
         </div>
       </div>
 
-      {/* BƯỚC 1: CHỌN MÃ NHÂN VIÊN (XÁC MINH 1:1) */}
+      {/* CHẾ ĐỘ NHẬN DIỆN 1:N (MẶC ĐỊNH) & TÙY CHỌN DỰ PHÒNG 1:1 */}
         <div
           style={{
             width: '100%',
             background: '#ffffff',
             borderRadius: 14,
-            padding: '16px 20px',
-            border: selectedEmpCode ? '2px solid #2563eb' : '1.5px solid #e2e8f0',
+            padding: '14px 18px',
+            border: selectedEmpCode ? '2px solid #2563eb' : '1.5px solid #bbf7d0',
             boxShadow: '0 4px 12px rgba(0,0,0,0.03)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ background: '#eff6ff', color: '#2563eb', padding: '6px 10px', borderRadius: 8, fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <UserCheck size={16} /> Bước 1: Chọn Mã Nhân Viên (Xác minh 1:1)
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div
+                style={{
+                  background: selectedEmpCode ? '#eff6ff' : '#f0fdf4',
+                  color: selectedEmpCode ? '#2563eb' : '#15803d',
+                  padding: '6px 10px',
+                  borderRadius: 8,
+                  fontSize: 13,
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <UserCheck size={16} />
+                {selectedEmpCode ? `Chế độ dự phòng 1:1 (Mã ${selectedEmpCode})` : 'Nhận diện tự động 1:N (Không cần nhập mã)'}
               </div>
-              {selectedEmpCode ? (
-                <span style={{ fontSize: 13, color: '#16a34a', fontWeight: 700 }}>
-                  ✓ Đang đối chiếu 1:1 với mã <strong>{selectedEmpCode}</strong>
-                </span>
-              ) : (
-                <span style={{ fontSize: 13, color: '#dc2626', fontWeight: 600 }}>
-                  * Bắt buộc chọn hoặc nhập mã nhân viên trước khi quét mặt
-                </span>
-              )}
+              <span style={{ fontSize: 12.5, color: '#475569' }}>
+                {selectedEmpCode
+                  ? 'Chỉ đối chiếu với nhân viên đã chọn'
+                  : 'Chỉ đứng 1 người trong khung · Ngưỡng tin cậy >= 55% · Chống trùng Top-2'}
+              </span>
             </div>
 
-            {selectedEmpCode && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {selectedEmpCode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchEmpText('');
+                    applySelectedEmployeeCode('');
+                    setShowManualFallback(false);
+                  }}
+                  style={{
+                    background: '#fee2e2',
+                    color: '#dc2626',
+                    border: 'none',
+                    borderRadius: 6,
+                    padding: '5px 10px',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <UserX size={14} /> Quay lại tự động 1:N
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={() => {
-                  setSearchEmpText('');
-                  applySelectedEmployeeCode('');
-                }}
+                onClick={() => setShowManualFallback((prev) => !prev)}
                 style={{
-                  background: '#fee2e2',
-                  color: '#dc2626',
-                  border: 'none',
+                  background: '#f1f5f9',
+                  color: '#334155',
+                  border: '1px solid #cbd5e1',
                   borderRadius: 6,
-                  padding: '4px 10px',
+                  padding: '5px 10px',
                   fontSize: 12,
                   fontWeight: 600,
                   cursor: 'pointer',
@@ -639,73 +682,76 @@ export default function AttendanceTerminal() {
                   gap: 4,
                 }}
               >
-                <UserX size={14} /> Chọn lại / Đổi mã NV
+                <Search size={13} />
+                {showManualFallback ? 'Ẩn chọn mã (1:1)' : 'Chọn mã dự phòng (1:1)'}
               </button>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-            <div style={{ flex: '1 1 240px', minWidth: 220, position: 'relative' }}>
-              <select
-                value={selectedEmpCode}
-                onChange={(e) => applySelectedEmployeeCode(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '10px 14px',
-                  borderRadius: 8,
-                  border: selectedEmpCode ? '2px solid #2563eb' : '1px solid #cbd5e1',
-                  fontSize: 14,
-                  fontWeight: selectedEmpCode ? 600 : 400,
-                  color: selectedEmpCode ? '#1e40af' : '#334155',
-                  background: selectedEmpCode ? '#f8faff' : '#ffffff',
-                  outline: 'none',
-                  cursor: 'pointer',
-                }}
-              >
-                <option value="">-- Bấm chọn Nhân viên đã đăng ký mặt --</option>
-                {employeesList
-                  .filter((emp) => emp.hasFace !== false)
-                  .map((emp) => (
-                    <option key={emp.id} value={emp.code || emp.id}>
-                      {emp.code ? `[${emp.code}] ` : ''}{emp.name} {emp.department ? `- ${emp.department}` : ''}
-                    </option>
-                  ))}
-              </select>
-            </div>
-
-            <div style={{ flex: '0 0 auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-              <span style={{ fontSize: 13, color: '#64748b' }}>hoặc nhập mã:</span>
-              <input
-                type="text"
-                placeholder="VD: NV001"
-                value={searchEmpText}
-                onChange={(e) => setSearchEmpText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && searchEmpText.trim()) {
-                    applySelectedEmployeeCode(searchEmpText.trim());
-                  }
-                }}
-                style={{
-                  padding: '9px 12px',
-                  borderRadius: 8,
-                  border: '1px solid #cbd5e1',
-                  fontSize: 13,
-                  width: 140,
-                  outline: 'none',
-                }}
-              />
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  if (searchEmpText.trim()) {
-                    applySelectedEmployeeCode(searchEmpText.trim());
-                  }
-                }}
-              >
-                Xác nhận mã
-              </Button>
             </div>
           </div>
+
+          {(showManualFallback || Boolean(selectedEmpCode)) && (
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginTop: 12, paddingTop: 12, borderTop: '1px dashed #e2e8f0' }}>
+              <div style={{ flex: '1 1 240px', minWidth: 220, position: 'relative' }}>
+                <select
+                  value={selectedEmpCode}
+                  onChange={(e) => applySelectedEmployeeCode(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '10px 14px',
+                    borderRadius: 8,
+                    border: selectedEmpCode ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                    fontSize: 14,
+                    fontWeight: selectedEmpCode ? 600 : 400,
+                    color: selectedEmpCode ? '#1e40af' : '#334155',
+                    background: selectedEmpCode ? '#f8faff' : '#ffffff',
+                    outline: 'none',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <option value="">-- Tự động nhận diện 1:N (Không chọn mã) --</option>
+                  {employeesList
+                    .filter((emp) => emp.hasFace !== false)
+                    .map((emp) => (
+                      <option key={emp.id} value={emp.code || emp.id}>
+                        {emp.code ? `[${emp.code}] ` : ''}{emp.name} {emp.department ? `- ${emp.department}` : ''}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div style={{ flex: '0 0 auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+                <span style={{ fontSize: 13, color: '#64748b' }}>hoặc nhập mã:</span>
+                <input
+                  type="text"
+                  placeholder="VD: NV001"
+                  value={searchEmpText}
+                  onChange={(e) => setSearchEmpText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && searchEmpText.trim()) {
+                      applySelectedEmployeeCode(searchEmpText.trim());
+                    }
+                  }}
+                  style={{
+                    padding: '9px 12px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    fontSize: 13,
+                    width: 140,
+                    outline: 'none',
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    if (searchEmpText.trim()) {
+                      applySelectedEmployeeCode(searchEmpText.trim());
+                    }
+                  }}
+                >
+                  Xác nhận mã
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
       {/* Màn hình Camera & Scanning Frame */}
@@ -950,6 +996,9 @@ export default function AttendanceTerminal() {
               </div>
               <div style={{ fontSize: 13, color: '#475569', marginTop: 2 }}>
                 Mã NV: <strong>{lastResult.employeeCode}</strong> · {lastResult.department}
+                {typeof lastResult.confidence === 'number' && lastResult.confidence > 0 && (
+                  <> · Độ khớp {lastResult.matchMode || '1:N'}: <strong>{(lastResult.confidence * 100).toFixed(1)}%</strong></>
+                )}
               </div>
               <div style={{ fontSize: 12, color: '#16a34a', fontWeight: 600, marginTop: 4 }}>
                 ✓ {lastResult.action === 'check_out' ? 'Ghi nhận GIỜ RA' : 'Ghi nhận GIỜ VÀO'} {lastResult.shiftName ? `(${lastResult.shiftName})` : ''}:{' '}

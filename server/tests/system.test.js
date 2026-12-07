@@ -11,8 +11,11 @@ if (!process.env.DATABASE_URL && process.env.NEON_DATABASE_URL) {
 const { calculateEmployeePayroll } = require('../services/payrollService');
 const { isManagerPosition, isManagerRole, assertSingleDepartmentManager } = require('../utils/departmentManagerGuard');
 const { buildPayslipContent, getBaseAppUrl, getSmtpStatus } = require('../services/emailService');
+const { buildLightweightCandidates } = require('../services/faceRecognitionService');
+const { ONE_TO_MANY_THRESHOLD, ONE_TO_MANY_MARGIN, ONE_TO_ONE_THRESHOLD } = require('../services/attendanceService');
 const pool = require('../config/db');
 const Contract = require('../models/Contract');
+const Leave = require('../models/Leave');
 const User = require('../models/User');
 
 test('Payroll: tính lương chuẩn 26 ngày công + phụ cấp + BHXH 10.5%', () => {
@@ -27,6 +30,31 @@ test('Payroll: tính lương chuẩn 26 ngày công + phụ cấp + BHXH 10.5%',
   assert.equal(res.allowance, 800000);
   assert.equal(res.insuranceDeduction, 2100000);
   assert.equal(res.netSalary, 18700000);
+});
+
+test('Payroll: trừ BHXH 10.5% trên mức lương đóng BHXH 5.000.000đ (= 525.000đ) và thử việc 85%', () => {
+  const official = calculateEmployeePayroll({
+    baseSalary: 15000000,
+    actualWorkDays: 26,
+    standardDays: 26,
+    position: 'Nhân viên',
+    insuranceSalary: 5000000,
+    salaryPercentage: 100,
+  });
+  assert.equal(official.insuranceDeduction, 525000);
+  assert.equal(official.netSalary, 15000000 + 800000 - 525000);
+
+  const probation = calculateEmployeePayroll({
+    baseSalary: 10000000,
+    actualWorkDays: 26,
+    standardDays: 26,
+    position: 'Nhân viên',
+    insuranceSalary: 0,
+    salaryPercentage: 85,
+  });
+  assert.equal(probation.effectiveBaseSalary, 8500000);
+  assert.equal(probation.insuranceDeduction, 0);
+  assert.equal(probation.netSalary, 8500000 + 800000);
 });
 
 test('Payroll: nhân viên 0 ngày công có lương theo ngày công bằng 0', () => {
@@ -144,6 +172,43 @@ test('Integration (Neon DB): đồng bộ sequence 12 bảng, guard 1 quản lý
   // 4. Đăng nhập không phân biệt hoa/thường email
   const adminUpper = await User.findByEmail('ADMIN@VISIONHR.VN');
   assert.ok(adminUpper && adminUpper.email.toLowerCase() === 'admin@visionhr.vn');
+
+  // 5. Thống kê Hợp đồng và Bộ lọc trạng thái khớp 100%
+  const [cStats, cActive, cExpiring, cExpired, cTerminated] = await Promise.all([
+    Contract.getStats(),
+    Contract.findAll({ status: 'hieu_luc' }),
+    Contract.findAll({ status: 'sap_het_han' }),
+    Contract.findAll({ status: 'het_han' }),
+    Contract.findAll({ status: 'da_cham_dut' }),
+  ]);
+  assert.equal(cActive.length, Number(cStats.active));
+  assert.equal(cExpiring.length, Number(cStats.expiringSoon));
+  assert.equal(cExpired.length, Number(cStats.expired));
+  assert.equal(cTerminated.length, Number(cStats.terminated));
+
+  // 6. Quỹ phép năm theo Hợp đồng (12 ngày/năm mặc định cho NV có hợp đồng)
+  const leaveSummary = await Leave.getAnnualLeaveSummary(1);
+  assert.ok(Number.isFinite(leaveSummary.annualQuota) && leaveSummary.annualQuota >= 0);
+  assert.equal(
+    leaveSummary.remainingAnnualDays,
+    Math.max(0, leaveSummary.annualQuota - leaveSummary.usedAnnualDays)
+  );
+});
+
+test('FaceRecognition 1:N: giữ ngưỡng chặt 0.55 / margin 0.08 và rút gọn payload embedding', () => {
+  assert.equal(ONE_TO_MANY_THRESHOLD, 0.55);
+  assert.equal(ONE_TO_MANY_MARGIN, 0.08);
+  assert.equal(ONE_TO_ONE_THRESHOLD, 0.40);
+
+  const emb = Array.from({ length: 512 }, (_, i) => (i === 0 ? 1 : 0));
+  const lightweight = buildLightweightCandidates([
+    { id: 1, code: 'NV001', name: 'A', face_data: JSON.stringify({ image: 'data:image/jpeg;base64,HEAVY_BASE64', embedding: emb }) },
+    { id: 2, code: 'NV002', name: 'B', face_data: JSON.stringify({ image: 'data:image/jpeg;base64,LEGACY_ONLY' }) },
+  ]);
+
+  assert.equal(lightweight[0].face_data.image, undefined);
+  assert.equal(lightweight[0].face_data.embedding.length, 512);
+  assert.ok(String(lightweight[1].face_data).includes('LEGACY_ONLY'));
 });
 
 test.after(async () => {

@@ -10,6 +10,7 @@ const {
   updateContract,
   renewContract,
   terminateContract,
+  syncContractSchedule,
 } = require('../controllers/contractController');
 
 const router = express.Router();
@@ -39,5 +40,6 @@ router.post('/', requireHROrAdmin, createContract);
 router.put('/:id', requireHROrAdmin, updateContract);
 router.post('/:id/renew', requireHROrAdmin, renewContract);
 router.patch('/:id/terminate', requireHROrAdmin, terminateContract);
+router.post('/:id/sync-schedule', requireHROrAdmin, syncContractSchedule);
 
 module.exports = router;

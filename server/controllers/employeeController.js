@@ -401,11 +401,15 @@ async function enrollFace(req, res) {
     const employee = await Employee.findById(targetId);
     if (!employee) return res.status(404).json({ message: 'Không tìm thấy nhân viên.' });
 
-    // 1. Kiểm tra ảnh có khuôn mặt hay không
+    // 1. Kiểm tra ảnh có đúng 1 khuôn mặt hợp lệ hay không
     const detection = await detectFace(imageBase64);
     if (!detection.faceDetected) {
       return res.status(400).json({
-        message: 'Không phát hiện khuôn mặt hợp lệ trong ảnh. Vui lòng chụp rõ mặt chính diện, đủ ánh sáng và không bị che khuất.',
+        message:
+          detection.message ||
+          'Không phát hiện khuôn mặt hợp lệ trong ảnh. Vui lòng chụp rõ mặt chính diện, đủ ánh sáng và không bị che khuất.',
+        multipleFaces: Boolean(detection.multipleFaces),
+        faceCount: detection.faceCount || 0,
       });
     }
 

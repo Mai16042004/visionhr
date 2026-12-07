@@ -131,7 +131,10 @@ export default function ContractDetailModal({
               <strong style={{ color: '#0f172a' }}>ĐIỀU 2: CHẾ ĐỘ LÀM VIỆC & CHẤM CÔNG NHẬN DIỆN KHUÔN MẶT</strong>
               <div style={{ marginTop: 4, color: '#334155' }}>
                 - <strong>Số ngày công tiêu chuẩn:</strong> <span style={{ color: '#2563eb', fontWeight: 800 }}>{contract.standardWorkDays} ngày công / tháng</span> (từ Thứ 2 đến Thứ 7 hàng tuần, nghỉ Chủ Nhật).<br />
-                - Thời gian làm việc: Ca Sáng (08:00 - 12:00) & Ca Chiều (13:00 - 17:00).<br />
+                - <strong>Ca làm việc áp dụng:</strong>{' '}
+                {contract.shiftName
+                  ? <><strong>{contract.shiftName}</strong>{contract.shiftStartTime && contract.shiftEndTime ? ` (${String(contract.shiftStartTime).slice(0, 5)} - ${String(contract.shiftEndTime).slice(0, 5)})` : ''} — Tự động phân lịch xuyên suốt thời hạn hợp đồng.</>
+                  : 'Ca Hành chính (08:00 - 17:00, nghỉ trưa 12:00 - 13:00).'}<br />
                 - <strong>Hình thức điểm danh:</strong> Bắt buộc quét nhận diện khuôn mặt người thật (Anti-Spoofing AI Kiosk) khi vào ca và ra ca.
               </div>
             </div>

@@ -97,7 +97,10 @@ async function faceCheckIn(req, res) {
 
     res.json(result);
   } catch (err) {
-    res.status(400).json({ message: err.message });
+    res.status(400).json({
+      message: err.message,
+      ...(err.ambiguous ? { ambiguous: true } : {}),
+    });
   }
 }
 

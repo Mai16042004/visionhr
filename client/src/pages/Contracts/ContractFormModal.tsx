@@ -1,7 +1,7 @@
 import React from 'react';
 import Modal from '../../components/Modal/Modal';
 import Button from '../../components/Button/Button';
-import { Employee } from '../../types';
+import { Employee, Shift } from '../../types';
 import { ContractType, ContractStatus } from '../../services/contractApi';
 import { STANDARD_POSITIONS } from '../../constants/jobPositions';
 
@@ -17,6 +17,7 @@ export interface ContractFormData {
   standardWorkDays: string;
   annualLeaveDays: string;
   salaryPercentage: string;
+  shiftId: string;
   position: string;
   workLocation: string;
   note: string;
@@ -30,6 +31,7 @@ interface ContractFormModalProps {
   formData: ContractFormData;
   setFormData: React.Dispatch<React.SetStateAction<ContractFormData>>;
   employees: Employee[];
+  shifts: Shift[];
   saving: boolean;
   formError: string;
   onEmployeeSelect: (empId: string) => void;
@@ -61,6 +63,7 @@ export default function ContractFormModal({
   formData,
   setFormData,
   employees,
+  shifts,
   saving,
   formError,
   onEmployeeSelect,
@@ -128,23 +131,28 @@ export default function ContractFormModal({
             >
               <option value="thu_viec">HĐ Thử việc (02 tháng, 85% lương)</option>
               <option value="xac_dinh_thoi_han">HĐ Xác định thời hạn (01 năm, 100% lương)</option>
+              <option value="khong_xac_dinh_thoi_han">HĐ Không xác định thời hạn (100% lương)</option>
+              <option value="thoi_vu">HĐ Thực tập / Thời vụ (03 tháng, không BHXH)</option>
             </select>
           </div>
 
           <div>
             <label style={labelStyle}>Chức Danh Công Việc</label>
-            <input
+            <select
               style={inputStyle}
-              list="contract-positions-list"
               value={formData.position}
               onChange={(e) => setFormData((prev) => ({ ...prev, position: e.target.value }))}
-              placeholder="Chọn hoặc nhập chức vụ..."
-            />
-            <datalist id="contract-positions-list">
+            >
+              <option value="">-- Chọn chức danh --</option>
               {STANDARD_POSITIONS.map((pos) => (
-                <option key={pos} value={pos} />
+                <option key={pos} value={pos}>
+                  {pos}
+                </option>
               ))}
-            </datalist>
+              {formData.position && !STANDARD_POSITIONS.includes(formData.position as any) && (
+                <option value={formData.position}>{formData.position}</option>
+              )}
+            </select>
           </div>
         </div>
 
@@ -203,6 +211,7 @@ export default function ContractFormModal({
               value={formData.insuranceSalary}
               onChange={(e) => setFormData((prev) => ({ ...prev, insuranceSalary: e.target.value }))}
             />
+            <span style={{ fontSize: 11, color: '#6b7280' }}>Mức căn cứ trích 10.5% BH (VD: 5tr → trừ 525k/tháng)</span>
           </div>
         </div>
 
@@ -238,7 +247,30 @@ export default function ContractFormModal({
               value={formData.salaryPercentage}
               onChange={(e) => setFormData((prev) => ({ ...prev, salaryPercentage: e.target.value }))}
             />
-            <span style={{ fontSize: 11, color: '#6b7280' }}>85% hoặc 100%</span>
+            <span style={{ fontSize: 11, color: '#6b7280' }}>Điều 26 BLLĐ: ≥ 85% thử việc / 100% chính thức</span>
+          </div>
+        </div>
+
+        <div>
+          <label style={labelStyle}>Ca Làm Việc Áp Dụng (Tự động phân lịch theo thời hạn HĐ) *</label>
+          <select
+            style={{ ...inputStyle, borderColor: '#93c5fd', background: '#f8fafc', fontWeight: 600 }}
+            required={shifts.length > 0}
+            value={formData.shiftId}
+            onChange={(e) => setFormData((prev) => ({ ...prev, shiftId: e.target.value }))}
+          >
+            {shifts.length === 0 ? (
+              <option value="">Ca Hành chính mặc định (08:00 - 17:00)</option>
+            ) : (
+              shifts.map((s) => (
+                <option key={s.id} value={String(s.id)}>
+                  {s.name} ({s.startTime} - {s.endTime})
+                </option>
+              ))
+            )}
+          </select>
+          <div style={{ fontSize: 11.5, color: '#1d4ed8', marginTop: 4, background: '#eff6ff', padding: '6px 10px', borderRadius: 6, border: '1px solid #bfdbfe' }}>
+            🗓️ Sau khi lưu, hệ thống tự động phân công ca này (T2–T7, nghỉ CN) xuyên suốt từ <strong>Ngày hiệu lực</strong> đến <strong>Ngày hết hạn hợp đồng</strong> (với HĐ không thời hạn sẽ tự sinh trước 12 tháng).
           </div>
         </div>
 

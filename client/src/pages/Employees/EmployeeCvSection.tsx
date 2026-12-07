@@ -33,7 +33,7 @@ export default function EmployeeCvSection({
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#184a8c', fontWeight: 700, fontSize: 14 }}>
         <FileText size={18} />
-        <span>HỒ SƠ ỨNG VIÊN & TỆP CV ĐÍNH KÈM</span>
+        <span>HỒ SƠ LÝ LỊCH & TỆP CV NHÂN VIÊN</span>
       </div>
 
       {cv ? (

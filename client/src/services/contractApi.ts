@@ -24,6 +24,10 @@ export interface Contract {
   standardWorkDays: number;
   annualLeaveDays: number;
   salaryPercentage: number;
+  shiftId?: number | null;
+  shiftName?: string | null;
+  shiftStartTime?: string | null;
+  shiftEndTime?: string | null;
   position?: string;
   workLocation?: string;
   note?: string;
@@ -71,19 +75,24 @@ export const getNextContractCode = async (type?: string): Promise<{ nextCode: st
   return data;
 };
 
-// Tạo mới hợp đồng
-export const createContract = async (payload: Partial<Contract>): Promise<{ id: number; message: string }> => {
+// Tạo mới hợp đồng (tự động phân ca theo thời hạn hợp đồng)
+export const createContract = async (
+  payload: Partial<Contract>
+): Promise<{ id: number; scheduledDays?: number; shiftName?: string | null; message: string }> => {
   const { data } = await axiosClient.post('/contracts', payload);
   return data;
 };
 
 // Cập nhật hợp đồng
-export const updateContract = async (id: number | string, payload: Partial<Contract>): Promise<{ message: string }> => {
+export const updateContract = async (
+  id: number | string,
+  payload: Partial<Contract>
+): Promise<{ scheduledDays?: number; message: string }> => {
   const { data } = await axiosClient.put(`/contracts/${id}`, payload);
   return data;
 };
 
-// Gia hạn hợp đồng
+// Gia hạn hợp đồng (tự động phân ca cho kỳ hợp đồng mới)
 export const renewContract = async (
   id: number | string,
   payload: {
@@ -93,10 +102,20 @@ export const renewContract = async (
     newExpireDate?: string;
     newBaseSalary?: number;
     newInsuranceSalary?: number;
+    shiftId?: number | null;
     note?: string;
   }
-): Promise<{ id: number; newContractCode: string; message: string }> => {
+): Promise<{ id: number; newContractCode: string; scheduledDays?: number; shiftName?: string | null; message: string }> => {
   const { data } = await axiosClient.post(`/contracts/${id}/renew`, payload);
+  return data;
+};
+
+// Đồng bộ lại lịch phân ca cho 1 hợp đồng
+export const syncContractSchedule = async (
+  id: number | string,
+  shiftId?: number
+): Promise<{ success: boolean; scheduledDays: number; shiftName: string; message: string }> => {
+  const { data } = await axiosClient.post(`/contracts/${id}/sync-schedule`, shiftId ? { shiftId } : {});
   return data;
 };
 

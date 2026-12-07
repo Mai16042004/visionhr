@@ -48,6 +48,67 @@ const Leave = {
       [reason || null, id]
     );
   },
+
+  async getAnnualLeaveSummary(employeeId, targetYear = new Date().getFullYear()) {
+    const year = Number(targetYear) || new Date().getFullYear();
+
+    // 1. Lấy quỹ phép năm từ Hợp đồng hiệu lực mới nhất của nhân viên (mặc định 12 ngày/năm theo Điều 113 BLLĐ)
+    const [contractRows] = await pool.query(
+      `SELECT so_hop_dong AS contractCode, loai_hop_dong AS contractType,
+              so_ngay_phep_nam AS annualLeaveDays, trang_thai AS status
+       FROM hop_dong_lao_dong
+       WHERE ma_nhan_vien = ? AND trang_thai != 'da_cham_dut'
+       ORDER BY ma_hop_dong DESC
+       LIMIT 1`,
+      [employeeId]
+    );
+    const activeContract = contractRows[0] || null;
+    const annualQuota =
+      activeContract && activeContract.annualLeaveDays !== null && activeContract.annualLeaveDays !== undefined
+        ? Number(activeContract.annualLeaveDays)
+        : 12;
+
+    // 2. Thống kê các đơn nghỉ trong năm (phân tách Phép năm hưởng lương và Nghỉ không lương / Chế độ khác)
+    const yearExpr = pool.isPostgres ? 'EXTRACT(YEAR FROM tu_ngay)' : 'YEAR(tu_ngay)';
+    const daysExpr = pool.isPostgres ? '((den_ngay::date - tu_ngay::date) + 1)' : '(DATEDIFF(den_ngay, tu_ngay) + 1)';
+    const [leaveRows] = await pool.query(
+      `SELECT loai_phep AS type, trang_thai AS status, ${daysExpr} AS days
+       FROM don_nghi_phep
+       WHERE ma_nhan_vien = ? AND ${yearExpr} = ?`,
+      [employeeId, year]
+    );
+
+    let usedAnnualDays = 0;
+    let pendingAnnualDays = 0;
+    let usedUnpaidDays = 0;
+
+    for (const row of leaveRows) {
+      const days = Math.max(0, Number(row.days || 0));
+      const t = String(row.type || '').toLowerCase();
+      const isAnnualPaid = t.includes('phép năm') || (!t.includes('không lương') && !t.includes('thai sản') && !t.includes('chế độ') && !t.includes('việc riêng') && !t.includes('bệnh'));
+
+      if (isAnnualPaid) {
+        if (row.status === 'da_duyet') usedAnnualDays += days;
+        else if (row.status === 'cho_duyet') pendingAnnualDays += days;
+      } else if (row.status === 'da_duyet') {
+        usedUnpaidDays += days;
+      }
+    }
+
+    const remainingAnnualDays = Math.max(0, annualQuota - usedAnnualDays);
+
+    return {
+      year,
+      annualQuota,
+      usedAnnualDays,
+      pendingAnnualDays,
+      remainingAnnualDays,
+      usedUnpaidDays,
+      contractCode: activeContract?.contractCode || null,
+      contractType: activeContract?.contractType || null,
+      hasActiveContract: Boolean(activeContract),
+    };
+  },
 };
 
 module.exports = Leave;

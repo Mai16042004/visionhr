@@ -135,25 +135,69 @@ async function checkDuplicateFace(imageBase64, candidates = [], targetEmployeeId
   return { isDuplicate: false };
 }
 
-// So khớp khuôn mặt khi chấm công (Kiosk / Terminal)
-async function matchFace(croppedFace, candidates = [], embedding = null) {
+// Chuẩn hóa danh sách ứng viên gọn nhẹ cho đối chiếu 1:N (loại bỏ ảnh base64 nặng nếu đã có embedding)
+function buildLightweightCandidates(candidates = []) {
+  return candidates.map((c) => {
+    const raw = c.face_data || c.du_lieu_khuon_mat;
+    let parsed = null;
+    if (typeof raw === 'object' && raw !== null) {
+      parsed = raw;
+    } else if (typeof raw === 'string') {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (parsed && (Array.isArray(parsed.embedding) || Array.isArray(parsed.embeddings))) {
+      return {
+        id: c.id || c.ma_nhan_vien,
+        code: c.code || c.ma_so,
+        name: c.name || c.ho_ten,
+        face_data: {
+          embedding: parsed.embedding || null,
+          ...(Array.isArray(parsed.embeddings) ? { embeddings: parsed.embeddings } : {}),
+        },
+      };
+    }
+
+    return { ...c, face_data: raw };
+  });
+}
+
+// So khớp khuôn mặt khi chấm công (Kiosk 1:N hoặc Xác minh 1:1)
+async function matchFace(croppedFace, candidates = [], embedding = null, options = {}) {
   if (!candidates || candidates.length === 0) {
     return { employeeId: null, employeeName: null, confidence: 0.0 };
   }
 
-  // Chuẩn bị candidates đúng format
-  const normalizedCandidates = candidates.map((c) => {
-    const fd = c.face_data || c.du_lieu_khuon_mat;
-    return { ...c, face_data: fd };
-  });
+  const {
+    mode = candidates.length > 1 ? '1:N' : '1:1',
+    secondCroppedFace = null,
+    secondEmbedding = null,
+    threshold = null,
+    margin = null,
+  } = options || {};
+
+  // Với 1:N, chỉ truyền vector embedding để giảm payload hàng trăm lần qua Tunnel
+  const normalizedCandidates =
+    mode === '1:N'
+      ? buildLightweightCandidates(candidates)
+      : candidates.map((c) => ({ ...c, face_data: c.face_data || c.du_lieu_khuon_mat }));
 
   try {
     const { data } = await aiClient.post('/match-face', {
       croppedFace,
       candidates: normalizedCandidates,
       embedding,
+      secondCroppedFace,
+      secondEmbedding,
+      mode,
+      threshold,
+      margin,
     });
-    if (data && data.employeeId) {
+    if (data) {
       return data;
     }
   } catch (err) {
@@ -181,4 +225,5 @@ module.exports = {
   detectFace,
   checkDuplicateFace,
   matchFace,
+  buildLightweightCandidates,
 };

@@ -69,6 +69,13 @@ export const bulkAssignSchedule = async (payload: {
   return data;
 };
 
+export const syncSchedulesFromContracts = async (payload?: {
+  departmentId?: number | string;
+}): Promise<{ success: boolean; syncedContracts: number; totalScheduledDays: number; message: string }> => {
+  const { data } = await axiosClient.post('/schedules/sync-from-contracts', payload || {});
+  return data;
+};
+
 export const deleteSchedule = async (id: number): Promise<{ success: boolean; message: string }> => {
   const { data } = await axiosClient.delete(`/schedules/${id}`);
   return data;

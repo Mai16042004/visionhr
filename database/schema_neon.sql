@@ -146,6 +146,7 @@ CREATE TABLE hop_dong_lao_dong (
   so_cong_chuan INT NOT NULL DEFAULT 26,
   so_ngay_phep_nam INT NOT NULL DEFAULT 12,
   phan_tram_luong INT NOT NULL DEFAULT 100,
+  ma_ca INT NULL REFERENCES ca_lam_viec(ma_ca) ON DELETE SET NULL,
   chuc_danh VARCHAR(150) NULL,
   dia_diem_lam_viec VARCHAR(255) DEFAULT 'Trụ sở chính VisionHR',
   ghi_chu TEXT NULL,

@@ -1,8 +1,25 @@
 import axiosClient from '../utils/axiosClient';
 import { LeaveRequest } from '../types';
 
+export interface LeaveQuotaSummary {
+  year: number;
+  annualQuota: number;
+  usedAnnualDays: number;
+  pendingAnnualDays: number;
+  remainingAnnualDays: number;
+  usedUnpaidDays: number;
+  contractCode?: string | null;
+  contractType?: string | null;
+  hasActiveContract?: boolean;
+}
+
 export const getLeaveRequests = async (): Promise<LeaveRequest[]> => {
   const { data } = await axiosClient.get('/leave');
+  return data;
+};
+
+export const getMyLeaveQuota = async (year?: number): Promise<LeaveQuotaSummary> => {
+  const { data } = await axiosClient.get('/leave/quota', { params: year ? { year } : undefined });
   return data;
 };
 

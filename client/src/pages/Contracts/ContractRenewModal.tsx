@@ -2,6 +2,7 @@ import React from 'react';
 import Modal from '../../components/Modal/Modal';
 import Button from '../../components/Button/Button';
 import { Contract, ContractType } from '../../services/contractApi';
+import { Shift } from '../../types';
 import { formatDisplayDate } from '../../utils/formatters';
 
 export interface RenewFormData {
@@ -10,6 +11,7 @@ export interface RenewFormData {
   newEffectiveDate: string;
   newExpireDate: string;
   newBaseSalary: string;
+  shiftId: string;
   note: string;
 }
 
@@ -20,6 +22,7 @@ interface ContractRenewModalProps {
   contract: Contract | null;
   renewForm: RenewFormData;
   setRenewForm: React.Dispatch<React.SetStateAction<RenewFormData>>;
+  shifts: Shift[];
   saving: boolean;
 }
 
@@ -48,6 +51,7 @@ export default function ContractRenewModal({
   contract,
   renewForm,
   setRenewForm,
+  shifts,
   saving,
 }: ContractRenewModalProps) {
   return (
@@ -136,6 +140,28 @@ export default function ContractRenewModal({
             value={renewForm.newBaseSalary}
             onChange={(e) => setRenewForm((prev) => ({ ...prev, newBaseSalary: e.target.value }))}
           />
+        </div>
+
+        <div>
+          <label style={labelStyle}>Ca Làm Việc Kỳ Hợp Đồng Mới (Tự động phân lịch) *</label>
+          <select
+            style={{ ...inputStyle, borderColor: '#86efac', background: '#f0fdf4', fontWeight: 600 }}
+            value={renewForm.shiftId}
+            onChange={(e) => setRenewForm((prev) => ({ ...prev, shiftId: e.target.value }))}
+          >
+            {shifts.length === 0 ? (
+              <option value="">Ca Hành chính mặc định (08:00 - 17:00)</option>
+            ) : (
+              shifts.map((s) => (
+                <option key={s.id} value={String(s.id)}>
+                  {s.name} ({s.startTime} - {s.endTime})
+                </option>
+              ))
+            )}
+          </select>
+          <div style={{ fontSize: 11.5, color: '#15803d', marginTop: 4 }}>
+            🗓️ Hệ thống tự động tạo tiếp lịch làm việc T2–T7 đến ngày hết hạn hợp đồng mới.
+          </div>
         </div>
 
         <div>

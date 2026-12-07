@@ -44,8 +44,8 @@ export default function Modal({
           borderRadius: 16,
           width: width,
           maxWidth: maxWidth,
-          maxHeight: '92vh',
-          overflowY: 'auto',
+          maxHeight: '90vh',
+          overflow: 'hidden',
           boxShadow: '0 24px 48px -12px rgba(15, 23, 42, 0.25), 0 12px 20px -8px rgba(15, 23, 42, 0.12)',
           display: 'flex',
           flexDirection: 'column',
@@ -90,7 +90,7 @@ export default function Modal({
             ×
           </button>
         </div>
-        <div className="vhr-modal-body" style={{ padding: '24px 28px', flex: 1 }}>{children}</div>
+        <div className="vhr-modal-body" style={{ padding: '20px 26px', flex: 1, overflowY: 'auto', minHeight: 0 }}>{children}</div>
         {footer && (
           <div
             className="vhr-modal-footer"

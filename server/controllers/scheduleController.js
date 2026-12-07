@@ -1,15 +1,13 @@
 const Schedule = require('../models/Schedule');
 const Employee = require('../models/Employee');
+const Contract = require('../models/Contract');
 const User = require('../models/User');
 const pool = require('../config/db');
 
-// Tính ngày Thứ 2 của tuần kế tiếp (YYYY-MM-DD) theo giờ địa phương
-function getNextMondayDateStr(refDate = new Date()) {
+// Ngày hôm nay theo giờ địa phương (YYYY-MM-DD)
+function getTodayDateStr(refDate = new Date()) {
   const d = new Date(refDate);
   d.setHours(12, 0, 0, 0);
-  const day = d.getDay(); // 0: CN, 1: T2 ... 6: T7
-  const daysToAdd = day === 0 ? 1 : 8 - day;
-  d.setDate(d.getDate() + daysToAdd);
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
@@ -19,6 +17,79 @@ function getNextMondayDateStr(refDate = new Date()) {
 function formatVNDate(dateStr) {
   const [y, m, d] = String(dateStr || '').slice(0, 10).split('-');
   return d && m && y ? `${d}/${m}/${y}` : dateStr;
+}
+
+// Kiểm tra hợp đồng hiệu lực của nhân viên trước khi cho phép phân ca (chặn nếu HĐ đã hết hạn hoặc phân vượt ngày hết hạn)
+async function assertEmployeeContractAllowsSchedule(employeeId, startDate, endDate, todayStr) {
+  const emp = await Employee.findById(Number(employeeId));
+  if (!emp) {
+    const err = new Error(`Không tìm thấy nhân viên ID #${employeeId}.`);
+    err.status = 404;
+    throw err;
+  }
+  if (emp.status === 'da_nghi_viec') {
+    const err = new Error(`Nhân viên ${emp.name} (${emp.code}) đã nghỉ việc, không thể phân lịch làm việc.`);
+    err.status = 400;
+    throw err;
+  }
+
+  const effExpr = pool.isPostgres ? "TO_CHAR(ngay_hieu_luc, 'YYYY-MM-DD')" : "DATE_FORMAT(ngay_hieu_luc, '%Y-%m-%d')";
+  const expExpr = pool.isPostgres ? "TO_CHAR(ngay_het_han, 'YYYY-MM-DD')" : "DATE_FORMAT(ngay_het_han, '%Y-%m-%d')";
+  const [contracts] = await pool.query(
+    `SELECT ma_hop_dong AS id, so_hop_dong AS contractCode, trang_thai AS status,
+            ${effExpr} AS effectiveDate, ${expExpr} AS expireDate
+     FROM hop_dong_lao_dong
+     WHERE ma_nhan_vien = ? AND trang_thai != 'da_cham_dut'
+     ORDER BY ma_hop_dong DESC`,
+    [Number(employeeId)]
+  );
+
+  if (contracts.length === 0) {
+    const err = new Error(
+      `Nhân viên ${emp.name} (${emp.code}) chưa có hợp đồng lao động đang hiệu lực (hoặc đã thanh lý). Vui lòng tạo/gia hạn hợp đồng trước khi phân lịch.`
+    );
+    err.status = 400;
+    throw err;
+  }
+
+  const validContract = contracts.find((c) => {
+    if (c.status === 'het_han') return false;
+    if (c.expireDate && c.expireDate < todayStr) return false;
+    if (c.effectiveDate && startDate < c.effectiveDate) return false;
+    if (c.expireDate && endDate > c.expireDate) return false;
+    return true;
+  });
+
+  if (!validContract) {
+    const latest = contracts[0];
+    if (latest.status === 'het_han' || (latest.expireDate && latest.expireDate < todayStr)) {
+      const err = new Error(
+        `Hợp đồng ${latest.contractCode} của ${emp.name} (${emp.code}) đã hết hạn từ ngày ${formatVNDate(
+          latest.expireDate
+        )}. Không thể phân lịch làm việc cho tới khi gia hạn hợp đồng!`
+      );
+      err.status = 400;
+      throw err;
+    }
+    if (latest.expireDate && endDate > latest.expireDate) {
+      const err = new Error(
+        `Không thể phân lịch tới ngày ${formatVNDate(endDate)} vì hợp đồng ${latest.contractCode} của ${emp.name} (${emp.code}) hết hạn vào ${formatVNDate(
+          latest.expireDate
+        )}. Vui lòng gia hạn hợp đồng trước!`
+      );
+      err.status = 400;
+      throw err;
+    }
+    if (latest.effectiveDate && startDate < latest.effectiveDate) {
+      const err = new Error(
+        `Không thể phân lịch trước ngày hiệu lực hợp đồng (${formatVNDate(latest.effectiveDate)}) của ${emp.name} (${emp.code}).`
+      );
+      err.status = 400;
+      throw err;
+    }
+  }
+
+  return emp;
 }
 
 // Lấy lịch làm việc của chính nhân viên đang đăng nhập
@@ -97,21 +168,20 @@ async function assignSchedule(req, res) {
     }
 
     const cleanDate = String(date).slice(0, 10);
-    const nextMondayStr = getNextMondayDateStr();
-    if (cleanDate < nextMondayStr) {
+    const todayStr = getTodayDateStr();
+    if (cleanDate < todayStr) {
       return res.status(400).json({
-        message: `Chỉ được phép phân lịch hoặc xếp thêm ca cuối tuần cho tuần kế tiếp (từ ngày ${formatVNDate(
-          nextMondayStr
-        )} trở đi). Không được xếp ca ngay ngày hôm nay hoặc tuần hiện tại.`,
+        message: `Không thể sửa đổi hoặc phân ca cho ngày trong quá khứ (chỉ điều chỉnh từ hôm nay ${formatVNDate(
+          todayStr
+        )} trở đi).`,
       });
     }
 
+    const emp = await assertEmployeeContractAllowsSchedule(employeeId, cleanDate, cleanDate, todayStr);
+
     // Nếu là Quản lý bộ phận: chỉ được phân lịch cho nhân viên thuộc phòng ban mình quản lý
     if (req.user && req.user.role === 'manager') {
-      const [emp, mgrDept] = await Promise.all([
-        Employee.findById(Number(employeeId)),
-        User.resolveManagerDepartment(req.user),
-      ]);
+      const mgrDept = await User.resolveManagerDepartment(req.user);
       if (mgrDept?.departmentId && emp && Number(emp.department_id) !== Number(mgrDept.departmentId)) {
         return res.status(403).json({ message: 'Bạn chỉ được phép phân ca cho nhân viên thuộc phòng ban mình quản lý.' });
       }
@@ -137,7 +207,7 @@ async function assignSchedule(req, res) {
     });
   } catch (err) {
     console.error('[ScheduleController] assignSchedule error:', err);
-    res.status(500).json({ message: 'Lỗi khi phân ca: ' + err.message });
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'Lỗi khi phân ca: ' + err.message });
   }
 }
 
@@ -151,14 +221,18 @@ async function bulkAssignSchedule(req, res) {
 
     const cleanStart = String(startDate).slice(0, 10);
     const cleanEnd = String(endDate).slice(0, 10);
-    const nextMondayStr = getNextMondayDateStr();
+    const todayStr = getTodayDateStr();
 
-    if (cleanStart < nextMondayStr || cleanEnd < cleanStart) {
+    if (cleanStart < todayStr || cleanEnd < cleanStart) {
       return res.status(400).json({
-        message: `Phân ca hàng loạt chỉ áp dụng cho tuần kế tiếp trở đi (từ ngày ${formatVNDate(
-          nextMondayStr
-        )}). Không được phân ca lùi ngày hoặc ngay trong tuần hiện tại.`,
+        message: `Điều chỉnh ca theo khoảng ngày chỉ áp dụng từ hôm nay (${formatVNDate(
+          todayStr
+        )}) trở đi và Ngày kết thúc phải sau Ngày bắt đầu.`,
       });
+    }
+
+    for (const empId of employeeIds) {
+      await assertEmployeeContractAllowsSchedule(empId, cleanStart, cleanEnd, todayStr);
     }
 
     const affected = await Schedule.bulkAssign({
@@ -170,14 +244,79 @@ async function bulkAssignSchedule(req, res) {
       assignedBy: req.user ? req.user.id : null,
     });
 
-    res.json({ success: true, message: `Phân ca tuần mới thành công (${affected} lượt phân công).` });
+    res.json({ success: true, message: `Đã cập nhật phân công ca theo khoảng ngày (${affected} lượt ca).` });
   } catch (err) {
     console.error('[ScheduleController] bulkAssignSchedule error:', err);
-    res.status(500).json({ message: 'Lỗi khi phân ca hàng loạt: ' + err.message });
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'Lỗi khi phân ca hàng loạt: ' + err.message });
   }
 }
 
-// Xóa/hủy phân ca (chỉ cho phép hủy ca của tuần kế tiếp trở đi)
+// Đồng bộ phân công tự động từ toàn bộ Hợp đồng đang hiệu lực
+async function syncSchedulesFromContracts(req, res) {
+  try {
+    await Contract.ensureShiftColumn();
+    let filterDeptId = req.body?.departmentId ? Number(req.body.departmentId) : null;
+    if (req.user && req.user.role === 'manager') {
+      const mgrDept = await User.resolveManagerDepartment(req.user);
+      if (mgrDept?.departmentId) filterDeptId = mgrDept.departmentId;
+    }
+
+    const defaultShift = await Schedule.resolveDefaultShift(null);
+    if (!defaultShift) {
+      return res.status(400).json({ message: 'Chưa có danh mục ca làm việc để đồng bộ.' });
+    }
+
+    const effExpr = pool.isPostgres ? "TO_CHAR(c.ngay_hieu_luc, 'YYYY-MM-DD')" : "DATE_FORMAT(c.ngay_hieu_luc, '%Y-%m-%d')";
+    const expExpr = pool.isPostgres ? "TO_CHAR(c.ngay_het_han, 'YYYY-MM-DD')" : "DATE_FORMAT(c.ngay_het_han, '%Y-%m-%d')";
+    let sql = `
+      SELECT c.ma_hop_dong AS id, c.so_hop_dong AS contractCode, c.ma_nhan_vien AS employeeId,
+             c.ma_ca AS shiftId, ${effExpr} AS effectiveDate, ${expExpr} AS expireDate
+      FROM hop_dong_lao_dong c
+      JOIN nhan_vien e ON e.ma_nhan_vien = c.ma_nhan_vien
+      WHERE c.trang_thai IN ('hieu_luc', 'sap_het_han')
+        AND (e.trang_thai IS NULL OR e.trang_thai != 'da_nghi_viec')
+    `;
+    const params = [];
+    if (filterDeptId) {
+      sql += ' AND e.ma_phong_ban = ?';
+      params.push(filterDeptId);
+    }
+    sql += ' ORDER BY c.ma_hop_dong ASC';
+
+    const [contracts] = await pool.query(sql, params);
+    let syncedContracts = 0;
+    let totalScheduledDays = 0;
+
+    for (const c of contracts) {
+      const shiftIdToUse = c.shiftId || defaultShift.id;
+      if (!c.shiftId) {
+        await pool.query('UPDATE hop_dong_lao_dong SET ma_ca = ? WHERE ma_hop_dong = ?', [shiftIdToUse, c.id]);
+      }
+      const resAssign = await Schedule.assignForContract({
+        employeeId: c.employeeId,
+        shiftId: shiftIdToUse,
+        startDate: c.effectiveDate,
+        endDate: c.expireDate || null,
+        contractCode: c.contractCode,
+        assignedBy: req.user?.id || null,
+      });
+      syncedContracts++;
+      totalScheduledDays += resAssign.scheduledDays;
+    }
+
+    res.json({
+      success: true,
+      syncedContracts,
+      totalScheduledDays,
+      message: `Đã tự động đồng bộ lịch làm việc cho ${syncedContracts} hợp đồng hiệu lực (${totalScheduledDays} ngày công T2–T7)!`,
+    });
+  } catch (err) {
+    console.error('[ScheduleController] syncSchedulesFromContracts error:', err);
+    res.status(500).json({ message: 'Lỗi khi đồng bộ lịch từ hợp đồng: ' + err.message });
+  }
+}
+
+// Xóa/hủy phân ca (chỉ cho phép hủy ca từ hôm nay trở đi)
 async function deleteSchedule(req, res) {
   try {
     const { id } = req.params;
@@ -186,11 +325,11 @@ async function deleteSchedule(req, res) {
       `SELECT ${dateExpr} AS date FROM lich_lam_viec WHERE id = ?`,
       [Number(id)]
     );
-    const nextMondayStr = getNextMondayDateStr();
-    if (rows.length > 0 && rows[0].date < nextMondayStr) {
+    const todayStr = getTodayDateStr();
+    if (rows.length > 0 && rows[0].date < todayStr) {
       return res.status(400).json({
-        message: `Không thể xóa ca làm việc của tuần hiện tại hoặc quá khứ (chỉ điều chỉnh lịch từ ngày ${formatVNDate(
-          nextMondayStr
+        message: `Không thể xóa ca làm việc trong quá khứ (chỉ điều chỉnh từ hôm nay ${formatVNDate(
+          todayStr
         )} trở đi).`,
       });
     }
@@ -208,5 +347,6 @@ module.exports = {
   getSchedules,
   assignSchedule,
   bulkAssignSchedule,
+  syncSchedulesFromContracts,
   deleteSchedule,
 };

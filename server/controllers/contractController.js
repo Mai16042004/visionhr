@@ -1,6 +1,8 @@
 const Contract = require('../models/Contract');
 const Employee = require('../models/Employee');
 const User = require('../models/User');
+const Schedule = require('../models/Schedule');
+const { logAudit } = require('../utils/auditLogger');
 const pool = require('../config/db');
 
 async function resolveUserEmployeeId(user) {
@@ -131,6 +133,7 @@ async function createContract(req, res) {
       standardWorkDays,
       annualLeaveDays,
       salaryPercentage,
+      shiftId,
       position,
       workLocation,
       note,
@@ -153,6 +156,9 @@ async function createContract(req, res) {
       return res.status(404).json({ message: 'Không tìm thấy nhân viên được chỉ định.' });
     }
 
+    const resolvedShift = await Schedule.resolveDefaultShift(shiftId);
+    const contractStatus = status || 'hieu_luc';
+
     const newId = await Contract.create({
       contractCode: contractCode.trim(),
       employeeId,
@@ -165,13 +171,41 @@ async function createContract(req, res) {
       standardWorkDays: Number(standardWorkDays) || 26,
       annualLeaveDays: Number(annualLeaveDays) || 12,
       salaryPercentage: Number(salaryPercentage) || 100,
+      shiftId: resolvedShift?.id || null,
       position: position || emp.position,
       workLocation: workLocation || 'Trụ sở chính VisionHR',
       note,
-      status: status || 'hieu_luc',
+      status: contractStatus,
     });
 
-    res.status(201).json({ id: newId, message: 'Tạo hợp đồng lao động mới thành công!' });
+    let scheduledDays = 0;
+    if ((contractStatus === 'hieu_luc' || contractStatus === 'sap_het_han') && resolvedShift) {
+      const schedRes = await Schedule.assignForContract({
+        employeeId: Number(employeeId),
+        shiftId: resolvedShift.id,
+        startDate: effectiveDate,
+        endDate: expireDate || null,
+        contractCode: contractCode.trim(),
+        assignedBy: req.user?.id || null,
+      });
+      scheduledDays = schedRes.scheduledDays;
+    }
+
+    await logAudit(
+      req.user?.id,
+      `Tạo hợp đồng ${contractCode.trim()} cho ${emp.name} (${emp.code}) - Tự động phân công ${scheduledDays} ngày (${resolvedShift?.name || 'Mặc định'})`,
+      'Hợp đồng'
+    );
+
+    res.status(201).json({
+      id: newId,
+      scheduledDays,
+      shiftId: resolvedShift?.id || null,
+      shiftName: resolvedShift?.name || null,
+      message: scheduledDays > 0
+        ? `Tạo hợp đồng thành công! Hệ thống đã tự động phân ${scheduledDays} ngày làm việc (${resolvedShift.name}) đến hết thời hạn hợp đồng.`
+        : 'Tạo hợp đồng lao động mới thành công!',
+    });
   } catch (err) {
     console.error('[ContractController] createContract error:', err);
     res.status(500).json({ message: 'Lỗi máy chủ khi tạo hợp đồng.', error: err.message });
@@ -198,6 +232,7 @@ async function updateContract(req, res) {
       standardWorkDays,
       annualLeaveDays,
       salaryPercentage,
+      shiftId,
       position,
       workLocation,
       note,
@@ -212,24 +247,49 @@ async function updateContract(req, res) {
       }
     }
 
+    const resolvedShift = await Schedule.resolveDefaultShift(shiftId !== undefined ? shiftId : existing.shiftId);
+    const nextCode = contractCode ? contractCode.trim() : existing.contractCode;
+    const nextEff = effectiveDate || existing.effectiveDate;
+    const nextExp = expireDate !== undefined ? expireDate : existing.expireDate;
+    const nextStatus = status || existing.status;
+
     await Contract.update(id, {
-      contractCode: contractCode ? contractCode.trim() : existing.contractCode,
+      contractCode: nextCode,
       contractType: contractType || existing.contractType,
       signDate: signDate || existing.signDate,
-      effectiveDate: effectiveDate || existing.effectiveDate,
-      expireDate: expireDate !== undefined ? expireDate : existing.expireDate,
+      effectiveDate: nextEff,
+      expireDate: nextExp,
       baseSalary: baseSalary !== undefined ? Number(baseSalary) : existing.baseSalary,
       insuranceSalary: insuranceSalary !== undefined ? Number(insuranceSalary) : existing.insuranceSalary,
       standardWorkDays: standardWorkDays !== undefined ? Number(standardWorkDays) : existing.standardWorkDays,
       annualLeaveDays: annualLeaveDays !== undefined ? Number(annualLeaveDays) : existing.annualLeaveDays,
       salaryPercentage: salaryPercentage !== undefined ? Number(salaryPercentage) : existing.salaryPercentage,
+      shiftId: resolvedShift?.id || null,
       position: position || existing.position,
       workLocation: workLocation || existing.workLocation,
       note: note !== undefined ? note : existing.note,
-      status: status || existing.status,
+      status: nextStatus,
     });
 
-    res.json({ message: 'Cập nhật thông tin hợp đồng thành công!' });
+    let scheduledDays = 0;
+    if ((nextStatus === 'hieu_luc' || nextStatus === 'sap_het_han') && resolvedShift) {
+      const schedRes = await Schedule.assignForContract({
+        employeeId: existing.employeeId,
+        shiftId: resolvedShift.id,
+        startDate: nextEff,
+        endDate: nextExp || null,
+        contractCode: nextCode,
+        assignedBy: req.user?.id || null,
+      });
+      scheduledDays = schedRes.scheduledDays;
+    }
+
+    res.json({
+      scheduledDays,
+      message: scheduledDays > 0
+        ? `Cập nhật hợp đồng và đồng bộ lại ${scheduledDays} ngày lịch làm việc thành công!`
+        : 'Cập nhật thông tin hợp đồng thành công!',
+    });
   } catch (err) {
     console.error('[ContractController] updateContract error:', err);
     res.status(500).json({ message: 'Lỗi máy chủ khi cập nhật hợp đồng.', error: err.message });
@@ -252,6 +312,7 @@ async function renewContract(req, res) {
       newExpireDate,
       newBaseSalary,
       newInsuranceSalary,
+      shiftId,
       note,
     } = req.body;
 
@@ -262,9 +323,11 @@ async function renewContract(req, res) {
       d.setDate(d.getDate() + 1);
       effective = d.toISOString().split('T')[0];
     }
+    const finalEffective = effective || new Date().toISOString().split('T')[0];
 
     // Tự sinh mã nếu không có
     const code = newContractCode || (await Contract.generateNextCode(newContractType));
+    const resolvedShift = await Schedule.resolveDefaultShift(shiftId !== undefined ? shiftId : oldContract.shiftId);
 
     // Nếu chuyển từ Hợp đồng thử việc lên Hợp đồng chính thức: Tự động cập nhật chức vụ thành 'Nhân viên'
     let newPosition = oldContract.position;
@@ -279,13 +342,14 @@ async function renewContract(req, res) {
       employeeId: oldContract.employeeId,
       contractType: newContractType,
       signDate: new Date().toISOString().split('T')[0],
-      effectiveDate: effective || new Date().toISOString().split('T')[0],
+      effectiveDate: finalEffective,
       expireDate: newExpireDate || null,
       baseSalary: newBaseSalary !== undefined ? Number(newBaseSalary) : oldContract.baseSalary,
       insuranceSalary: newInsuranceSalary !== undefined ? Number(newInsuranceSalary) : oldContract.insuranceSalary,
       standardWorkDays: oldContract.standardWorkDays || 26,
       annualLeaveDays: oldContract.annualLeaveDays || 12,
       salaryPercentage: 100,
+      shiftId: resolvedShift?.id || null,
       position: newPosition,
       workLocation: oldContract.workLocation,
       note: note ? `Gia hạn từ ${oldContract.contractCode}. Ghi chú: ${note}` : `Gia hạn từ hợp đồng ${oldContract.contractCode}`,
@@ -299,10 +363,34 @@ async function renewContract(req, res) {
       status: 'het_han',
     });
 
+    // 3. Tự động phân công ca làm việc suốt thời hạn hợp đồng mới
+    let scheduledDays = 0;
+    if (resolvedShift) {
+      const schedRes = await Schedule.assignForContract({
+        employeeId: oldContract.employeeId,
+        shiftId: resolvedShift.id,
+        startDate: finalEffective,
+        endDate: newExpireDate || null,
+        contractCode: code,
+        assignedBy: req.user?.id || null,
+      });
+      scheduledDays = schedRes.scheduledDays;
+    }
+
+    await logAudit(
+      req.user?.id,
+      `Gia hạn HĐ ${oldContract.contractCode} -> ${code}, tự động phân ${scheduledDays} ngày (${resolvedShift?.name || 'Mặc định'})`,
+      'Hợp đồng'
+    );
+
     res.status(201).json({
       id: newId,
       newContractCode: code,
-      message: `Gia hạn thành công! Hợp đồng mới ${code} đã được kích hoạt.`,
+      scheduledDays,
+      shiftName: resolvedShift?.name || null,
+      message: scheduledDays > 0
+        ? `Gia hạn thành công HĐ ${code} và tự động phân công ${scheduledDays} ngày làm việc (${resolvedShift.name}) đến hết hạn!`
+        : `Gia hạn thành công! Hợp đồng mới ${code} đã được kích hoạt.`,
     });
   } catch (err) {
     console.error('[ContractController] renewContract error:', err);
@@ -315,11 +403,59 @@ async function terminateContract(req, res) {
   try {
     const { id } = req.params;
     const { note } = req.body;
+    const existing = await Contract.findById(id);
     await Contract.terminate(id, note);
-    res.json({ message: 'Đã chấm dứt / thanh lý hợp đồng thành công.' });
+    let clearedDays = 0;
+    if (existing?.employeeId) {
+      clearedDays = await Schedule.clearFutureContractSchedules(existing.employeeId);
+    }
+    res.json({
+      clearedDays,
+      message: clearedDays > 0
+        ? `Đã chấm dứt hợp đồng và gỡ bỏ ${clearedDays} ngày phân công tự động trong tương lai.`
+        : 'Đã chấm dứt / thanh lý hợp đồng thành công.',
+    });
   } catch (err) {
     console.error('[ContractController] terminateContract error:', err);
     res.status(500).json({ message: 'Lỗi máy chủ khi chấm dứt hợp đồng.', error: err.message });
+  }
+}
+
+// Đồng bộ lại lịch làm việc tự động theo thời hạn của 1 hợp đồng
+async function syncContractSchedule(req, res) {
+  try {
+    const { id } = req.params;
+    const contract = await Contract.findById(id);
+    if (!contract) {
+      return res.status(404).json({ message: 'Không tìm thấy hợp đồng.' });
+    }
+    if (contract.status === 'da_cham_dut' || contract.status === 'het_han') {
+      return res.status(400).json({ message: 'Hợp đồng đã hết hạn hoặc đã thanh lý, vui lòng gia hạn trước khi đồng bộ lịch.' });
+    }
+    const shift = await Schedule.resolveDefaultShift(req.body?.shiftId || contract.shiftId);
+    if (!shift) {
+      return res.status(400).json({ message: 'Chưa có danh mục ca làm việc trong hệ thống.' });
+    }
+    if (!contract.shiftId) {
+      await Contract.update(id, { ...contract, shiftId: shift.id });
+    }
+    const schedRes = await Schedule.assignForContract({
+      employeeId: contract.employeeId,
+      shiftId: shift.id,
+      startDate: contract.effectiveDate,
+      endDate: contract.expireDate || null,
+      contractCode: contract.contractCode,
+      assignedBy: req.user?.id || null,
+    });
+    res.json({
+      success: true,
+      scheduledDays: schedRes.scheduledDays,
+      shiftName: shift.name,
+      message: `Đã tự động phân công ${schedRes.scheduledDays} ngày (${shift.name}) cho hợp đồng ${contract.contractCode}.`,
+    });
+  } catch (err) {
+    console.error('[ContractController] syncContractSchedule error:', err);
+    res.status(500).json({ message: 'Lỗi khi đồng bộ lịch hợp đồng.', error: err.message });
   }
 }
 
@@ -332,4 +468,5 @@ module.exports = {
   updateContract,
   renewContract,
   terminateContract,
+  syncContractSchedule,
 };

@@ -1,8 +1,45 @@
 const pool = require('../config/db');
 
+let shiftColumnReady = false;
+let shiftColumnPromise = null;
+
+async function ensureShiftColumn() {
+  if (shiftColumnReady) return;
+  if (!shiftColumnPromise) {
+    shiftColumnPromise = (async () => {
+      try {
+        if (pool.isPostgres) {
+          await pool.query(
+            'ALTER TABLE hop_dong_lao_dong ADD COLUMN IF NOT EXISTS ma_ca INT NULL REFERENCES ca_lam_viec(ma_ca) ON DELETE SET NULL'
+          );
+        } else {
+          const [cols] = await pool.query(
+            `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'hop_dong_lao_dong' AND COLUMN_NAME = 'ma_ca'`
+          );
+          if (!cols || cols.length === 0) {
+            await pool.query(
+              'ALTER TABLE hop_dong_lao_dong ADD COLUMN ma_ca INT NULL AFTER phan_tram_luong'
+            );
+          }
+        }
+        shiftColumnReady = true;
+      } catch (err) {
+        console.warn('[Contract.ensureShiftColumn] warning:', err.message);
+      } finally {
+        shiftColumnPromise = null;
+      }
+    })();
+  }
+  await shiftColumnPromise;
+}
+
 const Contract = {
+  ensureShiftColumn,
+
   // Lấy danh sách hợp đồng (hỗ trợ lọc theo phòng ban, trạng thái, loại hợp đồng, tìm kiếm từ khóa)
   async findAll({ departmentId, status, type, search, employeeId } = {}) {
+    await ensureShiftColumn();
     let sql = `
       SELECT 
         c.ma_hop_dong AS id,
@@ -24,6 +61,10 @@ const Contract = {
         c.so_cong_chuan AS standardWorkDays,
         c.so_ngay_phep_nam AS annualLeaveDays,
         c.phan_tram_luong AS salaryPercentage,
+        c.ma_ca AS shiftId,
+        ca.ten_ca AS shiftName,
+        ca.gio_bat_dau AS shiftStartTime,
+        ca.gio_ket_thuc AS shiftEndTime,
         c.chuc_danh AS position,
         c.dia_diem_lam_viec AS workLocation,
         c.ghi_chu AS note,
@@ -33,9 +74,13 @@ const Contract = {
       FROM hop_dong_lao_dong c
       JOIN nhan_vien e ON e.ma_nhan_vien = c.ma_nhan_vien
       LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
+      LEFT JOIN ca_lam_viec ca ON ca.ma_ca = c.ma_ca
       WHERE 1=1
     `;
     const params = [];
+
+    const todayCur = pool.isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
+    const daysDiffExpr = pool.isPostgres ? '(c.ngay_het_han::date - CURRENT_DATE)' : 'DATEDIFF(c.ngay_het_han, CURDATE())';
 
     if (employeeId) {
       sql += ' AND c.ma_nhan_vien = ?';
@@ -46,8 +91,18 @@ const Contract = {
       params.push(departmentId);
     }
     if (status) {
-      sql += ' AND c.trang_thai = ?';
-      params.push(status);
+      if (status === 'hieu_luc') {
+        sql += ` AND c.trang_thai IN ('hieu_luc', 'sap_het_han') AND (c.ngay_het_han IS NULL OR c.ngay_het_han >= ${todayCur})`;
+      } else if (status === 'sap_het_han') {
+        sql += ` AND ((c.ngay_het_han IS NOT NULL AND ${daysDiffExpr} BETWEEN 0 AND 30 AND c.trang_thai NOT IN ('da_cham_dut', 'het_han')) OR (c.trang_thai = 'sap_het_han' AND (c.ngay_het_han IS NULL OR c.ngay_het_han >= ${todayCur})))`;
+      } else if (status === 'het_han') {
+        sql += ` AND ((c.ngay_het_han IS NOT NULL AND c.ngay_het_han < ${todayCur} AND c.trang_thai != 'da_cham_dut') OR c.trang_thai = 'het_han')`;
+      } else if (status === 'da_cham_dut') {
+        sql += " AND c.trang_thai = 'da_cham_dut'";
+      } else {
+        sql += ' AND c.trang_thai = ?';
+        params.push(status);
+      }
     }
     if (type) {
       sql += ' AND c.loai_hop_dong = ?';
@@ -67,6 +122,7 @@ const Contract = {
 
   // Lấy chi tiết 1 hợp đồng
   async findById(id) {
+    await ensureShiftColumn();
     const [rows] = await pool.query(
       `SELECT 
         c.ma_hop_dong AS id,
@@ -89,6 +145,10 @@ const Contract = {
         c.so_cong_chuan AS standardWorkDays,
         c.so_ngay_phep_nam AS annualLeaveDays,
         c.phan_tram_luong AS salaryPercentage,
+        c.ma_ca AS shiftId,
+        ca.ten_ca AS shiftName,
+        ca.gio_bat_dau AS shiftStartTime,
+        ca.gio_ket_thuc AS shiftEndTime,
         c.chuc_danh AS position,
         c.dia_diem_lam_viec AS workLocation,
         c.ghi_chu AS note,
@@ -98,6 +158,7 @@ const Contract = {
       FROM hop_dong_lao_dong c
       JOIN nhan_vien e ON e.ma_nhan_vien = c.ma_nhan_vien
       LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
+      LEFT JOIN ca_lam_viec ca ON ca.ma_ca = c.ma_ca
       WHERE c.ma_hop_dong = ?`,
       [id]
     );
@@ -123,9 +184,9 @@ const Contract = {
       ? `
         SELECT
           COUNT(*) AS total,
-          COALESCE(SUM(CASE WHEN c.trang_thai = 'hieu_luc' AND (c.ngay_het_han IS NULL OR c.ngay_het_han >= CURRENT_DATE) THEN 1 ELSE 0 END), 0) AS active,
-          COALESCE(SUM(CASE WHEN c.ngay_het_han IS NOT NULL AND (c.ngay_het_han::date - CURRENT_DATE) BETWEEN 0 AND 30 AND c.trang_thai != 'da_cham_dut' THEN 1 ELSE 0 END), 0) AS "expiringSoon",
-          COALESCE(SUM(CASE WHEN (c.ngay_het_han IS NOT NULL AND c.ngay_het_han < CURRENT_DATE) OR c.trang_thai = 'het_han' THEN 1 ELSE 0 END), 0) AS expired,
+          COALESCE(SUM(CASE WHEN c.trang_thai IN ('hieu_luc', 'sap_het_han') AND (c.ngay_het_han IS NULL OR c.ngay_het_han >= CURRENT_DATE) THEN 1 ELSE 0 END), 0) AS active,
+          COALESCE(SUM(CASE WHEN (c.ngay_het_han IS NOT NULL AND (c.ngay_het_han::date - CURRENT_DATE) BETWEEN 0 AND 30 AND c.trang_thai NOT IN ('da_cham_dut', 'het_han')) OR (c.trang_thai = 'sap_het_han' AND (c.ngay_het_han IS NULL OR c.ngay_het_han >= CURRENT_DATE)) THEN 1 ELSE 0 END), 0) AS "expiringSoon",
+          COALESCE(SUM(CASE WHEN (c.ngay_het_han IS NOT NULL AND c.ngay_het_han < CURRENT_DATE AND c.trang_thai != 'da_cham_dut') OR c.trang_thai = 'het_han' THEN 1 ELSE 0 END), 0) AS expired,
           COALESCE(SUM(CASE WHEN c.trang_thai = 'da_cham_dut' THEN 1 ELSE 0 END), 0) AS "terminated"
         FROM hop_dong_lao_dong c
         JOIN nhan_vien e ON e.ma_nhan_vien = c.ma_nhan_vien
@@ -134,9 +195,9 @@ const Contract = {
       : `
         SELECT
           COUNT(*) AS total,
-          COALESCE(SUM(CASE WHEN c.trang_thai = 'hieu_luc' AND (c.ngay_het_han IS NULL OR c.ngay_het_han >= CURDATE()) THEN 1 ELSE 0 END), 0) AS active,
-          COALESCE(SUM(CASE WHEN c.ngay_het_han IS NOT NULL AND DATEDIFF(c.ngay_het_han, CURDATE()) BETWEEN 0 AND 30 AND c.trang_thai != 'da_cham_dut' THEN 1 ELSE 0 END), 0) AS expiringSoon,
-          COALESCE(SUM(CASE WHEN (c.ngay_het_han IS NOT NULL AND c.ngay_het_han < CURDATE()) OR c.trang_thai = 'het_han' THEN 1 ELSE 0 END), 0) AS expired,
+          COALESCE(SUM(CASE WHEN c.trang_thai IN ('hieu_luc', 'sap_het_han') AND (c.ngay_het_han IS NULL OR c.ngay_het_han >= CURDATE()) THEN 1 ELSE 0 END), 0) AS active,
+          COALESCE(SUM(CASE WHEN (c.ngay_het_han IS NOT NULL AND DATEDIFF(c.ngay_het_han, CURDATE()) BETWEEN 0 AND 30 AND c.trang_thai NOT IN ('da_cham_dut', 'het_han')) OR (c.trang_thai = 'sap_het_han' AND (c.ngay_het_han IS NULL OR c.ngay_het_han >= CURDATE())) THEN 1 ELSE 0 END), 0) AS expiringSoon,
+          COALESCE(SUM(CASE WHEN (c.ngay_het_han IS NOT NULL AND c.ngay_het_han < CURDATE() AND c.trang_thai != 'da_cham_dut') OR c.trang_thai = 'het_han' THEN 1 ELSE 0 END), 0) AS expired,
           COALESCE(SUM(CASE WHEN c.trang_thai = 'da_cham_dut' THEN 1 ELSE 0 END), 0) AS \`terminated\`
         FROM hop_dong_lao_dong c
         JOIN nhan_vien e ON e.ma_nhan_vien = c.ma_nhan_vien
@@ -148,6 +209,7 @@ const Contract = {
 
   // Tạo hợp đồng mới
   async create(data) {
+    await ensureShiftColumn();
     const {
       contractCode,
       employeeId,
@@ -160,6 +222,7 @@ const Contract = {
       standardWorkDays = 26,
       annualLeaveDays = 12,
       salaryPercentage = 100,
+      shiftId = null,
       position = null,
       workLocation = 'Trụ sở chính VisionHR',
       note = null,
@@ -169,9 +232,9 @@ const Contract = {
     const [result] = await pool.query(
       `INSERT INTO hop_dong_lao_dong (
         so_hop_dong, ma_nhan_vien, loai_hop_dong, ngay_ky, ngay_hieu_luc, ngay_het_han,
-        luong_co_ban, luong_dong_bao_hiem, so_cong_chuan, so_ngay_phep_nam, phan_tram_luong,
+        luong_co_ban, luong_dong_bao_hiem, so_cong_chuan, so_ngay_phep_nam, phan_tram_luong, ma_ca,
         chuc_danh, dia_diem_lam_viec, ghi_chu, trang_thai
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         contractCode,
         employeeId,
@@ -184,6 +247,7 @@ const Contract = {
         standardWorkDays,
         annualLeaveDays,
         salaryPercentage,
+        shiftId ? Number(shiftId) : null,
         position,
         workLocation,
         note,
@@ -195,6 +259,7 @@ const Contract = {
 
   // Cập nhật hợp đồng
   async update(id, data) {
+    await ensureShiftColumn();
     const {
       contractCode,
       contractType,
@@ -206,6 +271,7 @@ const Contract = {
       standardWorkDays,
       annualLeaveDays,
       salaryPercentage,
+      shiftId,
       position,
       workLocation,
       note,
@@ -224,6 +290,7 @@ const Contract = {
         so_cong_chuan = ?,
         so_ngay_phep_nam = ?,
         phan_tram_luong = ?,
+        ma_ca = ?,
         chuc_danh = ?,
         dia_diem_lam_viec = ?,
         ghi_chu = ?,
@@ -240,6 +307,7 @@ const Contract = {
         standardWorkDays,
         annualLeaveDays,
         salaryPercentage,
+        shiftId ? Number(shiftId) : null,
         position,
         workLocation,
         note,
