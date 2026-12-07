@@ -193,17 +193,58 @@ async function askAgent({ question, user }) {
       );
       const [deptList] = await pool.query(`SELECT ten_phong_ban FROM phong_ban`);
 
+      // Bổ sung số liệu cá nhân thực tế (phép năm, ngày công, OT) cho người đang hỏi để đồng bộ 100% với Dashboard & trang Nghỉ phép
+      let personalStatsBlock = '';
+      if (empId) {
+        try {
+          const Leave = require('../models/Leave');
+          const isPg = pool.isPostgres;
+          const sqlDateCol = (c) => (isPg ? `(${c})::date` : `DATE(${c})`);
+          const sqlMonthCol = (c) => (isPg ? `EXTRACT(MONTH FROM ${c})::int` : `MONTH(${c})`);
+          const sqlYearCol = (c) => (isPg ? `EXTRACT(YEAR FROM ${c})::int` : `YEAR(${c})`);
+          const sqlMonthCur = isPg ? 'EXTRACT(MONTH FROM CURRENT_DATE)::int' : 'MONTH(CURDATE())';
+          const sqlYearCur = isPg ? 'EXTRACT(YEAR FROM CURRENT_DATE)::int' : 'YEAR(CURDATE())';
+
+          const [leaveSummary, [[workDaysRow]], [[otRow]]] = await Promise.all([
+            Leave.getAnnualLeaveSummary(empId),
+            pool.query(
+              `SELECT COUNT(DISTINCT ${sqlDateCol('ngay')}) AS workDays
+               FROM cham_cong
+               WHERE ma_nhan_vien = ? AND ${sqlMonthCol('ngay')} = ${sqlMonthCur} AND ${sqlYearCol('ngay')} = ${sqlYearCur}`,
+              [empId]
+            ),
+            pool.query(
+              `SELECT COALESCE(SUM(so_gio), 0) AS totalOtHours
+               FROM don_tang_ca
+               WHERE ma_nhan_vien = ? AND trang_thai = 'da_duyet' AND ${sqlMonthCol('ngay')} = ${sqlMonthCur} AND ${sqlYearCol('ngay')} = ${sqlYearCur}`,
+              [empId]
+            ),
+          ]);
+
+          const myWorkDays = Number(workDaysRow?.workDays || 0);
+          const myOtHours = Number(otRow?.totalOtHours || 0);
+          personalStatsBlock = `
+- Dữ liệu cá nhân thực tế của ${empName} trên hệ thống (DÙNG CHÍNH XÁC SỐ LIỆU NÀY KHI TRẢ LỜI):
+  + Hợp đồng hiệu lực: ${leaveSummary.contractCode || 'Chưa có'}
+  + Quỹ phép năm ${leaveSummary.year}: ${leaveSummary.annualQuota} ngày/năm | Đã sử dụng: ${leaveSummary.usedAnnualDays} ngày | Đang chờ duyệt: ${leaveSummary.pendingAnnualDays} ngày | Còn lại: ${leaveSummary.remainingAnnualDays} ngày | Nghỉ không lương đã duyệt: ${leaveSummary.usedUnpaidDays} ngày.
+  + Số ngày công đi làm thực tế tháng này: ${myWorkDays} ngày (chỉ tiêu chuẩn: 26 ngày công/tháng).
+  + Tổng giờ làm thêm (OT) đã duyệt tháng này: ${myOtHours} giờ.`;
+        } catch (statsErr) {
+          console.warn('[AI] Could not load personal stats for Gemini context:', statsErr.message);
+        }
+      }
+
       const context = `
 1. Thông tin người dùng đang hỏi:
 - Họ tên: ${empName}
 - Vai trò: ${role.toUpperCase()}
 - Chức vụ: ${position}
-- Phòng ban: ${deptName}
+- Phòng ban: ${deptName}${personalStatsBlock}
 
 2. Quy chế công ty VisionHR:
 - Giờ làm việc: 08:00 - 17:00 (Nghỉ trưa 12:00 - 13:00), từ Thứ 2 đến Thứ 7, Chủ Nhật nghỉ.
 - Chuẩn công: Cố định 26 ngày công/tháng (Bộ luật Lao động 2019 Điều 105).
-- Lương thực tế = (Lương cơ bản / 26) * Ngày công + Tiền tăng ca (OT) + Phụ cấp - Khấu trừ BHXH (10.5%).
+- Công thức lương: Lương CB hiệu lực = Lương cơ bản × % Lương hưởng trên HĐ (85% thử việc / 100% chính thức); Tiền lương ngày công = (Lương CB hiệu lực ÷ Công chuẩn) × Số ngày công thực tế; Khấu trừ BHXH bắt buộc 10.5% (8% BHXH + 1.5% BHYT + 1% BHTN) tính trên mức lương đóng BHXH của hợp đồng (0đ nếu HĐ thời vụ hoặc nghỉ không lương ≥ 14 ngày/tháng); Thực lĩnh = Tiền lương ngày công + Tiền OT + Phụ cấp − Khấu trừ BHXH.
 - Tăng ca OT: Ngày thường 150%, ngày nghỉ hằng tuần (Chủ Nhật) 200%, ngày Lễ Tết 300%.
 - Nghỉ phép năm: 12 ngày phép nguyên lương/năm (làm đủ 12 tháng). Mỗi 5 năm thâm niên cộng 1 ngày.
 - Quét mặt chấm công: Thực hiện nhận diện khuôn mặt tự động 1:N tại Kiosk AI đặt ở công ty (đứng một mình trước camera, hệ thống tự nhận diện, chống giả mạo Liveness và không cần nhập Mã NV).
