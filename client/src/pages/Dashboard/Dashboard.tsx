@@ -132,10 +132,10 @@ export default function Dashboard() {
             icon={<CalendarCheck size={20} />}
             iconBg="#eff6ff"
             iconColor="#2563eb"
-            tag={`Đạt ${Math.round((workDays / 22) * 100)}%`}
+            tag={`Đạt ${Math.min(100, Math.round((workDays / 26) * 100))}%`}
             tagBg="#eff6ff"
             tagColor="#2563eb"
-            footerText="Chỉ tiêu tiêu chuẩn: 22 ngày công / tháng"
+            footerText="Chỉ tiêu tiêu chuẩn: 26 ngày công / tháng"
           />
           <StatCard
             label="Giờ làm thêm (OT) đã duyệt"

@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const User = require('../models/User');
+const Leave = require('../models/Leave');
 
 // Gộp dữ liệu cho các stat card + chart trên trang Dashboard
 async function getDashboardOverview(req, res) {
@@ -50,14 +51,9 @@ async function getDashboardOverview(req, res) {
           [empId]
         );
 
-        // 3. Phép năm đã dùng & còn lại (chuẩn 12 ngày/năm)
-        const [[leaveRow]] = await pool.query(
-          `SELECT COALESCE(SUM(${sqlDateDiff('den_ngay', 'tu_ngay')} + 1), 0) AS usedLeaves
-           FROM don_nghi_phep
-           WHERE ma_nhan_vien = ? AND trang_thai = 'da_duyet' AND ${sqlYearCol('tu_ngay')} = ${sqlYearCur}`,
-          [empId]
-        );
-        const remainingLeaves = Math.max(0, 12 - (Number(leaveRow.usedLeaves) || 0));
+        // 3. Phép năm còn lại: dùng chung 1 nguồn với trang Nghỉ phép (quỹ theo hợp đồng, chỉ trừ "Nghỉ phép năm" đã duyệt)
+        const leaveSummary = await Leave.getAnnualLeaveSummary(empId);
+        const remainingLeaves = leaveSummary.remainingAnnualDays;
 
         // 4. Lượt chấm công hôm nay
         const [todayAttRows] = await pool.query(

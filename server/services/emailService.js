@@ -822,10 +822,18 @@ function buildPayslipContent(slip) {
   const month = escapeHtml(slip.month);
   const [yy, mm] = String(slip.month || '').split('-');
   const monthLabel = yy && mm ? `${mm}/${yy}` : String(slip.month || '');
-  const standardDays = 26;
+  const standardDays = Number(slip.standardDays) || 26;
   const baseSalary = Number(slip.baseSalary) || 0;
   const workDays = Number(slip.workDays) || 0;
-  const salaryByDays = Math.round((baseSalary / standardDays) * workDays);
+  const allowanceRaw = Number(slip.allowance) || 0;
+  const insuranceRaw = Number(slip.insuranceDeduction) || 0;
+  const otPayRaw = Number(slip.otPay) || 0;
+  // Lương ngày công suy ra từ các khoản đã lưu trong bang_luong để phiếu lương luôn khớp với thực lĩnh
+  // (đúng cả khi hợp đồng có % lương hưởng 85% hoặc công chuẩn khác 26)
+  const salaryByDays =
+    slip.netSalary !== undefined && slip.netSalary !== null
+      ? Math.max(0, Math.round(Number(slip.netSalary) + insuranceRaw - otPayRaw - allowanceRaw))
+      : Math.round((baseSalary / standardDays) * workDays);
   const otNormal = Number(slip.otNormalHours) || 0;
   const otSunday = Number(slip.otSundayHours) || 0;
   const otTotal = Number(slip.otHours) || otNormal + otSunday;

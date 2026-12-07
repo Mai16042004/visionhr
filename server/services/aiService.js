@@ -469,25 +469,17 @@ ${empSummary
     }
 
     if (empId) {
-      const leaveDaysExpr = pool.isPostgres ? 'SUM((den_ngay::date - tu_ngay::date) + 1)' : 'SUM(DATEDIFF(den_ngay, tu_ngay) + 1)';
-      const yearCond = pool.isPostgres
-        ? 'EXTRACT(YEAR FROM tu_ngay) = EXTRACT(YEAR FROM CURRENT_DATE)'
-        : 'YEAR(tu_ngay) = YEAR(CURDATE())';
-      const [approvedLeaves] = await pool.query(
-        `SELECT ${leaveDaysExpr} AS totalDays
-         FROM don_nghi_phep
-         WHERE ma_nhan_vien = ? AND trang_thai = 'da_duyet' AND ${yearCond}`,
-        [empId]
-      );
-      const daysTaken = Number(approvedLeaves[0]?.totalDays || 0);
-      const totalEntitlement = 12;
-      const remainingDays = Math.max(0, totalEntitlement - daysTaken);
+      const Leave = require('../models/Leave');
+      const leaveSummary = await Leave.getAnnualLeaveSummary(empId);
+      const totalEntitlement = leaveSummary.annualQuota;
+      const daysTaken = leaveSummary.usedAnnualDays;
+      const remainingDays = leaveSummary.remainingAnnualDays;
 
       return {
         answer:
-          `Chào ${empName} (${position}), theo dữ liệu nghỉ phép năm ${new Date().getFullYear()}:\n\n` +
-          `• **Tổng số ngày phép tiêu chuẩn:** 12 ngày/năm\n` +
-          `• **Số ngày phép đã sử dụng:** ${daysTaken} ngày\n` +
+          `Chào ${empName} (${position}), theo dữ liệu nghỉ phép năm ${leaveSummary.year}:\n\n` +
+          `• **Tổng số ngày phép theo hợp đồng:** ${totalEntitlement} ngày/năm\n` +
+          `• **Số ngày phép năm đã sử dụng:** ${daysTaken} ngày\n` +
           `• **Số ngày phép còn lại:** **${remainingDays} ngày**\n\n` +
           `Nếu bạn cần nghỉ phép, vui lòng gửi đơn tại mục **Nghỉ phép** trên hệ thống để được phê duyệt theo quy chế!`,
       };
