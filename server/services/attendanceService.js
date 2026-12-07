@@ -90,7 +90,7 @@ async function processFaceCheckIn(imageBase64, actionType = 'auto', shiftMode = 
     if (!match.employeeId || Number(match.confidence || 0) < ONE_TO_MANY_THRESHOLD) {
       const err = new Error(
         match.message ||
-          'Không nhận diện được khuôn mặt khớp đủ độ tin cậy trong hệ thống. Vui lòng đứng chính diện, đủ sáng hoặc chuyển sang nhập Mã NV để xác minh 1:1!'
+          'Không nhận diện được khuôn mặt khớp đủ độ tin cậy trong hệ thống. Vui lòng đứng một mình, nhìn thẳng chính diện, đủ sáng và thử quét lại!'
       );
       err.ambiguous = Boolean(match.ambiguous);
       throw err;

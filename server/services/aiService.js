@@ -206,7 +206,7 @@ async function askAgent({ question, user }) {
 - Lương thực tế = (Lương cơ bản / 26) * Ngày công + Tiền tăng ca (OT) + Phụ cấp - Khấu trừ BHXH (10.5%).
 - Tăng ca OT: Ngày thường 150%, ngày nghỉ hằng tuần (Chủ Nhật) 200%, ngày Lễ Tết 300%.
 - Nghỉ phép năm: 12 ngày phép nguyên lương/năm (làm đủ 12 tháng). Mỗi 5 năm thâm niên cộng 1 ngày.
-- Quét mặt chấm công: Thực hiện xác minh khuôn mặt 1:1 tại Kiosk AI đặt ở công ty (chọn Mã NV trước khi quét).
+- Quét mặt chấm công: Thực hiện nhận diện khuôn mặt tự động 1:N tại Kiosk AI đặt ở công ty (đứng một mình trước camera, hệ thống tự nhận diện, chống giả mạo Liveness và không cần nhập Mã NV).
 - Bảo mật lương: Nhân viên KHÔNG xem lương trên Web. Phiếu lương được Phòng Nhân sự gửi riêng qua Email cá nhân hàng tháng. Tuyệt đối không tiết lộ mức lương của bất kỳ ai cho người dùng có vai trò EMPLOYEE.
 
 3. Danh sách phòng ban:

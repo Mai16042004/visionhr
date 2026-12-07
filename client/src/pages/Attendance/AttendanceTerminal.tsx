@@ -353,7 +353,7 @@ export default function AttendanceTerminal() {
             Điểm danh nhận diện khuôn mặt
           </h1>
           <p style={{ margin: '2px 0 0 0', fontSize: 13, color: '#64748b' }}>
-            Kiosk chấm công độc lập 1:1 & chống giả mạo hình ảnh/màn hình
+            Kiosk chấm công độc lập 1:N & chống giả mạo hình ảnh/màn hình
           </p>
         </div>
         <div
@@ -367,7 +367,7 @@ export default function AttendanceTerminal() {
             border: '1px solid #bae6fd',
           }}
         >
-          Trạm chấm công độc lập • 1:1
+          Trạm chấm công độc lập • 1:N
         </div>
       </div>
 

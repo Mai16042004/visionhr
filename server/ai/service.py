@@ -686,7 +686,7 @@ def match_face(payload: MatchPayload):
                     "reason": "below_threshold",
                     "message": (
                         f"Chưa khớp đủ độ tin cậy 1:N ({max(0.0, best_score) * 100:.1f}% < {match_threshold * 100:.0f}%). "
-                        "Vui lòng đứng thẳng chính diện, đủ sáng hoặc nhập Mã NV xác minh 1:1."
+                        "Vui lòng đứng một mình, nhìn thẳng chính diện, đủ sáng và thử quét lại."
                     ) if is_one_to_many else None,
                 }
 
@@ -701,7 +701,7 @@ def match_face(payload: MatchPayload):
                     "reason": "ambiguous_top2",
                     "message": (
                         f"Phát hiện 2 hồ sơ có độ tương đồng sát nhau ({best_score * 100:.1f}% và {second_score * 100:.1f}%). "
-                        "Để tránh chấm nhầm người, vui lòng quét lại chính diện hoặc chọn Mã NV để xác minh 1:1!"
+                        "Để tránh chấm nhầm người, vui lòng đứng một mình, nhìn thẳng chính diện, đủ sáng và quét lại!"
                     ),
                 }
 

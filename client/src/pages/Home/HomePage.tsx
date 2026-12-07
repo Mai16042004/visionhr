@@ -300,7 +300,7 @@ export default function HomePage() {
                 Kiosk điểm danh độc lập: Nhân viên chỉ cần nhìn vào camera để xác thực. Tự động phân loại trạng thái đúng giờ, đi muộn, về sớm hoặc vắng mặt.
               </p>
               <ul className="vhr-module-bullets">
-                <li>Xác minh khuôn mặt 1:1 chính xác dưới 0.3s</li>
+                <li>Nhận diện khuôn mặt tự động 1:N chính xác dưới 0.3s</li>
                 <li>Thuật toán Liveness chống gian lận ảnh/video</li>
                 <li>Hỗ trợ chấm công bổ sung cho HR khi có sự cố</li>
               </ul>
@@ -502,7 +502,7 @@ export default function HomePage() {
             <div className="vhr-tech-card">
               <div className="vhr-tech-header">
                 <span className="vhr-tech-badge">Vector Matching</span>
-                <h3>Face Matching — Xác Minh Danh Tính 1:1</h3>
+                <h3>Face Matching — Nhận Diện Khuôn Mặt Tự Động 1:N</h3>
               </div>
               <p>
                 So khớp vector đặc trưng theo độ tương đồng <strong>Cosine Similarity</strong> giữa khuôn mặt quét tại Kiosk và hồ sơ nhân viên trong cơ sở dữ liệu, tự động cảnh báo trùng lặp và xác thực dưới 0.5 giây.
