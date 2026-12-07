@@ -68,3 +68,4 @@ run().catch((err) => {
   console.error('SYNC_PHOTO_ERROR:', err.message);
   process.exit(1);
 });
+
