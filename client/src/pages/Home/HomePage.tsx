@@ -29,7 +29,7 @@ export default function HomePage() {
   const [activeRoleTab, setActiveRoleTab] = useState<'employee' | 'hr' | 'admin'>('employee');
 
   useEffect(() => {
-    document.title = 'VisionHR — Hệ thống Quản trị Nhân sự & Chấm công AI';
+    document.title = 'VisionHR — Hệ thống Quản lý Nhân sự & Chấm công Tự động';
   }, []);
 
   const roleLabels: Record<string, string> = {
@@ -112,9 +112,9 @@ export default function HomePage() {
         <section className="vhr-welcome-header">
           {/* <div className="vhr-pill">Đồ án Tốt nghiệp • Nền tảng Quản trị Nhân sự & Chấm công Sinh trắc học AI</div> */}
           <h1 className="vhr-title">
-            Giải Pháp Quản Trị Nhân Sự &amp; Điểm Danh{' '}
+            Hệ Thống Quản Lý Nhân Sự &amp; Chấm Công{' '}
             <br className="vhr-desktop-br" />
-            <span className="vhr-gradient">Nhận Diện Khuôn Mặt AI Toàn Diện</span>
+            <span className="vhr-gradient">Tự Động Bằng Nhận Diện Khuôn Mặt</span>
           </h1>
           <p className="vhr-subtitle">
             Hệ thống kết hợp thị giác máy tính chống giả mạo khuôn mặt (Liveness Detection), tự động hóa toàn chu trình

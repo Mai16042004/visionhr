@@ -17,6 +17,7 @@ const userRoutes = require('./routes/userRoutes');
 const settingsRoutes = require('./routes/settingsRoutes');
 const scheduleRoutes = require('./routes/scheduleRoutes');
 const contractRoutes = require('./routes/contractRoutes');
+const policyRoutes = require('./routes/policyRoutes');
 const path = require('path');
 
 const pool = require('./config/db');
@@ -53,6 +54,7 @@ app.use('/api/ai', aiRoutes);
 app.use('/api/audit-log', auditLogRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/contracts', contractRoutes);
+app.use('/api/policies', policyRoutes);
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', dbMode: pool.dbMode }));
 

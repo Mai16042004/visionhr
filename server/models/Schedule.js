@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { getHolidaySet } = require('../services/laborPolicyService');
 
 function computeShiftHours(startTimeStr, endTimeStr) {
   if (!startTimeStr || !endTimeStr) return 4;
@@ -303,13 +304,16 @@ const Schedule = {
     if (end > maxEnd) end = maxEnd;
     if (end < start) return { scheduledDays: 0, shift, effectiveEndDate: cleanStart };
 
+    const holidaySet = await getHolidaySet();
     const dates = [];
     for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
       if (d.getDay() === 0) continue; // Nghỉ Chủ Nhật cố định
       const y = d.getFullYear();
       const m = String(d.getMonth() + 1).padStart(2, '0');
       const day = String(d.getDate()).padStart(2, '0');
-      dates.push(`${y}-${m}-${day}`);
+      const ds = `${y}-${m}-${day}`;
+      if (holidaySet.has(ds)) continue; // Điều 112 BLLĐ 2019: ngày nghỉ Lễ, Tết hưởng nguyên lương
+      dates.push(ds);
     }
 
     if (dates.length === 0) {
@@ -377,6 +381,7 @@ const Schedule = {
     const start = new Date(sy, sm - 1, sd, 12, 0, 0);
     const end = new Date(ey, em - 1, ed, 12, 0, 0);
     const dates = [];
+    const holidaySet = await getHolidaySet();
 
     for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
       // Mặc định bỏ qua Chủ Nhật (ngày nghỉ cố định của công ty)
@@ -384,7 +389,10 @@ const Schedule = {
       const y = d.getFullYear();
       const m = String(d.getMonth() + 1).padStart(2, '0');
       const day = String(d.getDate()).padStart(2, '0');
-      dates.push(`${y}-${m}-${day}`);
+      const ds = `${y}-${m}-${day}`;
+      // Bỏ qua ngày nghỉ Lễ, Tết (Điều 112 BLLĐ 2019)
+      if (holidaySet.has(ds)) continue;
+      dates.push(ds);
     }
 
     if (dates.length === 0) return 0;
