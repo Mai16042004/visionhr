@@ -262,7 +262,7 @@ async function updateContract(req, res) {
       baseSalary: baseSalary !== undefined ? Number(baseSalary) : existing.baseSalary,
       insuranceSalary: insuranceSalary !== undefined ? Number(insuranceSalary) : existing.insuranceSalary,
       standardWorkDays: standardWorkDays !== undefined ? Number(standardWorkDays) : existing.standardWorkDays,
-      annualLeaveDays: annualLeaveDays !== undefined ? Number(annualLeaveDays) : existing.annualLeaveDays,
+      annualLeaveDays: Number(annualLeaveDays !== undefined ? annualLeaveDays : existing.annualLeaveDays) || 12,
       salaryPercentage: salaryPercentage !== undefined ? Number(salaryPercentage) : existing.salaryPercentage,
       shiftId: resolvedShift?.id || null,
       position: position || existing.position,

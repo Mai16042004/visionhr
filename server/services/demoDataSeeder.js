@@ -299,6 +299,10 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
     }
 
     // 4. Đảm bảo tất cả nhân viên đang làm việc đều có Hợp đồng lao động để tính lương chuẩn
+    // Chuẩn hóa quỹ phép năm: hợp đồng cũ có quỹ phép = 0/NULL -> 12 ngày (Điều 113 BLLĐ 2019)
+    try {
+      await pool.query('UPDATE hop_dong_lao_dong SET so_ngay_phep_nam = 12 WHERE so_ngay_phep_nam IS NULL OR so_ngay_phep_nam <= 0');
+    } catch {}
     const faceTextCol = pool.isPostgres ? 'e.du_lieu_khuon_mat::text' : 'e.du_lieu_khuon_mat';
     const [allActiveEmps] = await pool.query(
       `SELECT e.ma_nhan_vien AS id, e.ma_so AS code, e.ho_ten AS name, e.chuc_vu AS position,

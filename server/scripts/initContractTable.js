@@ -80,7 +80,7 @@ async function initContractTable() {
         await pool.query(
           `INSERT INTO hop_dong_lao_dong 
           (so_hop_dong, ma_nhan_vien, loai_hop_dong, ngay_ky, ngay_hieu_luc, ngay_het_han, luong_co_ban, luong_dong_bao_hiem, so_cong_chuan, so_ngay_phep_nam, phan_tram_luong, chuc_danh, ghi_chu, trang_thai)
-          VALUES (?, ?, 'thu_viec', CURDATE(), CURDATE(), DATE_ADD(CURDATE(), INTERVAL 2 MONTH), 12000000, 0, 26, 0, 85, ?, 'Hợp đồng thử việc 02 tháng, hưởng 85% lương', 'hieu_luc')`,
+          VALUES (?, ?, 'thu_viec', CURDATE(), CURDATE(), DATE_ADD(CURDATE(), INTERVAL 2 MONTH), 12000000, 0, 26, 12, 85, ?, 'Hợp đồng thử việc 02 tháng, hưởng 85% lương', 'hieu_luc')`,
           [`HDTV-2026/${maiEmp.ma_so || '014'}`, maiEmp.ma_nhan_vien, maiEmp.chuc_vu || 'Thực tập sinh']
         );
       }

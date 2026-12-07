@@ -188,7 +188,7 @@ test('Integration (Neon DB): đồng bộ sequence 12 bảng, guard 1 quản lý
 
   // 6. Quỹ phép năm theo Hợp đồng (12 ngày/năm mặc định cho NV có hợp đồng)
   const leaveSummary = await Leave.getAnnualLeaveSummary(1);
-  assert.ok(Number.isFinite(leaveSummary.annualQuota) && leaveSummary.annualQuota >= 0);
+  assert.ok(Number.isFinite(leaveSummary.annualQuota) && leaveSummary.annualQuota > 0);
   assert.equal(
     leaveSummary.remainingAnnualDays,
     Math.max(0, leaveSummary.annualQuota - leaveSummary.usedAnnualDays)

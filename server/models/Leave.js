@@ -63,10 +63,9 @@ const Leave = {
       [employeeId]
     );
     const activeContract = contractRows[0] || null;
-    const annualQuota =
-      activeContract && activeContract.annualLeaveDays !== null && activeContract.annualLeaveDays !== undefined
-        ? Number(activeContract.annualLeaveDays)
-        : 12;
+    // Quỹ phép <= 0 hoặc không hợp lệ (dữ liệu cũ / hợp đồng thử việc seed bằng 0) -> áp dụng mặc định 12 ngày
+    const contractQuota = Number(activeContract?.annualLeaveDays);
+    const annualQuota = Number.isFinite(contractQuota) && contractQuota > 0 ? contractQuota : 12;
 
     // 2. Thống kê các đơn nghỉ trong năm (phân tách Phép năm hưởng lương và Nghỉ không lương / Chế độ khác)
     const yearExpr = pool.isPostgres ? 'EXTRACT(YEAR FROM tu_ngay)' : 'YEAR(tu_ngay)';
