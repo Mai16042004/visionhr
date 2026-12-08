@@ -131,6 +131,18 @@ async function createEmployee(req, res) {
     if (!name || !email) {
       return res.status(400).json({ message: 'Vui lòng điền đầy đủ Họ tên và Email.' });
     }
+    if (!req.body.phone || !String(req.body.phone).trim()) {
+      return res.status(400).json({ message: 'Vui lòng nhập Số điện thoại nhân viên.' });
+    }
+    if (!req.body.dob || !String(req.body.dob).trim()) {
+      return res.status(400).json({ message: 'Vui lòng nhập Ngày sinh nhân viên.' });
+    }
+    if (!req.body.idCard || !String(req.body.idCard).trim()) {
+      return res.status(400).json({ message: 'Vui lòng nhập Số CCCD / CMND nhân viên.' });
+    }
+    if (!req.body.address || !String(req.body.address).trim()) {
+      return res.status(400).json({ message: 'Vui lòng nhập Địa chỉ thường trú / Nơi ở hiện tại.' });
+    }
 
     const contactErr = validateContactFields(req.body.phone, req.body.idCard, req.body.dob, email);
     if (contactErr) {

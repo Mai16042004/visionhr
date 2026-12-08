@@ -183,9 +183,17 @@ export default function MyProfile() {
       alert(idCardErr);
       return;
     }
+    if (!editForm.dob) {
+      alert('Vui lòng nhập Ngày sinh.');
+      return;
+    }
     const dobErr = validateDob(editForm.dob);
     if (dobErr) {
       alert(dobErr);
+      return;
+    }
+    if (!editForm.address.trim()) {
+      alert('Vui lòng nhập Địa chỉ thường trú / Nơi ở.');
       return;
     }
     setSaving(true);
@@ -802,12 +810,13 @@ export default function MyProfile() {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div>
-              <label style={labelStyle}>Ngày sinh</label>
+              <label style={labelStyle}>Ngày sinh *</label>
               <input
                 type="date"
                 style={inputStyle}
                 value={editForm.dob}
                 onChange={(e) => setEditForm({ ...editForm, dob: e.target.value })}
+                required
               />
             </div>
             <div>
@@ -825,12 +834,13 @@ export default function MyProfile() {
           </div>
 
           <div>
-            <label style={labelStyle}>Địa chỉ thường trú / Nơi ở</label>
+            <label style={labelStyle}>Địa chỉ thường trú / Nơi ở *</label>
             <input
               style={inputStyle}
               placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/TP..."
               value={editForm.address}
               onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+              required
             />
           </div>
 

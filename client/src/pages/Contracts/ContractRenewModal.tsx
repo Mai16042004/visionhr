@@ -116,11 +116,14 @@ export default function ContractRenewModal({
           </div>
 
           <div>
-            <label style={labelStyle}>Ngày Hết Hạn Mới (Ngày/Tháng/Năm)</label>
+            <label style={labelStyle}>
+              Ngày Hết Hạn Mới (Ngày/Tháng/Năm) {renewForm.newContractType !== 'khong_xac_dinh_thoi_han' ? '*' : ''}
+            </label>
             <input
               type="date"
               style={{ ...inputStyle, background: renewForm.newContractType === 'khong_xac_dinh_thoi_han' ? '#f3f4f6' : '#fff' }}
               disabled={renewForm.newContractType === 'khong_xac_dinh_thoi_han'}
+              required={renewForm.newContractType !== 'khong_xac_dinh_thoi_han'}
               value={renewForm.newExpireDate}
               onChange={(e) => setRenewForm((prev) => ({ ...prev, newExpireDate: e.target.value }))}
             />

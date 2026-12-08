@@ -581,12 +581,13 @@ export default function Leave() {
           )}
 
           <div>
-            <label style={labelStyle}>Lý do xin nghỉ</label>
+            <label style={labelStyle}>Lý do xin nghỉ *</label>
             <textarea
               style={{ ...inputStyle, minHeight: 80, resize: 'vertical' }}
               placeholder="Nêu rõ lý do xin nghỉ việc riêng hoặc nghỉ phép..."
               value={form.reason}
               onChange={(e) => setForm({ ...form, reason: e.target.value })}
+              required
             />
           </div>
         </form>

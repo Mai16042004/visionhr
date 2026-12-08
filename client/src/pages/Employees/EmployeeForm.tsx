@@ -239,9 +239,46 @@ export default function EmployeeForm() {
     setSaving(true);
     setErrorMsg('');
 
+    if (!form.phone.trim()) {
+      setErrorMsg('Vui lòng nhập Số điện thoại nhân viên.');
+      setSaving(false);
+      return;
+    }
+
     const phoneErr = validatePhone(form.phone);
     if (phoneErr) {
       setErrorMsg(phoneErr);
+      setSaving(false);
+      return;
+    }
+
+    if (!form.departmentId) {
+      setErrorMsg('Vui lòng chọn Phòng ban cho nhân viên.');
+      setSaving(false);
+      return;
+    }
+
+    if (!form.position.trim()) {
+      setErrorMsg('Vui lòng chọn hoặc nhập Chức vụ cho nhân viên.');
+      setSaving(false);
+      return;
+    }
+
+    if (!form.dob) {
+      setErrorMsg('Vui lòng nhập Ngày sinh nhân viên.');
+      setSaving(false);
+      return;
+    }
+
+    const dobErr = validateDob(form.dob);
+    if (dobErr) {
+      setErrorMsg(dobErr);
+      setSaving(false);
+      return;
+    }
+
+    if (!form.idCard.trim()) {
+      setErrorMsg('Vui lòng nhập Số CCCD / CMND nhân viên.');
       setSaving(false);
       return;
     }
@@ -253,9 +290,8 @@ export default function EmployeeForm() {
       return;
     }
 
-    const dobErr = validateDob(form.dob);
-    if (dobErr) {
-      setErrorMsg(dobErr);
+    if (!form.address.trim()) {
+      setErrorMsg('Vui lòng nhập Địa chỉ thường trú / Nơi ở hiện tại.');
       setSaving(false);
       return;
     }
@@ -283,9 +319,46 @@ export default function EmployeeForm() {
         navigate('/employees');
       } else {
         const res = await createEmployee(form);
-        const phoneErr = validatePhone(form.phone);
+        if (!form.phone.trim()) {
+      setErrorMsg('Vui lòng nhập Số điện thoại nhân viên.');
+      setSaving(false);
+      return;
+    }
+
+    const phoneErr = validatePhone(form.phone);
     if (phoneErr) {
       setErrorMsg(phoneErr);
+      setSaving(false);
+      return;
+    }
+
+    if (!form.departmentId) {
+      setErrorMsg('Vui lòng chọn Phòng ban cho nhân viên.');
+      setSaving(false);
+      return;
+    }
+
+    if (!form.position.trim()) {
+      setErrorMsg('Vui lòng chọn hoặc nhập Chức vụ cho nhân viên.');
+      setSaving(false);
+      return;
+    }
+
+    if (!form.dob) {
+      setErrorMsg('Vui lòng nhập Ngày sinh nhân viên.');
+      setSaving(false);
+      return;
+    }
+
+    const dobErr = validateDob(form.dob);
+    if (dobErr) {
+      setErrorMsg(dobErr);
+      setSaving(false);
+      return;
+    }
+
+    if (!form.idCard.trim()) {
+      setErrorMsg('Vui lòng nhập Số CCCD / CMND nhân viên.');
       setSaving(false);
       return;
     }
@@ -297,9 +370,8 @@ export default function EmployeeForm() {
       return;
     }
 
-    const dobErr = validateDob(form.dob);
-    if (dobErr) {
-      setErrorMsg(dobErr);
+    if (!form.address.trim()) {
+      setErrorMsg('Vui lòng nhập Địa chỉ thường trú / Nơi ở hiện tại.');
       setSaving(false);
       return;
     }
@@ -491,7 +563,7 @@ export default function EmployeeForm() {
               />
             </div>
             <div>
-              <label style={labelStyle}>Số điện thoại</label>
+              <label style={labelStyle}>Số điện thoại *</label>
               <input
                 style={inputStyle}
                 type="tel"
@@ -501,13 +573,14 @@ export default function EmployeeForm() {
                 value={form.phone}
                 onKeyDown={blockNonNumericKeys(false, 11)}
                 onChange={handleChange('phone')}
+                required
               />
             </div>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div>
-              <label style={labelStyle}>Phòng ban</label>
+              <label style={labelStyle}>Phòng ban *</label>
               <select
                 style={{
                   ...inputStyle,
@@ -516,6 +589,7 @@ export default function EmployeeForm() {
                 value={form.departmentId}
                 onChange={handleChange('departmentId')}
                 disabled={Boolean(isManagerRole && currentUser?.departmentId)}
+                required
               >
                 <option value="">-- Chọn phòng ban --</option>
                 {departments.map((d) => (
@@ -526,7 +600,7 @@ export default function EmployeeForm() {
               </select>
             </div>
             <div>
-              <label style={labelStyle}>Chức vụ</label>
+              <label style={labelStyle}>Chức vụ *</label>
               <select
                 style={inputStyle}
                 value={isCustomPosition ? '__custom__' : (form.position || '')}
@@ -540,6 +614,7 @@ export default function EmployeeForm() {
                     setForm((prev) => ({ ...prev, position: val }));
                   }
                 }}
+                required
               >
                 <option value="">-- Chọn chức vụ --</option>
                 {STANDARD_POSITIONS.map((pos) => (
@@ -556,6 +631,7 @@ export default function EmployeeForm() {
                   placeholder="Nhập tên chức vụ cụ thể..."
                   value={form.position}
                   onChange={handleChange('position')}
+                  required
                   autoFocus
                 />
               )}
@@ -629,12 +705,13 @@ export default function EmployeeForm() {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
             <div>
-              <label style={labelStyle}>Ngày sinh</label>
+              <label style={labelStyle}>Ngày sinh *</label>
               <input
                 style={inputStyle}
                 type="date"
                 value={form.dob}
                 onChange={handleChange('dob')}
+                required
               />
             </div>
             <div>
@@ -646,7 +723,7 @@ export default function EmployeeForm() {
               </select>
             </div>
             <div>
-              <label style={labelStyle}>Số CCCD / CMND</label>
+              <label style={labelStyle}>Số CCCD / CMND *</label>
               <input
                 style={inputStyle}
                 type="text"
@@ -656,17 +733,19 @@ export default function EmployeeForm() {
                 value={form.idCard}
                 onKeyDown={blockNonNumericKeys(false, 12)}
                 onChange={handleChange('idCard')}
+                required
               />
             </div>
           </div>
 
           <div>
-            <label style={labelStyle}>Địa chỉ thường trú / Nơi ở hiện tại</label>
+            <label style={labelStyle}>Địa chỉ thường trú / Nơi ở hiện tại *</label>
             <input
               style={inputStyle}
               placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/TP..."
               value={form.address}
               onChange={handleChange('address')}
+              required
             />
           </div>
 

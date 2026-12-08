@@ -181,11 +181,14 @@ export default function ContractFormModal({
           </div>
 
           <div>
-            <label style={labelStyle}>Ngày Hết Hạn</label>
+            <label style={labelStyle}>
+              Ngày Hết Hạn {formData.contractType !== 'khong_xac_dinh_thoi_han' ? '*' : ''}
+            </label>
             <input
               type="date"
               style={{ ...inputStyle, background: formData.contractType === 'khong_xac_dinh_thoi_han' ? '#f3f4f6' : '#fff' }}
               disabled={formData.contractType === 'khong_xac_dinh_thoi_han'}
+              required={formData.contractType !== 'khong_xac_dinh_thoi_han'}
               value={formData.expireDate}
               onChange={(e) => setFormData((prev) => ({ ...prev, expireDate: e.target.value }))}
             />
@@ -225,13 +228,14 @@ export default function ContractFormModal({
         {/* QUY CHUẨN 26 CÔNG & 12 PHÉP NĂM */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12, background: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0' }}>
           <div>
-            <label style={labelStyle}>Công Chuẩn (ngày/tháng)</label>
+            <label style={labelStyle}>Công Chuẩn (ngày/tháng) *</label>
             <input
               type="text"
               inputMode="numeric"
               maxLength={2}
               onKeyDown={blockNonNumericKeys(false, 2)}
               style={{ ...inputStyle, fontWeight: 700, color: '#1e3a8a', background: '#eff6ff' }}
+              required
               value={formData.standardWorkDays}
               onChange={(e) => setFormData((prev) => ({ ...prev, standardWorkDays: onlyDigits(e.target.value, 2) }))}
             />
@@ -239,13 +243,14 @@ export default function ContractFormModal({
           </div>
 
           <div>
-            <label style={labelStyle}>Phép Năm (ngày/năm)</label>
+            <label style={labelStyle}>Phép Năm (ngày/năm) *</label>
             <input
               type="text"
               inputMode="numeric"
               maxLength={2}
               onKeyDown={blockNonNumericKeys(false, 2)}
               style={{ ...inputStyle, fontWeight: 700, color: '#047857', background: '#ecfdf5' }}
+              required
               value={formData.annualLeaveDays}
               onChange={(e) => setFormData((prev) => ({ ...prev, annualLeaveDays: onlyDigits(e.target.value, 2) }))}
             />
@@ -253,13 +258,14 @@ export default function ContractFormModal({
           </div>
 
           <div>
-            <label style={labelStyle}>% Lương Hưởng</label>
+            <label style={labelStyle}>% Lương Hưởng *</label>
             <input
               type="text"
               inputMode="numeric"
               maxLength={3}
               onKeyDown={blockNonNumericKeys(false, 3)}
               style={{ ...inputStyle, fontWeight: 700 }}
+              required
               value={formData.salaryPercentage}
               onChange={(e) => setFormData((prev) => ({ ...prev, salaryPercentage: onlyDigits(e.target.value, 3) }))}
             />

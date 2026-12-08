@@ -394,7 +394,7 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div>
               <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                ⏰ Giờ vào (Check-in)
+                ⏰ Giờ vào (Check-in) <span style={{ color: '#ef4444' }}>*</span>
               </label>
               <input
                 type="time"
@@ -409,11 +409,12 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
                   outline: 'none',
                   boxSizing: 'border-box',
                 }}
+                required
               />
             </div>
             <div>
               <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                ⏰ Giờ ra (Check-out)
+                ⏰ Giờ ra (Check-out) <span style={{ color: '#ef4444' }}>*</span>
               </label>
               <input
                 type="time"
@@ -428,6 +429,7 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
                   outline: 'none',
                   boxSizing: 'border-box',
                 }}
+                required
               />
             </div>
           </div>
@@ -592,4 +594,3 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
     </div>
   );
 }
-
