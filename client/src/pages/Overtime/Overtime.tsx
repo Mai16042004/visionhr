@@ -12,6 +12,7 @@ import Modal from '../../components/Modal/Modal';
 import { useAuthStore } from '../../store/authStore';
 import { OvertimeRequest, OvertimeStatus, Employee } from '../../types';
 import { emitSystemNotification } from '../../utils/notificationService';
+import { blockNonNumericKeys } from '../../utils/inputGuards';
 import {
   Timer,
   Plus,
@@ -594,6 +595,8 @@ export default function Overtime() {
                 step="0.5"
                 min="0.5"
                 max="12"
+                inputMode="decimal"
+                onKeyDown={blockNonNumericKeys(true)}
                 style={{ ...inputStyle, background: '#ffffff', fontWeight: 700, color: '#b45309' }}
                 placeholder="Ví dụ: 1.5, 2, 3..."
                 value={form.hours}

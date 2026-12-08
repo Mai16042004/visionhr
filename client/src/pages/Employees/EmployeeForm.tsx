@@ -23,6 +23,7 @@ import Button from '../../components/Button/Button';
 import OnboardingEmailModal from '../../components/OnboardingEmailModal/OnboardingEmailModal';
 import { Department, EmployeeStatus, UserRole } from '../../types';
 import { STANDARD_POSITIONS } from '../../constants/jobPositions';
+import { onlyDigits, validatePhone, validateIdCard } from '../../utils/inputGuards';
 import EmployeeCvSection from './EmployeeCvSection';
 import EmployeeAccountSection from './EmployeeAccountSection';
 import { useAuthStore } from '../../store/authStore';
@@ -191,7 +192,12 @@ export default function EmployeeForm() {
   const handleChange = (field: keyof FormState) => (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
   ) => {
-    const value = e.target.value;
+    let value = e.target.value;
+    if (field === 'phone') {
+      value = onlyDigits(value, 11);
+    } else if (field === 'idCard') {
+      value = onlyDigits(value, 12);
+    }
     setForm((prev) => {
       const next = { ...prev, [field]: value };
       if (field === 'email' && prev.accountAction === 'create') {
@@ -233,6 +239,20 @@ export default function EmployeeForm() {
     setSaving(true);
     setErrorMsg('');
 
+    const phoneErr = validatePhone(form.phone);
+    if (phoneErr) {
+      setErrorMsg(phoneErr);
+      setSaving(false);
+      return;
+    }
+
+    const idCardErr = validateIdCard(form.idCard);
+    if (idCardErr) {
+      setErrorMsg(idCardErr);
+      setSaving(false);
+      return;
+    }
+
     if (form.accountAction === 'create') {
       if (!form.newAccountPassword || !form.newAccountPassword.trim()) {
         setErrorMsg('Vui lòng nhập mật khẩu khởi tạo cho tài khoản mới.');
@@ -256,7 +276,21 @@ export default function EmployeeForm() {
         navigate('/employees');
       } else {
         const res = await createEmployee(form);
-        if (form.accountAction === 'create') {
+        const phoneErr = validatePhone(form.phone);
+    if (phoneErr) {
+      setErrorMsg(phoneErr);
+      setSaving(false);
+      return;
+    }
+
+    const idCardErr = validateIdCard(form.idCard);
+    if (idCardErr) {
+      setErrorMsg(idCardErr);
+      setSaving(false);
+      return;
+    }
+
+    if (form.accountAction === 'create') {
           if (res?.emailDelivery?.success) {
             alert(
               `Thêm nhân viên "${form.name}" (${res?.code || form.code || ''}) thành công!\nHệ thống đã tự động gửi email thông tin tài khoản đến: ${form.newAccountEmail || form.email}`
@@ -446,7 +480,10 @@ export default function EmployeeForm() {
               <label style={labelStyle}>Số điện thoại</label>
               <input
                 style={inputStyle}
-                placeholder="0987 654 321"
+                type="tel"
+                inputMode="numeric"
+                maxLength={11}
+                placeholder="0987654321"
                 value={form.phone}
                 onChange={handleChange('phone')}
               />
@@ -597,6 +634,8 @@ export default function EmployeeForm() {
               <label style={labelStyle}>Số CCCD / CMND</label>
               <input
                 style={inputStyle}
+                inputMode="numeric"
+                maxLength={12}
                 placeholder="012345678901"
                 value={form.idCard}
                 onChange={handleChange('idCard')}

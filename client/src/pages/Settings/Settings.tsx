@@ -17,6 +17,7 @@ import {
   SmtpConfig,
 } from '../../services/settingsApi';
 import Button from '../../components/Button/Button';
+import { blockNonNumericKeys, onlyDigits } from '../../utils/inputGuards';
 
 export default function Settings() {
   const [activeTab, setActiveTab] = useState<'smtp' | 'company' | 'kiosk'>('smtp');
@@ -268,9 +269,13 @@ export default function Settings() {
                   <label style={labelStyle}>Cổng kết nối (Port) *</label>
                   <input
                     type="number"
+                    min={1}
+                    max={65535}
+                    inputMode="numeric"
+                    onKeyDown={blockNonNumericKeys(false)}
                     style={inputStyle}
                     value={smtpForm.port}
-                    onChange={(e) => setSmtpForm({ ...smtpForm, port: Number(e.target.value) })}
+                    onChange={(e) => setSmtpForm({ ...smtpForm, port: Number(onlyDigits(e.target.value, 5)) })}
                     placeholder="587"
                     required
                   />
@@ -376,7 +381,17 @@ export default function Settings() {
             </div>
             <div>
               <label style={labelStyle}>Mã số thuế</label>
-              <input type="text" style={inputStyle} defaultValue="0109988776" />
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={14}
+                style={inputStyle}
+                defaultValue="0109988776"
+                onInput={(e) => {
+                  const target = e.currentTarget;
+                  target.value = onlyDigits(target.value, 14);
+                }}
+              />
             </div>
             <div>
               <label style={labelStyle}>Email liên hệ quản trị</label>
@@ -384,7 +399,17 @@ export default function Settings() {
             </div>
             <div>
               <label style={labelStyle}>Số điện thoại hotline</label>
-              <input type="text" style={inputStyle} defaultValue="0987 654 321" />
+              <input
+                type="tel"
+                inputMode="numeric"
+                maxLength={11}
+                style={inputStyle}
+                defaultValue="0987654321"
+                onInput={(e) => {
+                  const target = e.currentTarget;
+                  target.value = onlyDigits(target.value, 11);
+                }}
+              />
             </div>
             <div style={{ gridColumn: 'span 2' }}>
               <label style={labelStyle}>Địa chỉ trụ sở chính</label>
@@ -416,11 +441,11 @@ export default function Settings() {
             </div>
             <div>
               <label style={labelStyle}>Ngưỡng tính đi muộn (phút)</label>
-              <input type="number" style={inputStyle} defaultValue="15" />
+              <input type="number" min={0} max={120} inputMode="numeric" onKeyDown={blockNonNumericKeys(false)} style={inputStyle} defaultValue="15" />
             </div>
             <div>
               <label style={labelStyle}>Độ nhạy AI Face Liveness (0.0 - 1.0)</label>
-              <input type="number" step="0.05" style={inputStyle} defaultValue="0.75" />
+              <input type="number" step="0.05" min={0} max={1} inputMode="decimal" onKeyDown={blockNonNumericKeys(true)} style={inputStyle} defaultValue="0.75" />
             </div>
           </div>
           <div style={{ marginTop: 20, display: 'flex', justifyContent: 'flex-end' }}>

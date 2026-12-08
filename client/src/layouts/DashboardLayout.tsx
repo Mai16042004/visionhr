@@ -43,7 +43,7 @@ export default function DashboardLayout() {
       <Sidebar mobileOpen={mobileMenuOpen} onCloseMobile={() => setMobileMenuOpen(false)} />
       <div className="vhr-app-body" style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <Topbar onToggleMenu={() => setMobileMenuOpen((v) => !v)} />
-        <main className="vhr-main-content" style={{ padding: '24px 32px', flex: 1, overflowY: 'auto' }}>
+        <main className="vhr-main-content" style={{ padding: '24px 32px 104px 32px', flex: 1, overflowY: 'auto' }}>
           <Outlet />
         </main>
       </div>

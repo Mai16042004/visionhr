@@ -4,6 +4,7 @@ import Button from '../../components/Button/Button';
 import { Contract, ContractType } from '../../services/contractApi';
 import { Shift } from '../../types';
 import { formatDisplayDate } from '../../utils/formatters';
+import { blockNonNumericKeys, onlyDigits } from '../../utils/inputGuards';
 
 export interface RenewFormData {
   newContractCode: string;
@@ -135,10 +136,13 @@ export default function ContractRenewModal({
           <label style={labelStyle}>Mức Lương Mới Sau Khi Gia Hạn (VNĐ) *</label>
           <input
             type="number"
+            min={0}
+            inputMode="numeric"
+            onKeyDown={blockNonNumericKeys(false)}
             style={{ ...inputStyle, fontWeight: 700, color: '#15803d' }}
             required
             value={renewForm.newBaseSalary}
-            onChange={(e) => setRenewForm((prev) => ({ ...prev, newBaseSalary: e.target.value }))}
+            onChange={(e) => setRenewForm((prev) => ({ ...prev, newBaseSalary: onlyDigits(e.target.value) }))}
           />
         </div>
 

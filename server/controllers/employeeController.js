@@ -18,6 +18,22 @@ function computeImageHash(base64Str) {
   return crypto.createHash('sha256').update(clean.trim()).digest('hex');
 }
 
+function validateContactFields(phone, idCard) {
+  if (phone !== undefined && phone !== null && String(phone).trim() !== '') {
+    const cleanPhone = String(phone).replace(/\s+/g, '');
+    if (!/^\d{10,11}$/.test(cleanPhone)) {
+      return 'Số điện thoại không hợp lệ (chỉ gồm 10 đến 11 chữ số, không chứa chữ cái).';
+    }
+  }
+  if (idCard !== undefined && idCard !== null && String(idCard).trim() !== '') {
+    const cleanIdCard = String(idCard).replace(/\s+/g, '');
+    if (!/^(\d{9}|\d{12})$/.test(cleanIdCard)) {
+      return 'Số CCCD / CMND không hợp lệ (phải gồm đúng 9 hoặc 12 chữ số, không chứa chữ cái).';
+    }
+  }
+  return null;
+}
+
 async function getEmployees(req, res) {
   try {
     let employees = await Employee.findAll();
@@ -78,6 +94,13 @@ async function createEmployee(req, res) {
     if (!name || !email) {
       return res.status(400).json({ message: 'Vui lòng điền đầy đủ Họ tên và Email.' });
     }
+
+    const contactErr = validateContactFields(req.body.phone, req.body.idCard);
+    if (contactErr) {
+      return res.status(400).json({ message: contactErr });
+    }
+    if (req.body.phone) req.body.phone = String(req.body.phone).replace(/\s+/g, '');
+    if (req.body.idCard) req.body.idCard = String(req.body.idCard).replace(/\s+/g, '');
 
     // Nếu là Quản lý phòng ban, bắt buộc nhân viên mới phải thuộc phòng ban của quản lý đó
     if (req.user && req.user.role === 'manager') {
@@ -181,7 +204,6 @@ async function createEmployee(req, res) {
         );
         const emailRes = await Promise.race([emailPromise, timeoutPromise]);
         employee.emailDelivery = emailRes;
-        console.log(`[EmployeeController] Auto-sent real onboarding email to ${accEmail}:`, emailRes.message);
       } catch (emailErr) {
         console.warn(`[EmployeeController] Auto email warning:`, emailErr.message);
         employee.emailDelivery = { success: false, message: emailErr.message };
@@ -236,6 +258,12 @@ async function updateEmployee(req, res) {
     }
 
     const { code, email } = req.body;
+    const contactErr = validateContactFields(req.body.phone, req.body.idCard);
+    if (contactErr) {
+      return res.status(400).json({ message: contactErr });
+    }
+    if (req.body.phone) req.body.phone = String(req.body.phone).replace(/\s+/g, '');
+    if (req.body.idCard) req.body.idCard = String(req.body.idCard).replace(/\s+/g, '');
     if (code) {
       const cleanCode = code.trim();
       const existingCode = await Employee.findByCode(cleanCode, targetId);
@@ -379,6 +407,7 @@ async function deleteEmployee(req, res) {
   }
 }
 
+// Đăng ký / cập nhật dữ liệu khuôn mặt cho nhân viên (kiểm tra trùng hash + so khớp vector AI)
 async function enrollFace(req, res) {
   try {
     const { imageBase64, employeeId } = req.body;
@@ -497,6 +526,7 @@ async function enrollFace(req, res) {
   }
 }
 
+// Xóa dữ liệu sinh trắc học khuôn mặt đã đăng ký của nhân viên
 async function deleteFaceEnrollment(req, res) {
   try {
     const targetId = req.params.id;
@@ -554,11 +584,18 @@ async function updateMyProfile(req, res) {
 
     const { phone, address, dob, gender, idCard, education, major, cv } = req.body;
 
+    const contactErr = validateContactFields(phone, idCard);
+    if (contactErr) {
+      return res.status(400).json({ message: contactErr });
+    }
+    const cleanPhone = phone !== undefined && phone !== null ? String(phone).replace(/\s+/g, '') : employee.phone;
+    const cleanIdCard = idCard !== undefined && idCard !== null ? String(idCard).replace(/\s+/g, '') : employee.idCard;
+
     const updatePayload = {
       code: employee.code,
       name: employee.name,
       email: employee.email,
-      phone: phone !== undefined ? phone : employee.phone,
+      phone: cleanPhone,
       departmentId: employee.department_id,
       position: employee.position,
       status: employee.status,
@@ -567,7 +604,7 @@ async function updateMyProfile(req, res) {
       major: major !== undefined ? major : employee.major,
       dob: dob !== undefined ? dob : employee.dob,
       gender: gender !== undefined ? gender : employee.gender,
-      idCard: idCard !== undefined ? idCard : employee.idCard,
+      idCard: cleanIdCard,
       address: address !== undefined ? address : employee.address,
       cv: cv !== undefined ? cv : employee.cv,
     };
@@ -670,4 +707,3 @@ module.exports = {
   getMyWorkHistory,
   sendEmployeeOnboardingEmail,
 };
-

@@ -4,6 +4,7 @@ import Button from '../../components/Button/Button';
 import { Employee, Shift } from '../../types';
 import { ContractType, ContractStatus } from '../../services/contractApi';
 import { STANDARD_POSITIONS } from '../../constants/jobPositions';
+import { blockNonNumericKeys, onlyDigits } from '../../utils/inputGuards';
 
 export interface ContractFormData {
   contractCode: string;
@@ -196,10 +197,13 @@ export default function ContractFormModal({
             <label style={labelStyle}>Lương Cơ Bản Thỏa Thuận (VNĐ) *</label>
             <input
               type="number"
+              min={0}
+              inputMode="numeric"
+              onKeyDown={blockNonNumericKeys(false)}
               style={{ ...inputStyle, fontWeight: 700, color: '#1d4ed8' }}
               required
               value={formData.baseSalary}
-              onChange={(e) => setFormData((prev) => ({ ...prev, baseSalary: e.target.value }))}
+              onChange={(e) => setFormData((prev) => ({ ...prev, baseSalary: onlyDigits(e.target.value) }))}
             />
           </div>
 
@@ -207,9 +211,12 @@ export default function ContractFormModal({
             <label style={labelStyle}>Lương Đóng BHXH (VNĐ)</label>
             <input
               type="number"
+              min={0}
+              inputMode="numeric"
+              onKeyDown={blockNonNumericKeys(false)}
               style={inputStyle}
               value={formData.insuranceSalary}
-              onChange={(e) => setFormData((prev) => ({ ...prev, insuranceSalary: e.target.value }))}
+              onChange={(e) => setFormData((prev) => ({ ...prev, insuranceSalary: onlyDigits(e.target.value) }))}
             />
             <span style={{ fontSize: 11, color: '#6b7280' }}>Mức căn cứ trích 10.5% BH (VD: 5tr → trừ 525k/tháng)</span>
           </div>
@@ -221,9 +228,13 @@ export default function ContractFormModal({
             <label style={labelStyle}>Công Chuẩn (ngày/tháng)</label>
             <input
               type="number"
+              min={1}
+              max={31}
+              inputMode="numeric"
+              onKeyDown={blockNonNumericKeys(false)}
               style={{ ...inputStyle, fontWeight: 700, color: '#1e3a8a', background: '#eff6ff' }}
               value={formData.standardWorkDays}
-              onChange={(e) => setFormData((prev) => ({ ...prev, standardWorkDays: e.target.value }))}
+              onChange={(e) => setFormData((prev) => ({ ...prev, standardWorkDays: onlyDigits(e.target.value, 2) }))}
             />
             <span style={{ fontSize: 11, color: '#6b7280' }}>Mặc định 26 công</span>
           </div>
@@ -232,9 +243,13 @@ export default function ContractFormModal({
             <label style={labelStyle}>Phép Năm (ngày/năm)</label>
             <input
               type="number"
+              min={0}
+              max={30}
+              inputMode="numeric"
+              onKeyDown={blockNonNumericKeys(false)}
               style={{ ...inputStyle, fontWeight: 700, color: '#047857', background: '#ecfdf5' }}
               value={formData.annualLeaveDays}
-              onChange={(e) => setFormData((prev) => ({ ...prev, annualLeaveDays: e.target.value }))}
+              onChange={(e) => setFormData((prev) => ({ ...prev, annualLeaveDays: onlyDigits(e.target.value, 2) }))}
             />
             <span style={{ fontSize: 11, color: '#6b7280' }}>Mặc định 12 ngày</span>
           </div>
@@ -243,9 +258,13 @@ export default function ContractFormModal({
             <label style={labelStyle}>% Lương Hưởng</label>
             <input
               type="number"
+              min={1}
+              max={100}
+              inputMode="numeric"
+              onKeyDown={blockNonNumericKeys(false)}
               style={{ ...inputStyle, fontWeight: 700 }}
               value={formData.salaryPercentage}
-              onChange={(e) => setFormData((prev) => ({ ...prev, salaryPercentage: e.target.value }))}
+              onChange={(e) => setFormData((prev) => ({ ...prev, salaryPercentage: onlyDigits(e.target.value, 3) }))}
             />
             <span style={{ fontSize: 11, color: '#6b7280' }}>Điều 26 BLLĐ: ≥ 85% thử việc / 100% chính thức</span>
           </div>

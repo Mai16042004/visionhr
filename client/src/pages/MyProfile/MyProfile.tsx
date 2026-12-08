@@ -32,6 +32,7 @@ import {
 import Button from '../../components/Button/Button';
 import Modal from '../../components/Modal/Modal';
 import { getMyProfile, updateMyProfile } from '../../services/employeeApi';
+import { onlyDigits, validatePhone, validateIdCard } from '../../utils/inputGuards';
 import { changePassword } from '../../services/authApi';
 import { Employee } from '../../types';
 
@@ -172,6 +173,16 @@ export default function MyProfile() {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    const phoneErr = validatePhone(editForm.phone);
+    if (phoneErr) {
+      alert(phoneErr);
+      return;
+    }
+    const idCardErr = validateIdCard(editForm.idCard);
+    if (idCardErr) {
+      alert(idCardErr);
+      return;
+    }
     setSaving(true);
     try {
       const updated = await updateMyProfile(editForm);
@@ -758,9 +769,12 @@ export default function MyProfile() {
               <label style={labelStyle}>Số điện thoại liên hệ *</label>
               <input
                 style={inputStyle}
-                placeholder="0987 654 321"
+                type="tel"
+                inputMode="numeric"
+                maxLength={11}
+                placeholder="0987654321"
                 value={editForm.phone}
-                onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                onChange={(e) => setEditForm({ ...editForm, phone: onlyDigits(e.target.value, 11) })}
                 required
               />
             </div>
@@ -768,9 +782,11 @@ export default function MyProfile() {
               <label style={labelStyle}>Số CCCD / CMND *</label>
               <input
                 style={inputStyle}
+                inputMode="numeric"
+                maxLength={12}
                 placeholder="012345678901"
                 value={editForm.idCard}
-                onChange={(e) => setEditForm({ ...editForm, idCard: e.target.value })}
+                onChange={(e) => setEditForm({ ...editForm, idCard: onlyDigits(e.target.value, 12) })}
                 required
               />
             </div>
