@@ -80,6 +80,9 @@ router.post('/', role(['admin', 'hr', 'manager']), async (req, res) => {
     if (!name || !startTime || !endTime) {
       return res.status(400).json({ message: 'Tên ca, giờ bắt đầu và giờ kết thúc là bắt buộc.' });
     }
+    if (String(startTime).slice(0, 5) === String(endTime).slice(0, 5)) {
+      return res.status(400).json({ message: 'Giờ kết thúc ca không được trùng với giờ bắt đầu.' });
+    }
 
     // Nếu là Manager, bắt buộc gán ca làm việc cho bộ phận mình quản lý
     if (req.user?.role === 'manager') {
@@ -88,6 +91,15 @@ router.post('/', role(['admin', 'hr', 'manager']), async (req, res) => {
     }
 
     const finalDeptId = departmentId ? Number(departmentId) : null;
+
+    // Kiểm tra trùng tên ca làm việc
+    const [dupShift] = await pool.query(
+      'SELECT ma_ca FROM ca_lam_viec WHERE LOWER(TRIM(ten_ca)) = LOWER(?) LIMIT 1',
+      [name]
+    );
+    if (dupShift.length > 0) {
+      return res.status(400).json({ message: `Ca làm việc "${name}" đã tồn tại trên hệ thống.` });
+    }
 
     const [result] = await pool.query(
       'INSERT INTO ca_lam_viec (ten_ca, gio_bat_dau, gio_ket_thuc, ma_phong_ban) VALUES (?, ?, ?, ?)',
@@ -121,6 +133,9 @@ router.put('/:id', role(['admin', 'hr', 'manager']), async (req, res) => {
     if (!name || !startTime || !endTime) {
       return res.status(400).json({ message: 'Tên ca, giờ bắt đầu và giờ kết thúc là bắt buộc.' });
     }
+    if (String(startTime).slice(0, 5) === String(endTime).slice(0, 5)) {
+      return res.status(400).json({ message: 'Giờ kết thúc ca không được trùng với giờ bắt đầu.' });
+    }
 
     if (req.user?.role === 'manager') {
       const mgrDept = await resolveManagerDeptId(req.user);
@@ -128,6 +143,15 @@ router.put('/:id', role(['admin', 'hr', 'manager']), async (req, res) => {
     }
 
     const finalDeptId = departmentId ? Number(departmentId) : null;
+
+    // Kiểm tra trùng tên ca làm việc (trừ chính ca đang sửa)
+    const [dupShift] = await pool.query(
+      'SELECT ma_ca FROM ca_lam_viec WHERE LOWER(TRIM(ten_ca)) = LOWER(?) AND ma_ca != ? LIMIT 1',
+      [name, req.params.id]
+    );
+    if (dupShift.length > 0) {
+      return res.status(400).json({ message: `Ca làm việc "${name}" đã tồn tại trên hệ thống.` });
+    }
 
     await pool.query(
       'UPDATE ca_lam_viec SET ten_ca=?, gio_bat_dau=?, gio_ket_thuc=?, ma_phong_ban=? WHERE ma_ca=?',

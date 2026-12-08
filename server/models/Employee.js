@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { getVNDateStr } = require('../utils/vnTime');
 
 function formatEmployeeRow(row) {
   if (!row) return null;
@@ -106,6 +107,36 @@ const Employee = {
     return rows[0];
   },
 
+  async findByPhone(phone, excludeId = null) {
+    if (!phone) return null;
+    const clean = String(phone).replace(/\s+/g, '').trim();
+    if (!clean) return null;
+    let sql = "SELECT ma_nhan_vien AS id, ma_so AS code, ho_ten AS name, so_dien_thoai AS phone FROM nhan_vien WHERE REPLACE(COALESCE(so_dien_thoai, ''), ' ', '') = ?";
+    const params = [clean];
+    if (excludeId) {
+      sql += ' AND ma_nhan_vien != ?';
+      params.push(excludeId);
+    }
+    sql += ' LIMIT 1';
+    const [rows] = await pool.query(sql, params);
+    return rows[0];
+  },
+
+  async findByIdCard(idCard, excludeId = null) {
+    if (!idCard) return null;
+    const clean = String(idCard).replace(/\s+/g, '').trim();
+    if (!clean) return null;
+    let sql = "SELECT ma_nhan_vien AS id, ma_so AS code, ho_ten AS name, so_cccd AS idCard FROM nhan_vien WHERE REPLACE(COALESCE(so_cccd, ''), ' ', '') = ?";
+    const params = [clean];
+    if (excludeId) {
+      sql += ' AND ma_nhan_vien != ?';
+      params.push(excludeId);
+    }
+    sql += ' LIMIT 1';
+    const [rows] = await pool.query(sql, params);
+    return rows[0];
+  },
+
   async findWithRegisteredFace() {
     const faceCol = pool.isPostgres ? 'e.du_lieu_khuon_mat::text' : 'e.du_lieu_khuon_mat';
     const [rows] = await pool.query(
@@ -156,8 +187,8 @@ const Employee = {
     }
     const faceInitial = cv ? JSON.stringify({ cv }) : null;
     const [result] = await pool.query(
-      `INSERT INTO nhan_vien 
-       (ma_so, ho_ten, email, so_dien_thoai, ma_phong_ban, chuc_vu, bang_cap, chuyen_nganh, ngay_sinh, gioi_tinh, so_cccd, dia_chi, trang_thai, ngay_vao_lam, du_lieu_khuon_mat) 
+      `INSERT INTO nhan_vien
+       (ma_so, ho_ten, email, so_dien_thoai, ma_phong_ban, chuc_vu, bang_cap, chuyen_nganh, ngay_sinh, gioi_tinh, so_cccd, dia_chi, trang_thai, ngay_vao_lam, du_lieu_khuon_mat)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'dang_lam_viec', ?, ?)`,
       [
         finalCode,
@@ -172,7 +203,7 @@ const Employee = {
         gender || 'nam',
         idCard || null,
         address || null,
-        joinDate || new Date().toISOString().slice(0, 10),
+        joinDate || getVNDateStr(),
         faceInitial,
       ]
     );
@@ -181,7 +212,7 @@ const Employee = {
 
   async update(id, { code, name, email, phone, departmentId, position, status, joinDate, education, major, dob, gender, idCard, address, cv }) {
     await pool.query(
-      `UPDATE nhan_vien 
+      `UPDATE nhan_vien
        SET ma_so=?, ho_ten=?, email=?, so_dien_thoai=?, ma_phong_ban=?, chuc_vu=?,
            bang_cap=?, chuyen_nganh=?, ngay_sinh=?, gioi_tinh=?, so_cccd=?, dia_chi=?,
            trang_thai=?, ngay_vao_lam=?

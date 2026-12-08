@@ -4,6 +4,7 @@ const User = require('../models/User');
 const Schedule = require('../models/Schedule');
 const { logAudit } = require('../utils/auditLogger');
 const pool = require('../config/db');
+const { getVNDateStr, formatVNDateDisplay } = require('../utils/vnTime');
 
 async function resolveUserEmployeeId(user) {
   if (!user) return null;
@@ -11,6 +12,48 @@ async function resolveUserEmployeeId(user) {
   if (user.id) {
     const emp = await Employee.findByAccountId(user.id);
     if (emp?.id) return Number(emp.id);
+  }
+  return null;
+}
+
+function validateContractFields({
+  contractType,
+  effectiveDate,
+  expireDate,
+  baseSalary,
+  insuranceSalary,
+  standardWorkDays,
+  annualLeaveDays,
+  salaryPercentage,
+}) {
+  if (baseSalary !== undefined && (!Number.isFinite(Number(baseSalary)) || Number(baseSalary) <= 0)) {
+    return 'Lương cơ bản thỏa thuận phải lớn hơn 0 VNĐ.';
+  }
+  if (insuranceSalary !== undefined && insuranceSalary !== '' && (!Number.isFinite(Number(insuranceSalary)) || Number(insuranceSalary) < 0)) {
+    return 'Lương đóng BHXH không được là số âm.';
+  }
+  if (standardWorkDays !== undefined && standardWorkDays !== '') {
+    const swd = Number(standardWorkDays);
+    if (!Number.isFinite(swd) || swd < 1 || swd > 31) {
+      return 'Số ngày công chuẩn phải nằm trong khoảng từ 1 đến 31 ngày/tháng.';
+    }
+  }
+  if (annualLeaveDays !== undefined && annualLeaveDays !== '') {
+    const ald = Number(annualLeaveDays);
+    if (!Number.isFinite(ald) || ald < 0 || ald > 30) {
+      return 'Quỹ phép năm phải nằm trong khoảng từ 0 đến 30 ngày/năm.';
+    }
+  }
+  if (salaryPercentage !== undefined && salaryPercentage !== '') {
+    const pct = Number(salaryPercentage);
+    if (!Number.isFinite(pct) || pct < 1 || pct > 100) {
+      return 'Tỷ lệ phần trăm hưởng lương phải nằm trong khoảng từ 1% đến 100%.';
+    }
+  }
+  if (contractType !== 'khong_xac_dinh_thoi_han' && effectiveDate && expireDate) {
+    if (String(expireDate).slice(0, 10) <= String(effectiveDate).slice(0, 10)) {
+      return 'Ngày hết hạn hợp đồng phải lớn hơn ngày hiệu lực.';
+    }
   }
   return null;
 }
@@ -144,6 +187,20 @@ async function createContract(req, res) {
       return res.status(400).json({ message: 'Vui lòng điền đầy đủ: Mã HĐ, Nhân viên, Ngày ký và Ngày hiệu lực.' });
     }
 
+    const contractErr = validateContractFields({
+      contractType: contractType || 'xac_dinh_thoi_han',
+      effectiveDate,
+      expireDate,
+      baseSalary,
+      insuranceSalary,
+      standardWorkDays,
+      annualLeaveDays,
+      salaryPercentage,
+    });
+    if (contractErr) {
+      return res.status(400).json({ message: contractErr });
+    }
+
     // Kiểm tra trùng mã hợp đồng
     const existing = await Contract.findByCode(contractCode.trim());
     if (existing) {
@@ -253,6 +310,20 @@ async function updateContract(req, res) {
     const nextExp = expireDate !== undefined ? expireDate : existing.expireDate;
     const nextStatus = status || existing.status;
 
+    const contractErr = validateContractFields({
+      contractType: contractType || existing.contractType,
+      effectiveDate: nextEff,
+      expireDate: nextExp,
+      baseSalary: baseSalary !== undefined ? baseSalary : existing.baseSalary,
+      insuranceSalary: insuranceSalary !== undefined ? insuranceSalary : existing.insuranceSalary,
+      standardWorkDays: standardWorkDays !== undefined ? standardWorkDays : existing.standardWorkDays,
+      annualLeaveDays: annualLeaveDays !== undefined ? annualLeaveDays : existing.annualLeaveDays,
+      salaryPercentage: salaryPercentage !== undefined ? salaryPercentage : existing.salaryPercentage,
+    });
+    if (contractErr) {
+      return res.status(400).json({ message: contractErr });
+    }
+
     await Contract.update(id, {
       contractCode: nextCode,
       contractType: contractType || existing.contractType,
@@ -319,14 +390,28 @@ async function renewContract(req, res) {
     // Tính ngày hiệu lực mới = ngày hôm sau của ngày hết hạn cũ nếu không truyền
     let effective = newEffectiveDate;
     if (!effective && oldContract.expireDate) {
-      const d = new Date(oldContract.expireDate);
-      d.setDate(d.getDate() + 1);
-      effective = d.toISOString().split('T')[0];
+      const [ey, em, ed] = String(oldContract.expireDate).slice(0, 10).split('-').map(Number);
+      const nextUtc = new Date(Date.UTC(ey, (em || 1) - 1, (ed || 1) + 1));
+      effective = nextUtc.toISOString().slice(0, 10);
     }
-    const finalEffective = effective || new Date().toISOString().split('T')[0];
+    const finalEffective = effective || getVNDateStr();
 
     // Tự sinh mã nếu không có
-    const code = newContractCode || (await Contract.generateNextCode(newContractType));
+    const code = newContractCode ? newContractCode.trim() : (await Contract.generateNextCode(newContractType));
+    const dupCode = await Contract.findByCode(code);
+    if (dupCode) {
+      return res.status(400).json({ message: `Mã hợp đồng gia hạn "${code}" đã tồn tại trên hệ thống.` });
+    }
+    const renewErr = validateContractFields({
+      contractType: newContractType,
+      effectiveDate: finalEffective,
+      expireDate: newExpireDate || null,
+      baseSalary: newBaseSalary !== undefined ? newBaseSalary : oldContract.baseSalary,
+      insuranceSalary: newInsuranceSalary !== undefined ? newInsuranceSalary : oldContract.insuranceSalary,
+    });
+    if (renewErr) {
+      return res.status(400).json({ message: renewErr });
+    }
     const resolvedShift = await Schedule.resolveDefaultShift(shiftId !== undefined ? shiftId : oldContract.shiftId);
 
     // Nếu chuyển từ Hợp đồng thử việc lên Hợp đồng chính thức: Tự động cập nhật chức vụ thành 'Nhân viên'
@@ -341,7 +426,7 @@ async function renewContract(req, res) {
       contractCode: code,
       employeeId: oldContract.employeeId,
       contractType: newContractType,
-      signDate: new Date().toISOString().split('T')[0],
+      signDate: getVNDateStr(),
       effectiveDate: finalEffective,
       expireDate: newExpireDate || null,
       baseSalary: newBaseSalary !== undefined ? Number(newBaseSalary) : oldContract.baseSalary,
@@ -359,7 +444,7 @@ async function renewContract(req, res) {
     // 2. Cập nhật ghi chú hợp đồng cũ
     await Contract.update(id, {
       ...oldContract,
-      note: `${oldContract.note || ''}\n[Đã gia hạn sang HĐ ${code} vào ${new Date().toLocaleDateString('vi-VN')}]`,
+      note: `${oldContract.note || ''}\n[Đã gia hạn sang HĐ ${code} vào ${formatVNDateDisplay()}]`,
       status: 'het_han',
     });
 

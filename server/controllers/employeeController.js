@@ -18,7 +18,13 @@ function computeImageHash(base64Str) {
   return crypto.createHash('sha256').update(clean.trim()).digest('hex');
 }
 
-function validateContactFields(phone, idCard) {
+function validateContactFields(phone, idCard, dob, email) {
+  if (email !== undefined && email !== null && String(email).trim() !== '') {
+    const cleanEmail = String(email).trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return 'Địa chỉ Email không đúng định dạng.';
+    }
+  }
   if (phone !== undefined && phone !== null && String(phone).trim() !== '') {
     const cleanPhone = String(phone).replace(/\s+/g, '');
     if (!/^\d{10,11}$/.test(cleanPhone)) {
@@ -29,6 +35,37 @@ function validateContactFields(phone, idCard) {
     const cleanIdCard = String(idCard).replace(/\s+/g, '');
     if (!/^(\d{9}|\d{12})$/.test(cleanIdCard)) {
       return 'Số CCCD / CMND không hợp lệ (phải gồm đúng 9 hoặc 12 chữ số, không chứa chữ cái).';
+    }
+  }
+  if (dob !== undefined && dob !== null && String(dob).trim() !== '') {
+    const birthDate = new Date(String(dob).slice(0, 10));
+    const today = new Date();
+    if (Number.isNaN(birthDate.getTime()) || birthDate > today) {
+      return 'Ngày sinh không hợp lệ (không được vượt quá ngày hiện tại).';
+    }
+    let age = today.getFullYear() - birthDate.getFullYear();
+    const m = today.getMonth() - birthDate.getMonth();
+    if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
+      age--;
+    }
+    if (age < 15) {
+      return 'Nhân viên phải đủ từ 15 tuổi trở lên theo Bộ luật Lao động 2019.';
+    }
+  }
+  return null;
+}
+
+async function checkUniquePhoneAndIdCard(phone, idCard, excludeEmployeeId = null) {
+  if (phone) {
+    const dupPhone = await Employee.findByPhone(phone, excludeEmployeeId);
+    if (dupPhone) {
+      return `Số điện thoại "${phone}" đã được sử dụng cho nhân viên "${dupPhone.name}" (${dupPhone.code}).`;
+    }
+  }
+  if (idCard) {
+    const dupIdCard = await Employee.findByIdCard(idCard, excludeEmployeeId);
+    if (dupIdCard) {
+      return `Số CCCD / CMND "${idCard}" đã tồn tại trên hệ thống cho nhân viên "${dupIdCard.name}" (${dupIdCard.code}).`;
     }
   }
   return null;
@@ -95,12 +132,17 @@ async function createEmployee(req, res) {
       return res.status(400).json({ message: 'Vui lòng điền đầy đủ Họ tên và Email.' });
     }
 
-    const contactErr = validateContactFields(req.body.phone, req.body.idCard);
+    const contactErr = validateContactFields(req.body.phone, req.body.idCard, req.body.dob, email);
     if (contactErr) {
       return res.status(400).json({ message: contactErr });
     }
     if (req.body.phone) req.body.phone = String(req.body.phone).replace(/\s+/g, '');
     if (req.body.idCard) req.body.idCard = String(req.body.idCard).replace(/\s+/g, '');
+
+    const dupContactErr = await checkUniquePhoneAndIdCard(req.body.phone, req.body.idCard, null);
+    if (dupContactErr) {
+      return res.status(400).json({ message: dupContactErr });
+    }
 
     // Nếu là Quản lý phòng ban, bắt buộc nhân viên mới phải thuộc phòng ban của quản lý đó
     if (req.user && req.user.role === 'manager') {
@@ -258,12 +300,17 @@ async function updateEmployee(req, res) {
     }
 
     const { code, email } = req.body;
-    const contactErr = validateContactFields(req.body.phone, req.body.idCard);
+    const contactErr = validateContactFields(req.body.phone, req.body.idCard, req.body.dob, email);
     if (contactErr) {
       return res.status(400).json({ message: contactErr });
     }
     if (req.body.phone) req.body.phone = String(req.body.phone).replace(/\s+/g, '');
     if (req.body.idCard) req.body.idCard = String(req.body.idCard).replace(/\s+/g, '');
+
+    const dupContactErr = await checkUniquePhoneAndIdCard(req.body.phone, req.body.idCard, targetId);
+    if (dupContactErr) {
+      return res.status(400).json({ message: dupContactErr });
+    }
     if (code) {
       const cleanCode = code.trim();
       const existingCode = await Employee.findByCode(cleanCode, targetId);
@@ -584,12 +631,17 @@ async function updateMyProfile(req, res) {
 
     const { phone, address, dob, gender, idCard, education, major, cv } = req.body;
 
-    const contactErr = validateContactFields(phone, idCard);
+    const contactErr = validateContactFields(phone, idCard, dob, null);
     if (contactErr) {
       return res.status(400).json({ message: contactErr });
     }
     const cleanPhone = phone !== undefined && phone !== null ? String(phone).replace(/\s+/g, '') : employee.phone;
     const cleanIdCard = idCard !== undefined && idCard !== null ? String(idCard).replace(/\s+/g, '') : employee.idCard;
+
+    const dupContactErr = await checkUniquePhoneAndIdCard(cleanPhone, cleanIdCard, employee.id);
+    if (dupContactErr) {
+      return res.status(400).json({ message: dupContactErr });
+    }
 
     const updatePayload = {
       code: employee.code,

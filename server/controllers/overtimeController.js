@@ -1,6 +1,7 @@
 const Overtime = require('../models/Overtime');
 const Employee = require('../models/Employee');
 const User = require('../models/User');
+const pool = require('../config/db');
 const { sendOvertimeAssignmentEmail } = require('../services/emailService');
 
 async function getOvertimeRequests(req, res) {
@@ -47,13 +48,17 @@ async function createOvertimeRequest(req, res) {
     if (!date) {
       return res.status(400).json({ message: 'Vui lòng chọn ngày tăng ca.' });
     }
-    if (!hours || Number(hours) <= 0) {
-      return res.status(400).json({ message: 'Số giờ tăng ca không hợp lệ.' });
+    const parsedHours = Number(hours);
+    if (!Number.isFinite(parsedHours) || parsedHours <= 0 || parsedHours > 12) {
+      return res.status(400).json({ message: 'Số giờ tăng ca không hợp lệ (phải lớn hơn 0 và tối đa 12 giờ/ngày).' });
     }
 
     const emp = await Employee.findById(Number(employeeId));
     if (!emp) {
       return res.status(404).json({ message: 'Không tìm thấy nhân viên được chọn.' });
+    }
+    if (emp.status === 'da_nghi_viec') {
+      return res.status(400).json({ message: `Nhân viên ${emp.name} (${emp.code}) đã nghỉ việc, không thể phân công tăng ca.` });
     }
 
     // Nếu là Quản lý bộ phận, chỉ được giao việc tăng ca cho nhân viên thuộc phòng ban của mình
@@ -64,6 +69,18 @@ async function createOvertimeRequest(req, res) {
           message: 'Bạn chỉ được phép phân công tăng ca cho nhân viên thuộc bộ phận mình quản lý.',
         });
       }
+    }
+
+    // Kiểm tra trùng lệnh phân công tăng ca trong cùng một ngày cho cùng nhân viên
+    const cleanDate = String(date).slice(0, 10);
+    const [existingOt] = await pool.query(
+      "SELECT ma_don AS id FROM don_tang_ca WHERE ma_nhan_vien = ? AND ngay = ? AND trang_thai != 'tu_choi' LIMIT 1",
+      [Number(employeeId), cleanDate]
+    );
+    if (existingOt.length > 0) {
+      return res.status(400).json({
+        message: `Nhân viên ${emp.name} (${emp.code}) đã có lịch phân công tăng ca trong ngày ${cleanDate}. Vui lòng kiểm tra lại để tránh trùng lặp.`,
+      });
     }
 
     const cleanReason = reason || 'Thực hiện công việc tăng ca theo phân công của Quản lý bộ phận';
@@ -153,6 +170,17 @@ async function notifyOvertimeByEmail(req, res) {
 
 async function deleteOvertimeRequest(req, res) {
   try {
+    if (req.user && req.user.role === 'manager') {
+      const record = await Overtime.findById(req.params.id);
+      if (record) {
+        const mgrDept = await User.resolveManagerDepartment(req.user);
+        if (mgrDept?.departmentId && Number(record.departmentId) !== Number(mgrDept.departmentId)) {
+          return res.status(403).json({
+            message: 'Bạn chỉ được phép xóa phân công tăng ca của nhân viên thuộc bộ phận mình quản lý.',
+          });
+        }
+      }
+    }
     await Overtime.delete(req.params.id);
     res.json({ message: 'Đã xóa lệnh phân công tăng ca.' });
   } catch (err) {

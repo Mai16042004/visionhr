@@ -32,7 +32,7 @@ import {
 import Button from '../../components/Button/Button';
 import Modal from '../../components/Modal/Modal';
 import { getMyProfile, updateMyProfile } from '../../services/employeeApi';
-import { onlyDigits, validatePhone, validateIdCard } from '../../utils/inputGuards';
+import { onlyDigits, validatePhone, validateIdCard, validateDob } from '../../utils/inputGuards';
 import { changePassword } from '../../services/authApi';
 import { Employee } from '../../types';
 
@@ -181,6 +181,11 @@ export default function MyProfile() {
     const idCardErr = validateIdCard(editForm.idCard);
     if (idCardErr) {
       alert(idCardErr);
+      return;
+    }
+    const dobErr = validateDob(editForm.dob);
+    if (dobErr) {
+      alert(dobErr);
       return;
     }
     setSaving(true);

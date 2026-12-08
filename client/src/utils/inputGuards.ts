@@ -35,3 +35,24 @@ export function validateIdCard(idCard?: string): string | null {
   }
   return null;
 }
+
+/** Kiểm tra ngày sinh (nếu có nhập): không được ở tương lai và phải đủ từ 15 tuổi (BLLĐ 2019) */
+export function validateDob(dob?: string): string | null {
+  const val = (dob || '').trim();
+  if (!val) return null;
+  const birth = new Date(val.slice(0, 10));
+  const today = new Date();
+  if (Number.isNaN(birth.getTime()) || birth > today) {
+    return 'Ngày sinh không hợp lệ (không được vượt quá ngày hiện tại).';
+  }
+  let age = today.getFullYear() - birth.getFullYear();
+  const m = today.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
+    age--;
+  }
+  if (age < 15) {
+    return 'Nhân viên phải đủ từ 15 tuổi trở lên theo Bộ luật Lao động 2019.';
+  }
+  return null;
+}
+

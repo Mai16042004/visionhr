@@ -23,7 +23,7 @@ import Button from '../../components/Button/Button';
 import OnboardingEmailModal from '../../components/OnboardingEmailModal/OnboardingEmailModal';
 import { Department, EmployeeStatus, UserRole } from '../../types';
 import { STANDARD_POSITIONS } from '../../constants/jobPositions';
-import { onlyDigits, validatePhone, validateIdCard } from '../../utils/inputGuards';
+import { onlyDigits, validatePhone, validateIdCard, validateDob } from '../../utils/inputGuards';
 import EmployeeCvSection from './EmployeeCvSection';
 import EmployeeAccountSection from './EmployeeAccountSection';
 import { useAuthStore } from '../../store/authStore';
@@ -253,6 +253,13 @@ export default function EmployeeForm() {
       return;
     }
 
+    const dobErr = validateDob(form.dob);
+    if (dobErr) {
+      setErrorMsg(dobErr);
+      setSaving(false);
+      return;
+    }
+
     if (form.accountAction === 'create') {
       if (!form.newAccountPassword || !form.newAccountPassword.trim()) {
         setErrorMsg('Vui lòng nhập mật khẩu khởi tạo cho tài khoản mới.');
@@ -286,6 +293,13 @@ export default function EmployeeForm() {
     const idCardErr = validateIdCard(form.idCard);
     if (idCardErr) {
       setErrorMsg(idCardErr);
+      setSaving(false);
+      return;
+    }
+
+    const dobErr = validateDob(form.dob);
+    if (dobErr) {
+      setErrorMsg(dobErr);
       setSaving(false);
       return;
     }
