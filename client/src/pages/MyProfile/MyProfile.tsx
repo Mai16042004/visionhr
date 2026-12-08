@@ -32,7 +32,7 @@ import {
 import Button from '../../components/Button/Button';
 import Modal from '../../components/Modal/Modal';
 import { getMyProfile, updateMyProfile } from '../../services/employeeApi';
-import { onlyDigits, validatePhone, validateIdCard, validateDob } from '../../utils/inputGuards';
+import { onlyDigits, blockNonNumericKeys, validatePhone, validateIdCard, validateDob } from '../../utils/inputGuards';
 import { changePassword } from '../../services/authApi';
 import { Employee } from '../../types';
 
@@ -779,6 +779,7 @@ export default function MyProfile() {
                 maxLength={11}
                 placeholder="0987654321"
                 value={editForm.phone}
+                onKeyDown={blockNonNumericKeys(false, 11)}
                 onChange={(e) => setEditForm({ ...editForm, phone: onlyDigits(e.target.value, 11) })}
                 required
               />
@@ -787,10 +788,12 @@ export default function MyProfile() {
               <label style={labelStyle}>Số CCCD / CMND *</label>
               <input
                 style={inputStyle}
+                type="text"
                 inputMode="numeric"
                 maxLength={12}
                 placeholder="012345678901"
                 value={editForm.idCard}
+                onKeyDown={blockNonNumericKeys(false, 12)}
                 onChange={(e) => setEditForm({ ...editForm, idCard: onlyDigits(e.target.value, 12) })}
                 required
               />

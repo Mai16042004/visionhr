@@ -23,7 +23,7 @@ import Button from '../../components/Button/Button';
 import OnboardingEmailModal from '../../components/OnboardingEmailModal/OnboardingEmailModal';
 import { Department, EmployeeStatus, UserRole } from '../../types';
 import { STANDARD_POSITIONS } from '../../constants/jobPositions';
-import { onlyDigits, validatePhone, validateIdCard, validateDob } from '../../utils/inputGuards';
+import { onlyDigits, blockNonNumericKeys, validatePhone, validateIdCard, validateDob } from '../../utils/inputGuards';
 import EmployeeCvSection from './EmployeeCvSection';
 import EmployeeAccountSection from './EmployeeAccountSection';
 import { useAuthStore } from '../../store/authStore';
@@ -499,6 +499,7 @@ export default function EmployeeForm() {
                 maxLength={11}
                 placeholder="0987654321"
                 value={form.phone}
+                onKeyDown={blockNonNumericKeys(false, 11)}
                 onChange={handleChange('phone')}
               />
             </div>
@@ -648,10 +649,12 @@ export default function EmployeeForm() {
               <label style={labelStyle}>Số CCCD / CMND</label>
               <input
                 style={inputStyle}
+                type="text"
                 inputMode="numeric"
                 maxLength={12}
                 placeholder="012345678901"
                 value={form.idCard}
+                onKeyDown={blockNonNumericKeys(false, 12)}
                 onChange={handleChange('idCard')}
               />
             </div>

@@ -1,16 +1,63 @@
 import React from 'react';
 
+const ALLOWED_CONTROL_KEYS = new Set([
+  'Backspace',
+  'Delete',
+  'Tab',
+  'Escape',
+  'Enter',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+]);
+
 /** Giữ lại duy nhất ký tự số (0-9) và cắt theo độ dài tối đa nếu có */
 export function onlyDigits(value: string, maxLen?: number): string {
   const cleaned = value.replace(/\D/g, '');
   return maxLen ? cleaned.slice(0, maxLen) : cleaned;
 }
 
-/** Chặn gõ ký tự chữ/dấu không hợp lệ (e, E, +, -, và dấu chấm nếu là số nguyên) trong input type="number" */
-export function blockNonNumericKeys(allowDecimal = false) {
+/** Giữ lại chữ số và tối đa 1 dấu chấm thập phân */
+export function onlyDecimal(value: string, maxLen?: number): string {
+  let cleaned = value.replace(/[^0-9.]/g, '');
+  const dotIdx = cleaned.indexOf('.');
+  if (dotIdx !== -1) {
+    cleaned = cleaned.slice(0, dotIdx + 1) + cleaned.slice(dotIdx + 1).replace(/\./g, '');
+  }
+  return maxLen ? cleaned.slice(0, maxLen) : cleaned;
+}
+
+/**
+ * Chặn triệt để phím chữ/ký tự đặc biệt ngay từ onKeyDown (tránh lỗi IME/UniKey
+ * lưu ký tự ẩn khiến phải nhấn Backspace nhiều lần) và chặn gõ vượt quá maxLen.
+ */
+export function blockNonNumericKeys(allowDecimal = false, maxLen?: number) {
   return (e: React.KeyboardEvent<HTMLInputElement>) => {
-    const blocked = allowDecimal ? ['e', 'E', '+', '-'] : ['e', 'E', '+', '-', '.', ','];
-    if (blocked.includes(e.key)) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (ALLOWED_CONTROL_KEYS.has(e.key)) return;
+
+    const input = e.currentTarget;
+    const hasSelection =
+      input.selectionStart !== null &&
+      input.selectionEnd !== null &&
+      input.selectionStart !== input.selectionEnd;
+
+    if (allowDecimal && e.key === '.') {
+      if (input.value.includes('.')) {
+        e.preventDefault();
+      }
+      return;
+    }
+
+    if (!/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      return;
+    }
+
+    if (maxLen && !hasSelection && input.value.length >= maxLen) {
       e.preventDefault();
     }
   };
@@ -55,4 +102,3 @@ export function validateDob(dob?: string): string | null {
   }
   return null;
 }
-

@@ -135,14 +135,14 @@ export default function ContractRenewModal({
         <div>
           <label style={labelStyle}>Mức Lương Mới Sau Khi Gia Hạn (VNĐ) *</label>
           <input
-            type="number"
-            min={0}
+            type="text"
             inputMode="numeric"
-            onKeyDown={blockNonNumericKeys(false)}
+            maxLength={12}
+            onKeyDown={blockNonNumericKeys(false, 12)}
             style={{ ...inputStyle, fontWeight: 700, color: '#15803d' }}
             required
             value={renewForm.newBaseSalary}
-            onChange={(e) => setRenewForm((prev) => ({ ...prev, newBaseSalary: onlyDigits(e.target.value) }))}
+            onChange={(e) => setRenewForm((prev) => ({ ...prev, newBaseSalary: onlyDigits(e.target.value, 12) }))}
           />
         </div>
 
