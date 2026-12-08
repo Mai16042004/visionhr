@@ -14,9 +14,14 @@ import {
   FileText,
 } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
-import { formatNotificationTime } from '../../utils/notificationService';
+import { formatNotificationTime, showFloatingToast } from '../../utils/notificationService';
 import { getDefaultNotifications } from './defaultNotifications';
 import { getAuditLogs } from '../../services/authApi';
+import {
+  getServerNotifications,
+  markServerNotificationRead,
+  markAllServerNotificationsRead,
+} from '../../services/notificationApi';
 
 export interface AppNotification {
   id: string;
@@ -35,6 +40,8 @@ export default function NotificationBell() {
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'all' | 'unread'>('all');
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const seenDbIdsRef = useRef<Set<string>>(new Set());
+  const hasHydratedDbRef = useRef<boolean>(false);
 
   const storageKey = `visionhr_notifications_${user?.id || 'guest'}`;
 
@@ -44,6 +51,64 @@ export default function NotificationBell() {
     const timer = setInterval(() => setTick((t) => t + 1), 30000);
     return () => clearInterval(timer);
   }, []);
+
+  // Reset bộ nhớ theo dõi thông báo DB khi đổi tài khoản
+  useEffect(() => {
+    seenDbIdsRef.current = new Set();
+    hasHydratedDbRef.current = false;
+  }, [user?.id]);
+
+  // Đồng bộ thông báo thật từ Database mỗi 15 giây (hỗ trợ thông báo hai chiều giữa HR/Quản lý và Nhân viên)
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+
+    const syncFromServer = async () => {
+      try {
+        const rows = await getServerNotifications(40);
+        if (cancelled || !Array.isArray(rows)) return;
+
+        const mapped: AppNotification[] = rows.map((r) => ({
+          id: `db-${r.id}`,
+          title: r.title,
+          message: r.message,
+          createdAt: r.createdAt || new Date().toISOString(),
+          timestamp: formatNotificationTime(r.createdAt || new Date().toISOString()),
+          type: (r.type || 'system') as AppNotification['type'],
+          link: r.link || '/dashboard',
+          read: Boolean(r.read),
+        }));
+
+        // Chỉ bật toast nổi cho các thông báo mới chưa đọc xuất hiện sau lần tải đầu tiên
+        if (hasHydratedDbRef.current) {
+          const newlyArrived = mapped.filter((m) => !m.read && !seenDbIdsRef.current.has(m.id));
+          newlyArrived.slice(0, 3).forEach((m) => {
+            showFloatingToast(m.title, m.message);
+          });
+        }
+        mapped.forEach((m) => seenDbIdsRef.current.add(m.id));
+        hasHydratedDbRef.current = true;
+
+        setNotifications((prev) => {
+          const nonDbItems = prev.filter((p) => !String(p.id).startsWith('db-'));
+          const combined = [...mapped, ...nonDbItems];
+          combined.sort(
+            (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+          );
+          return combined.slice(0, 60);
+        });
+      } catch {
+        // Bỏ qua lỗi mạng tạm thời khi polling
+      }
+    };
+
+    syncFromServer();
+    const interval = setInterval(syncFromServer, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [user?.id]);
 
   // Tự động chuẩn hóa dữ liệu cũ trong localStorage nếu thiếu createdAt
   const sanitizeNotifications = (list: any[]): AppNotification[] => {
@@ -166,12 +231,19 @@ export default function NotificationBell() {
 
   const markAllAsRead = () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    markAllServerNotificationsRead().catch(() => {});
   };
 
   const markAsRead = (id: string) => {
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, read: true } : n))
     );
+    if (String(id).startsWith('db-')) {
+      const dbId = Number(String(id).replace('db-', ''));
+      if (Number.isFinite(dbId) && dbId > 0) {
+        markServerNotificationRead(dbId).catch(() => {});
+      }
+    }
   };
 
   const clearAllNotifications = () => {

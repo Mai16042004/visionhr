@@ -3,6 +3,7 @@ const Employee = require('../models/Employee');
 const User = require('../models/User');
 const Schedule = require('../models/Schedule');
 const { logAudit } = require('../utils/auditLogger');
+const { notifyEmployee } = require('../services/notificationService');
 const pool = require('../config/db');
 const { getVNDateStr, formatVNDateDisplay } = require('../utils/vnTime');
 
@@ -254,6 +255,14 @@ async function createContract(req, res) {
       'Hợp đồng'
     );
 
+    notifyEmployee(Number(employeeId), {
+      title: 'Hợp đồng lao động mới',
+      message: `Bạn vừa được cấp hợp đồng ${contractCode.trim()} (hiệu lực từ ${effectiveDate}${scheduledDays > 0 ? `, kèm lịch ${resolvedShift?.name || 'làm việc'}` : ''}).`,
+      type: 'contract',
+      link: '/contracts',
+      excludeUserId: req.user?.id,
+    }).catch(() => {});
+
     res.status(201).json({
       id: newId,
       scheduledDays,
@@ -354,6 +363,14 @@ async function updateContract(req, res) {
       });
       scheduledDays = schedRes.scheduledDays;
     }
+
+    notifyEmployee(Number(existing.employeeId), {
+      title: 'Hợp đồng lao động được cập nhật',
+      message: `Hợp đồng ${nextCode} của bạn vừa được Phòng Nhân sự cập nhật thông tin.`,
+      type: 'contract',
+      link: '/contracts',
+      excludeUserId: req.user?.id,
+    }).catch(() => {});
 
     res.json({
       scheduledDays,
@@ -468,6 +485,14 @@ async function renewContract(req, res) {
       'Hợp đồng'
     );
 
+    notifyEmployee(Number(oldContract.employeeId), {
+      title: 'Hợp đồng lao động đã được gia hạn',
+      message: `Hợp đồng ${oldContract.contractCode} đã được gia hạn sang hợp đồng mới ${code} (hiệu lực từ ${finalEffective}).`,
+      type: 'contract',
+      link: '/contracts',
+      excludeUserId: req.user?.id,
+    }).catch(() => {});
+
     res.status(201).json({
       id: newId,
       newContractCode: code,
@@ -493,6 +518,13 @@ async function terminateContract(req, res) {
     let clearedDays = 0;
     if (existing?.employeeId) {
       clearedDays = await Schedule.clearFutureContractSchedules(existing.employeeId);
+      notifyEmployee(Number(existing.employeeId), {
+        title: 'Thông báo chấm dứt hợp đồng',
+        message: `Hợp đồng ${existing.contractCode || ''} của bạn đã được chuyển sang trạng thái chấm dứt / thanh lý.`,
+        type: 'contract',
+        link: '/contracts',
+        excludeUserId: req.user?.id,
+      }).catch(() => {});
     }
     res.json({
       clearedDays,

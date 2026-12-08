@@ -2,7 +2,7 @@ export interface NotificationPayload {
   title: string;
   message: string;
   createdAt?: string;
-  type?: 'face' | 'account' | 'attendance' | 'system' | 'welcome' | 'leave';
+  type?: 'face' | 'account' | 'attendance' | 'system' | 'welcome' | 'leave' | 'contract';
   link?: string;
   targetUserId?: number | string | 'all';
   targetRole?: string[]; // Ví dụ: ['admin', 'hr', 'manager']
@@ -125,7 +125,7 @@ export function emitSystemNotification(payload: NotificationPayload) {
   }
 }
 
-function showFloatingToast(title: string, message: string) {
+export function showFloatingToast(title: string, message: string) {
   const toastId = 'visionhr-toast-container';
   let container = document.getElementById(toastId);
   if (!container) {

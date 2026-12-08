@@ -1,14 +1,12 @@
 const Leave = require('../models/Leave');
 const Employee = require('../models/Employee');
 const User = require('../models/User');
+const pool = require('../config/db');
+const { getVNDateStr, getVNYear } = require('../utils/vnTime');
+const { notifyEmployee, notifyManagersAndHR } = require('../services/notificationService');
 
 function getTodayDateStr(refDate = new Date()) {
-  const d = new Date(refDate);
-  d.setHours(12, 0, 0, 0);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${dd}`;
+  return getVNDateStr(refDate);
 }
 
 function diffCalendarDays(startStr, endStr) {
@@ -36,7 +34,7 @@ async function getMyLeaveQuota(req, res) {
       : await resolveEmployeeIdForUser(req.user);
     if (!employeeId) {
       return res.json({
-        year: new Date().getFullYear(),
+        year: getVNYear(),
         annualQuota: 12,
         usedAnnualDays: 0,
         pendingAnnualDays: 0,
@@ -45,7 +43,7 @@ async function getMyLeaveQuota(req, res) {
         hasActiveContract: false,
       });
     }
-    const year = req.query.year ? Number(req.query.year) : new Date().getFullYear();
+    const year = req.query.year ? Number(req.query.year) : getVNYear();
     const summary = await Leave.getAnnualLeaveSummary(employeeId, year);
     res.json(summary);
   } catch (err) {
@@ -100,6 +98,23 @@ async function createLeaveRequest(req, res) {
       return res.status(400).json({ message: 'Tài khoản chưa được liên kết với hồ sơ nhân viên nên không thể tạo đơn nghỉ phép.' });
     }
 
+    // Chặn gửi đơn nghỉ phép trùng ngày với đơn đang chờ duyệt hoặc đã duyệt
+    const fromCol = pool.isPostgres ? 'tu_ngay::date' : 'DATE(tu_ngay)';
+    const toCol = pool.isPostgres ? 'den_ngay::date' : 'DATE(den_ngay)';
+    const [overlapRows] = await pool.query(
+      `SELECT ma_don FROM don_nghi_phep
+       WHERE ma_nhan_vien = ?
+         AND trang_thai IN ('cho_duyet', 'da_duyet')
+         AND ${fromCol} <= ? AND ${toCol} >= ?
+       LIMIT 1`,
+      [employeeId, toDate, fromDate]
+    );
+    if (overlapRows.length > 0) {
+      return res.status(400).json({
+        message: 'Bạn đã có đơn nghỉ phép (chờ duyệt hoặc đã duyệt) trùng với khoảng ngày này.',
+      });
+    }
+
     const requestedDays = diffCalendarDays(fromDate, toDate) + 1;
     const advanceDays = diffCalendarDays(todayStr, fromDate);
     const isAnnualPaid = type === 'Nghỉ phép năm' || type.toLowerCase().includes('phép năm');
@@ -113,7 +128,7 @@ async function createLeaveRequest(req, res) {
         });
       }
 
-      const targetYear = Number(fromDate.slice(0, 4)) || new Date().getFullYear();
+      const targetYear = Number(fromDate.slice(0, 4)) || getVNYear();
       const summary = await Leave.getAnnualLeaveSummary(employeeId, targetYear);
       if (summary.annualQuota <= 0) {
         return res.status(400).json({
@@ -128,28 +143,89 @@ async function createLeaveRequest(req, res) {
     }
 
     const id = await Leave.create({ ...req.body, type, fromDate, toDate, employeeId });
+
+    // Thông báo cho HR / Quản lý phòng ban biết có đơn nghỉ phép mới
+    Employee.findById(employeeId)
+      .then((emp) => {
+        if (!emp) return;
+        return notifyManagersAndHR(emp.department_id, {
+          title: 'Đơn xin nghỉ phép mới chờ duyệt',
+          message: `${emp.name} (${emp.code}) gửi đơn "${type}" từ ${fromDate} đến ${toDate} (${requestedDays} ngày).`,
+          type: 'leave',
+          link: '/leave',
+          excludeUserId: req.user?.id,
+        });
+      })
+      .catch(() => {});
+
     res.status(201).json({ id, requestedDays });
   } catch (err) {
     res.status(400).json({ message: 'Không thể tạo đơn nghỉ phép.', error: err.message });
   }
 }
 
+async function assertManagerOwnsLeaveRequest(req, leaveId) {
+  if (!req.user || req.user.role !== 'manager') return;
+  const mgrDept = await User.resolveManagerDepartment(req.user);
+  if (!mgrDept?.departmentId) return;
+  const [rows] = await pool.query(
+    `SELECT e.ma_phong_ban AS departmentId
+     FROM don_nghi_phep l
+     JOIN nhan_vien e ON e.ma_nhan_vien = l.ma_nhan_vien
+     WHERE l.ma_don = ? LIMIT 1`,
+    [leaveId]
+  );
+  if (rows.length > 0 && Number(rows[0].departmentId) !== Number(mgrDept.departmentId)) {
+    const err = new Error('Bạn chỉ có quyền xử lý đơn nghỉ phép của nhân viên thuộc bộ phận mình quản lý.');
+    err.status = 403;
+    throw err;
+  }
+}
+
 async function approveLeaveRequest(req, res) {
   try {
+    await assertManagerOwnsLeaveRequest(req, req.params.id);
+    const [leaveRows] = await pool.query(
+      'SELECT ma_nhan_vien AS employeeId, loai_nghi AS type FROM don_nghi_phep WHERE ma_don = ? LIMIT 1',
+      [req.params.id]
+    );
     await Leave.approve(req.params.id);
+    if (leaveRows[0]?.employeeId) {
+      notifyEmployee(Number(leaveRows[0].employeeId), {
+        title: 'Đơn nghỉ phép đã được duyệt',
+        message: `Đơn "${leaveRows[0].type || 'Nghỉ phép'}" của bạn đã được ${req.user?.name || 'Quản lý / HR'} phê duyệt.`,
+        type: 'leave',
+        link: '/leave',
+        excludeUserId: req.user?.id,
+      }).catch(() => {});
+    }
     res.json({ message: 'Đã duyệt đơn nghỉ phép.' });
   } catch (err) {
-    res.status(500).json({ message: 'Không thể duyệt đơn nghỉ phép.', error: err.message });
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'Không thể duyệt đơn nghỉ phép.', error: err.message });
   }
 }
 
 async function rejectLeaveRequest(req, res) {
   try {
+    await assertManagerOwnsLeaveRequest(req, req.params.id);
+    const [leaveRows] = await pool.query(
+      'SELECT ma_nhan_vien AS employeeId, loai_nghi AS type FROM don_nghi_phep WHERE ma_don = ? LIMIT 1',
+      [req.params.id]
+    );
     const { reason } = req.body || {};
     await Leave.reject(req.params.id, reason);
+    if (leaveRows[0]?.employeeId) {
+      notifyEmployee(Number(leaveRows[0].employeeId), {
+        title: 'Đơn nghỉ phép bị từ chối',
+        message: `Đơn "${leaveRows[0].type || 'Nghỉ phép'}" của bạn bị từ chối${reason ? `: ${reason}` : '.'}`,
+        type: 'leave',
+        link: '/leave',
+        excludeUserId: req.user?.id,
+      }).catch(() => {});
+    }
     res.json({ message: 'Đã từ chối đơn nghỉ phép.' });
   } catch (err) {
-    res.status(500).json({ message: 'Không thể từ chối đơn nghỉ phép.', error: err.message });
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'Không thể từ chối đơn nghỉ phép.', error: err.message });
   }
 }
 

@@ -6,6 +6,7 @@ const User = require('../models/User');
 const { detectFace, checkDuplicateFace } = require('../services/faceRecognitionService');
 const { sendOnboardingEmail } = require('../services/emailService');
 const { logAudit } = require('../utils/auditLogger');
+const { notifyEmployee, notifyManagersAndHR } = require('../services/notificationService');
 const {
   assertSingleDepartmentManager,
   syncDepartmentManager,
@@ -429,6 +430,17 @@ async function updateEmployee(req, res) {
     });
 
     const updated = await Employee.findById(targetId);
+
+    // Gửi thông báo realtime (lưu DB) tới nhân viên khi Quản trị / HR / Quản lý cập nhật hồ sơ
+    const actorName = req.user?.name || 'Phòng Nhân sự';
+    notifyEmployee(targetId, {
+      title: 'Hồ sơ nhân sự được cập nhật',
+      message: `${actorName} vừa cập nhật thông tin hồ sơ nhân sự của bạn.`,
+      type: 'account',
+      link: '/my-profile',
+      excludeUserId: req.user?.id,
+    }).catch(() => {});
+
     res.json(updated);
   } catch (err) {
     if (err.status === 400) {
@@ -677,6 +689,26 @@ async function updateMyProfile(req, res) {
 
     // Lưu vào nhật ký hệ thống
     await logAudit(req.user.id, `Nhân viên ${employee.name} (${employee.code}) cập nhật thông tin hồ sơ cá nhân`, 'Hồ sơ cá nhân');
+
+    // Liệt kê các trường nhân viên vừa thay đổi để thông báo tới HR / Quản lý / Admin
+    const changedLabels = [];
+    if (phone !== undefined && String(cleanPhone || '') !== String(employee.phone || '')) changedLabels.push('Số điện thoại');
+    if (idCard !== undefined && String(cleanIdCard || '') !== String(employee.idCard || '')) changedLabels.push('Số CCCD');
+    if (dob !== undefined && String(dob || '').slice(0, 10) !== String(employee.dob || '').slice(0, 10)) changedLabels.push('Ngày sinh');
+    if (gender !== undefined && String(gender || '') !== String(employee.gender || '')) changedLabels.push('Giới tính');
+    if (address !== undefined && String(address || '').trim() !== String(employee.address || '').trim()) changedLabels.push('Địa chỉ');
+    if (education !== undefined && String(education || '') !== String(employee.education || '')) changedLabels.push('Trình độ học vấn');
+    if (major !== undefined && String(major || '').trim() !== String(employee.major || '').trim()) changedLabels.push('Chuyên ngành');
+    if (cv !== undefined && JSON.stringify(cv || null) !== JSON.stringify(employee.cv || null)) changedLabels.push('Tệp CV');
+
+    const detailText = changedLabels.length > 0 ? changedLabels.join(', ') : 'thông tin hồ sơ cá nhân';
+    notifyManagersAndHR(employee.department_id, {
+      title: 'Nhân viên chỉnh sửa hồ sơ cá nhân',
+      message: `${employee.name} (${employee.code}) vừa cập nhật: ${detailText}.`,
+      type: 'account',
+      link: `/employees/${employee.id}`,
+      excludeUserId: req.user?.id,
+    }).catch(() => {});
 
     const updated = await Employee.findById(employee.id);
     res.json(updated);

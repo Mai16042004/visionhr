@@ -3,6 +3,7 @@ const Employee = require('../models/Employee');
 const User = require('../models/User');
 const pool = require('../config/db');
 const { sendOvertimeAssignmentEmail } = require('../services/emailService');
+const { notifyEmployee } = require('../services/notificationService');
 
 async function getOvertimeRequests(req, res) {
   try {
@@ -93,6 +94,14 @@ async function createOvertimeRequest(req, res) {
       reason: cleanReason,
       status: 'da_duyet',
     });
+
+    notifyEmployee(Number(employeeId), {
+      title: 'Lệnh phân công tăng ca (OT) mới',
+      message: `Bạn được phân công tăng ca ${Number(hours)} giờ ngày ${cleanDate}: ${cleanReason}.`,
+      type: 'attendance',
+      link: '/overtime',
+      excludeUserId: req.user?.id,
+    }).catch(() => {});
 
     // Tự động gửi Email thông báo lệnh phân công tăng ca về hòm thư của nhân viên
     let emailDelivery = null;

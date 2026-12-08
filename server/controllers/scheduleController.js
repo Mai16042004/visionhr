@@ -3,15 +3,12 @@ const Employee = require('../models/Employee');
 const Contract = require('../models/Contract');
 const User = require('../models/User');
 const pool = require('../config/db');
+const { getVNDateStr } = require('../utils/vnTime');
+const { notifyEmployee } = require('../services/notificationService');
 
-// Ngày hôm nay theo giờ địa phương (YYYY-MM-DD)
+// Ngày hôm nay theo múi giờ Việt Nam (YYYY-MM-DD)
 function getTodayDateStr(refDate = new Date()) {
-  const d = new Date(refDate);
-  d.setHours(12, 0, 0, 0);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${dd}`;
+  return getVNDateStr(refDate);
 }
 
 function formatVNDate(dateStr) {
@@ -198,6 +195,14 @@ async function assignSchedule(req, res) {
     const [y, m, d] = cleanDate.split('-').map(Number);
     const isSunday = new Date(y, m - 1, d, 12, 0, 0).getDay() === 0;
 
+    notifyEmployee(Number(employeeId), {
+      title: isSunday ? 'Phân công ca Chủ Nhật (OT 200%)' : 'Cập nhật ca làm việc',
+      message: `Lịch làm việc ngày ${formatVNDate(cleanDate)} của bạn vừa được ${req.user?.name || 'Quản lý / HR'} cập nhật.`,
+      type: 'attendance',
+      link: '/my-schedule',
+      excludeUserId: req.user?.id,
+    }).catch(() => {});
+
     res.json({
       success: true,
       isOvertime: isSunday,
@@ -243,6 +248,19 @@ async function bulkAssignSchedule(req, res) {
       note,
       assignedBy: req.user ? req.user.id : null,
     });
+
+    const uniqueEmpIds = Array.from(new Set(employeeIds.map(Number)));
+    Promise.all(
+      uniqueEmpIds.map((empId) =>
+        notifyEmployee(empId, {
+          title: 'Cập nhật lịch làm việc theo đợt',
+          message: `Bạn vừa được phân ca làm việc từ ngày ${formatVNDate(cleanStart)} đến ${formatVNDate(cleanEnd)}.`,
+          type: 'attendance',
+          link: '/my-schedule',
+          excludeUserId: req.user?.id,
+        })
+      )
+    ).catch(() => {});
 
     res.json({ success: true, message: `Đã cập nhật phân công ca theo khoảng ngày (${affected} lượt ca).` });
   } catch (err) {
