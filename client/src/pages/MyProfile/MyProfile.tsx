@@ -269,11 +269,6 @@ export default function MyProfile() {
 
   const hasFace = Boolean(profile.hasFace || faceImage);
 
-  // Chỉ số KPI ước tính của nhân viên
-  const kpiSeed = Number(profile.id || 1) * 7 + 13;
-  const taskCompletionRate = 88 + (kpiSeed % 11);
-  const kpiScore = Math.min(100, Math.round(taskCompletionRate * 0.95 + 4));
-
   return (
     <div style={{ maxWidth: 880, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* Banner Card */}
@@ -489,58 +484,6 @@ export default function MyProfile() {
               ? '✓ Sinh trắc học đã được quản lý bởi HR'
               : 'ⓘ Vui lòng liên hệ phòng Nhân sự (HR) để chụp ảnh khuôn mặt'}
           </span>
-        </div>
-      </div>
-
-      {/* KPI Card tóm tắt hiệu suất cá nhân */}
-      <div
-        style={{
-          background: 'linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)',
-          border: '1px solid #bbf7d0',
-          borderRadius: 14,
-          padding: '18px 24px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 16,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <div
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 10,
-              backgroundColor: '#16a34a',
-              color: '#ffffff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Award size={22} />
-          </div>
-          <div>
-            <div style={{ fontSize: 15, fontWeight: 700, color: '#166534' }}>
-              Hiệu suất & Chỉ số KPI Hoàn thành Công việc
-            </div>
-            <div style={{ fontSize: 12.5, color: '#15803d', marginTop: 2 }}>
-              Đánh giá tháng hiện tại · Xếp loại: <strong>{kpiScore >= 90 ? 'Hạng A (Xuất sắc)' : 'Hạng B (Tốt)'}</strong>
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: 24, alignItems: 'center' }}>
-          <div>
-            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>TỶ LỆ HOÀN THÀNH</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#166534' }}>{taskCompletionRate}%</div>
-          </div>
-          <div style={{ width: 1, height: 32, backgroundColor: '#cbd5e1' }} />
-          <div>
-            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>ĐIỂM KPI TỔNG HỢP</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#2563eb' }}>{kpiScore}/100</div>
-          </div>
         </div>
       </div>
 

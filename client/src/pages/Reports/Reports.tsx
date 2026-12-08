@@ -56,10 +56,13 @@ export default function Reports() {
     });
   }, [data, gradeFilter, searchTerm]);
 
-  // Top 3 nhân viên xuất sắc
+  // Top 3 nhân viên xuất sắc (chỉ tính những nhân viên có dữ liệu chấm công/KPI thực tế)
   const topPerformers = useMemo(() => {
     if (!data?.employeeKpis) return [];
-    return [...data.employeeKpis].sort((a, b) => b.overallKpi - a.overallKpi).slice(0, 3);
+    return [...data.employeeKpis]
+      .filter((emp) => emp.overallKpi > 0)
+      .sort((a, b) => b.overallKpi - a.overallKpi)
+      .slice(0, 3);
   }, [data]);
 
   // Các cột bảng KPI
@@ -190,8 +193,9 @@ export default function Reports() {
               border: `1px solid ${emp.gradeColor}40`,
             }}
           >
-            {emp.grade === 'A' ? '🏆 ' : emp.grade === 'B' ? '🌟 ' : ''}
-            Hạng {emp.grade} ({emp.gradeLabel})
+            {emp.grade === 'N/A'
+              ? emp.gradeLabel
+              : `${emp.grade === 'A' ? '🏆 ' : emp.grade === 'B' ? '🌟 ' : ''}Hạng ${emp.grade} (${emp.gradeLabel})`}
           </span>
         );
       },

@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const User = require('../models/User');
 const Leave = require('../models/Leave');
+const { getVNMonthStr } = require('../utils/vnTime');
 
 // Gộp dữ liệu cho các stat card + chart trên trang Dashboard
 async function getDashboardOverview(req, res) {
@@ -58,7 +59,7 @@ async function getDashboardOverview(req, res) {
         // 4. Lượt chấm công hôm nay
         const [todayAttRows] = await pool.query(
           `SELECT ma_cham_cong, gio_vao, gio_ra, trang_thai, phuong_thuc,
-                  CASE 
+                  CASE
                     WHEN ${sqlHourCol('gio_vao')} < 12 THEN 'Ca Sáng (08:00 - 12:00)'
                     WHEN ${sqlHourCol('gio_vao')} >= 18 THEN 'Ca Tối / Trực đêm (18:00 - 22:00)'
                     ELSE 'Ca Chiều (13:00 - 17:00)'
@@ -212,7 +213,7 @@ async function getDashboardOverview(req, res) {
 async function getKpiOverview(req, res) {
   try {
     let { month, departmentId } = req.query;
-    const currentMonth = month || new Date().toISOString().slice(0, 7); // Format: YYYY-MM
+    const currentMonth = month || getVNMonthStr(); // Format: YYYY-MM
 
     if (req.user && req.user.role === 'manager') {
       const mgrDept = await User.resolveManagerDepartment(req.user);
@@ -255,50 +256,61 @@ async function getKpiOverview(req, res) {
       [currentMonth]
     );
 
-    // Tính toán KPI cho từng nhân viên
+    // 4. Lấy lịch làm việc thực tế trong tháng từ lich_lam_viec
+    const monthFilterSchedule = pool.isPostgres
+      ? "TO_CHAR(ngay_lam_viec, 'YYYY-MM') = ?"
+      : "DATE_FORMAT(ngay_lam_viec, '%Y-%m') = ?";
+    const [schedules] = await pool.query(
+      `SELECT ma_nhan_vien, ngay_lam_viec
+       FROM lich_lam_viec
+       WHERE ${monthFilterSchedule}`,
+      [currentMonth]
+    );
+
+    // Tính toán KPI 100% từ dữ liệu chấm công, lịch ca và OT thực tế (không tạo dữ liệu giả)
     const employeeKpis = employees.map((emp) => {
       const empAtt = attendances.filter((a) => Number(a.ma_nhan_vien) === Number(emp.id));
       const empOt = overtimes.filter((o) => Number(o.ma_nhan_vien) === Number(emp.id));
+      const empSched = schedules.filter((s) => Number(s.ma_nhan_vien) === Number(emp.id));
 
       const workingDays = new Set(empAtt.map((a) => (a.ngay instanceof Date ? a.ngay.toISOString().slice(0, 10) : String(a.ngay).slice(0, 10)))).size;
+      const scheduledDays = new Set(empSched.map((s) => (s.ngay_lam_viec instanceof Date ? s.ngay_lam_viec.toISOString().slice(0, 10) : String(s.ngay_lam_viec).slice(0, 10)))).size;
       const onTimeDays = empAtt.filter((a) => a.trang_thai === 'dung_gio').length;
       const lateDays = empAtt.filter((a) => a.trang_thai === 'di_muon').length;
       const totalOtHours = empOt.reduce((sum, o) => sum + Number(o.so_gio || 0), 0);
 
-      const attendanceScore = Math.min(100, Math.round((workingDays / (workingDays > 0 ? workingDays : 1)) * 100));
-      const punctualityScore = workingDays > 0 ? Math.round((onTimeDays / (onTimeDays + lateDays || 1)) * 100) : 100;
-
-      const seed = Number(emp.id) * 7 + 13;
-      const totalTasks = 12 + (seed % 10);
-      const delayedTasks = lateDays > 2 ? 2 : lateDays > 0 ? 1 : 0;
-      const completedTasks = Math.max(1, totalTasks - delayedTasks - (seed % 2 === 0 ? 1 : 0));
-      const taskCompletionRate = Math.round((completedTasks / totalTasks) * 100);
-
+      const hasWorkData = workingDays > 0 || totalOtHours > 0;
+      const totalTasks = Math.max(scheduledDays, workingDays);
+      const completedTasks = workingDays;
+      const taskCompletionRate = totalTasks > 0 ? Math.min(100, Math.round((completedTasks / totalTasks) * 100)) : 0;
+      const punctualityScore = workingDays > 0 ? Math.round((onTimeDays / (onTimeDays + lateDays || 1)) * 100) : 0;
       const otBonus = Math.min(100, totalOtHours * 10);
-      const overallKpi = Math.min(
-        100,
-        Math.round(taskCompletionRate * 0.5 + punctualityScore * 0.3 + attendanceScore * 0.15 + otBonus * 0.05)
-      );
 
-      let grade = 'B';
-      let gradeLabel = 'Khá - Tốt';
-      let gradeColor = '#2563eb';
-      if (overallKpi >= 90) {
-        grade = 'A';
-        gradeLabel = 'Xuất sắc';
-        gradeColor = '#16a34a';
-      } else if (overallKpi >= 80) {
-        grade = 'B';
-        gradeLabel = 'Tốt';
-        gradeColor = '#2563eb';
-      } else if (overallKpi >= 65) {
-        grade = 'C';
-        gradeLabel = 'Đạt yêu cầu';
-        gradeColor = '#d97706';
-      } else {
-        grade = 'D';
-        gradeLabel = 'Cần cải thiện';
-        gradeColor = '#dc2626';
+      const overallKpi = hasWorkData
+        ? Math.min(100, Math.round(taskCompletionRate * 0.55 + punctualityScore * 0.35 + otBonus * 0.1))
+        : 0;
+
+      let grade = 'N/A';
+      let gradeLabel = 'Chưa có dữ liệu';
+      let gradeColor = '#64748b';
+      if (hasWorkData) {
+        if (overallKpi >= 90) {
+          grade = 'A';
+          gradeLabel = 'Xuất sắc';
+          gradeColor = '#16a34a';
+        } else if (overallKpi >= 80) {
+          grade = 'B';
+          gradeLabel = 'Tốt';
+          gradeColor = '#2563eb';
+        } else if (overallKpi >= 65) {
+          grade = 'C';
+          gradeLabel = 'Đạt yêu cầu';
+          gradeColor = '#d97706';
+        } else {
+          grade = 'D';
+          gradeLabel = 'Cần cải thiện';
+          gradeColor = '#dc2626';
+        }
       }
 
       let avatar = null;
@@ -319,7 +331,7 @@ async function getKpiOverview(req, res) {
         avatar,
         totalTasks,
         completedTasks,
-        inProgressTasks: totalTasks - completedTasks,
+        inProgressTasks: Math.max(0, totalTasks - completedTasks),
         taskCompletionRate,
         workingDays,
         onTimeDays,
@@ -334,8 +346,9 @@ async function getKpiOverview(req, res) {
     });
 
     const totalEmployees = employeeKpis.length;
-    const avgKpi = totalEmployees > 0 ? Math.round(employeeKpis.reduce((acc, k) => acc + k.overallKpi, 0) / totalEmployees) : 0;
-    const avgTaskCompletion = totalEmployees > 0 ? Math.round(employeeKpis.reduce((acc, k) => acc + k.taskCompletionRate, 0) / totalEmployees) : 0;
+    const evaluated = employeeKpis.filter((k) => k.grade !== 'N/A');
+    const avgKpi = evaluated.length > 0 ? Math.round(evaluated.reduce((acc, k) => acc + k.overallKpi, 0) / evaluated.length) : 0;
+    const avgTaskCompletion = evaluated.length > 0 ? Math.round(evaluated.reduce((acc, k) => acc + k.taskCompletionRate, 0) / evaluated.length) : 0;
     const gradeCounts = {
       A: employeeKpis.filter((k) => k.grade === 'A').length,
       B: employeeKpis.filter((k) => k.grade === 'B').length,
