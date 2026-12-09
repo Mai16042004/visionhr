@@ -15,7 +15,6 @@ import {
   CameraOff,
   RefreshCw,
   ShieldAlert,
-  Users,
 } from 'lucide-react';
 import {
   authorizeKioskDevice,
@@ -31,13 +30,13 @@ import { getCameraErrorMessage } from '../../utils/cameraUtils';
 
 interface ScanResult {
   attendanceId: number;
-  action: 'check_in' | 'check_out';
+  action: 'check_in' | 'check_out' | 'already_checked_in' | 'already_completed' | 'not_checked_in_yet' | 'rejected';
   employeeId: number;
   employeeCode: string;
   employeeName: string;
   department: string;
   time: string;
-  status: 'dung_gio' | 'di_muon' | 'vang_mat';
+  status: 'dung_gio' | 'di_muon' | 'vang_mat' | null;
   statusLabel: string;
   shiftName?: string;
   avatar?: string | null;
@@ -65,22 +64,8 @@ export default function AttendanceTerminal() {
 
   const [shiftMode, setShiftMode] = useState<'auto' | 'morning_in' | 'morning_out' | 'afternoon_in' | 'afternoon_out'>('auto');
   const [actionType] = useState<'auto' | 'check_in' | 'check_out'>('auto');
-  const [kioskEmployees, setKioskEmployees] = useState<Array<{
-    id: number;
-    code: string;
-    name: string;
-    position?: string;
-    department?: string;
-    hasFace?: boolean;
-  }>>([]);
-  const [selectedEmployeeCode, setSelectedEmployeeCode] = useState<string>('');
   const shiftModeRef = useRef(shiftMode);
-  const selectedEmployeeCodeRef = useRef(selectedEmployeeCode);
   shiftModeRef.current = shiftMode;
-  selectedEmployeeCodeRef.current = selectedEmployeeCode;
-
-  const selectedEmployee = kioskEmployees.find((e) => e.code === selectedEmployeeCode) || null;
-  const registeredCount = kioskEmployees.filter((e) => e.hasFace).length;
 
   const [message, setMessage] = useState(defaultPromptMsg);
   const [statusType, setStatusType] = useState<'normal' | 'scanning' | 'success' | 'error'>('normal');
@@ -101,8 +86,7 @@ export default function AttendanceTerminal() {
   // Xác thực Kiosk Key để mở khóa quyền chấm công tại thiết bị cổng công ty
   const verifyAndLoadKiosk = useCallback(async (overrideKey?: string) => {
     try {
-      const list = await getKioskEmployees(overrideKey);
-      setKioskEmployees(Array.isArray(list) ? list : []);
+      await getKioskEmployees(overrideKey);
       if (overrideKey) setStoredKioskKey(overrideKey);
       setKioskStatus('allowed');
       setKioskAuthError('');
@@ -209,40 +193,27 @@ export default function AttendanceTerminal() {
 
   // Đưa màn hình Kiosk về trạng thái chờ quét sau khi hiển thị kết quả
   const resetKioskToIdle = useCallback(() => {
-    const activeEmp = kioskEmployees.find((e) => e.code === selectedEmployeeCodeRef.current);
     setCooldown(false);
     setFrozenImage(null);
     setLastResult(null);
     setStatusType('normal');
-    setMessage(
-      activeEmp
-        ? `Đang chọn nhân viên ${activeEmp.code} — ${activeEmp.name}. Nhìn thẳng vào camera để xác minh 1:1...`
-        : defaultPromptMsg
-    );
-  }, [defaultPromptMsg, kioskEmployees]);
+    setMessage(defaultPromptMsg);
+  }, [defaultPromptMsg]);
 
-  // Hàm xử lý gửi ảnh lên backend (1:N tự động hoặc 1:1 khi chọn nhân viên cụ thể)
+  // Hàm xử lý gửi ảnh lên backend bằng nhận diện tự động 1:N
   const processImageForCheckIn = async (imageBase64: string, secondImageBase64?: string | null) => {
     if (scanning || cooldown) return;
 
-    const activeCode = selectedEmployeeCodeRef.current.trim();
-    const activeShiftMode = shiftModeRef.current;
-
     setScanning(true);
     setStatusType('scanning');
-    setMessage(
-      activeCode
-        ? `Đang kiểm tra 1 người / Liveness & xác minh khuôn mặt 1:1 (${activeCode})...`
-        : 'Đang kiểm tra 1 người / Liveness & nhận diện tự động 1:N...'
-    );
+    setMessage('Đang kiểm tra 1 người / Liveness & nhận diện tự động 1:N...');
 
     try {
       const result: ScanResult = await checkInWithFace({
         imageBase64,
         secondImageBase64: secondImageBase64 || undefined,
         actionType,
-        shiftMode: activeShiftMode,
-        ...(activeCode ? { employeeCode: activeCode } : {}),
+        shiftMode: shiftModeRef.current,
       });
 
       if ((result as any).action === 'already_checked_in') {
@@ -263,18 +234,16 @@ export default function AttendanceTerminal() {
         setCooldown(true);
         setTimeout(resetKioskToIdle, 4000);
       } else if ((result as any).action === 'not_checked_in_yet' || (result as any).action === 'rejected') {
-        setLastResult(null);
-        setFrozenImage(null);
+        // Vẫn giữ thẻ thông tin nhân viên đã nhận diện bên dưới camera ngay cả khi chưa đến giờ / ngoài giờ ca
+        setLastResult(result);
+        setFrozenImage(imageBase64);
         setStatusType('error');
-        setMessage((result as any).message || 'Không thể thực hiện chấm công tại thời điểm này.');
+        const empPrefix = result.employeeName
+          ? `${result.employeeName}${result.employeeCode ? ` (${result.employeeCode})` : ''}: `
+          : '';
+        setMessage(`${empPrefix}${(result as any).message || 'Không thể thực hiện chấm công tại thời điểm này.'}`);
         setCooldown(true);
-        setTimeout(() => {
-          setCooldown(false);
-          setFrozenImage(null);
-          setLastResult(null);
-          setStatusType('normal');
-          setMessage(defaultPromptMsg);
-        }, 3500);
+        setTimeout(resetKioskToIdle, 3800);
       } else {
         setLastResult(result);
         setFrozenImage(imageBase64);
@@ -294,14 +263,9 @@ export default function AttendanceTerminal() {
       setMessage(errMsg);
       setCooldown(true);
       setTimeout(() => {
-        const activeEmp = kioskEmployees.find((e) => e.code === selectedEmployeeCodeRef.current);
         setCooldown(false);
         setStatusType('normal');
-        setMessage(
-          activeEmp
-            ? `Đang chọn nhân viên ${activeEmp.code} — ${activeEmp.name}. Nhìn thẳng vào camera để xác minh 1:1...`
-            : defaultPromptMsg
-        );
+        setMessage(defaultPromptMsg);
       }, 2800);
     } finally {
       setScanning(false);
@@ -401,25 +365,21 @@ export default function AttendanceTerminal() {
             Điểm danh nhận diện khuôn mặt
           </h1>
           <p style={{ margin: '2px 0 0 0', fontSize: 13, color: '#64748b' }}>
-            {selectedEmployee
-              ? `Xác minh 1:1 cho ${selectedEmployee.code} — ${selectedEmployee.name} & chống giả mạo`
-              : 'Kiosk chấm công độc lập 1:N & chống giả mạo hình ảnh/màn hình'}
+            Kiosk chấm công độc lập 1:N & chống giả mạo hình ảnh/màn hình
           </p>
         </div>
         <div
           style={{
             padding: '6px 12px',
             borderRadius: 999,
-            background: selectedEmployee ? '#dcfce7' : '#e0f2fe',
-            color: selectedEmployee ? '#15803d' : '#0369a1',
+            background: '#e0f2fe',
+            color: '#0369a1',
             fontSize: 12.5,
             fontWeight: 700,
-            border: `1px solid ${selectedEmployee ? '#86efac' : '#bae6fd'}`,
+            border: '1px solid #bae6fd',
           }}
         >
-          {selectedEmployee
-            ? `Chế độ 1:1 • ${selectedEmployee.code}`
-            : 'Trạm chấm công độc lập • 1:N'}
+          Trạm chấm công độc lập • 1:N
         </div>
       </div>
 
@@ -445,97 +405,6 @@ export default function AttendanceTerminal() {
         </div>
         <div style={{ fontSize: 32, fontWeight: 800, letterSpacing: 2, fontFamily: 'monospace', color: '#67e8f9' }}>
           {currentTime}
-        </div>
-      </div>
-
-      {/* Chọn nhân viên chấm công (hiển thị danh sách nhân viên: Tự động 1:N hoặc 1:1 theo Mã NV) */}
-      <div
-        style={{
-          width: '100%',
-          background: '#ffffff',
-          borderRadius: 14,
-          padding: '12px 16px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 8,
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-          <span style={{ fontSize: 13, fontWeight: 700, color: '#334155', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Users size={15} color="#184a8c" />
-            <span>Nhân viên chấm công</span>
-          </span>
-          <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>
-            Đã đăng ký khuôn mặt: <strong style={{ color: '#0f766e' }}>{registeredCount}/{kioskEmployees.length}</strong>
-          </span>
-        </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <select
-            value={selectedEmployeeCode}
-            onChange={(e) => {
-              const code = e.target.value;
-              setSelectedEmployeeCode(code);
-              selectedEmployeeCodeRef.current = code;
-              const picked = kioskEmployees.find((emp) => emp.code === code);
-              setCooldown(false);
-              setFrozenImage(null);
-              setLastResult(null);
-              setStatusType('normal');
-              setMessage(
-                picked
-                  ? `Đang chọn nhân viên ${picked.code} — ${picked.name}. Nhìn thẳng vào camera để xác minh 1:1...`
-                  : defaultPromptMsg
-              );
-            }}
-            style={{
-              flex: '1 1 320px',
-              padding: '8px 12px',
-              borderRadius: 8,
-              border: '1px solid #cbd5e1',
-              background: '#f8fafc',
-              color: '#0f172a',
-              fontSize: 13,
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
-          >
-            <option value="">⚡ Tự động nhận diện tất cả nhân viên (Chế độ 1:N — Không cần chọn)</option>
-            {kioskEmployees.map((emp) => (
-              <option key={emp.id} value={emp.code}>
-                {emp.code} — {emp.name}
-                {emp.department ? ` (${emp.department})` : ''}
-                {emp.hasFace ? ' ✓ Đã ĐK mặt' : ' • Chưa ĐK mặt'}
-              </option>
-            ))}
-          </select>
-          {selectedEmployeeCode && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedEmployeeCode('');
-                selectedEmployeeCodeRef.current = '';
-                setCooldown(false);
-                setFrozenImage(null);
-                setLastResult(null);
-                setStatusType('normal');
-                setMessage(defaultPromptMsg);
-              }}
-              style={{
-                border: '1px solid #cbd5e1',
-                background: '#ffffff',
-                color: '#475569',
-                borderRadius: 8,
-                padding: '8px 12px',
-                fontSize: 12.5,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              Về chế độ 1:N
-            </button>
-          )}
         </div>
       </div>
 
@@ -789,14 +658,17 @@ export default function AttendanceTerminal() {
           </div>
         )}
 
-        {/* Huy hiệu "ĐÃ HOÀN THÀNH ĐIỂM DANH" khi ảnh đang đóng băng */}
-        {frozenImage && (
+        {/* Huy hiệu trạng thái trên ảnh đóng băng */}
+        {frozenImage && lastResult && (
           <div
             style={{
               position: 'absolute',
               top: 16,
               left: 16,
-              background: 'rgba(21, 128, 61, 0.92)',
+              background:
+                lastResult.action === 'rejected' || lastResult.action === 'not_checked_in_yet'
+                  ? 'rgba(180, 83, 9, 0.92)'
+                  : 'rgba(21, 128, 61, 0.92)',
               backdropFilter: 'blur(8px)',
               color: '#ffffff',
               padding: '6px 14px',
@@ -807,13 +679,24 @@ export default function AttendanceTerminal() {
               alignItems: 'center',
               gap: 6,
               boxShadow: '0 4px 14px rgba(0,0,0,0.3)',
-              border: '1.5px solid #86efac',
+              border: `1.5px solid ${
+                lastResult.action === 'rejected' || lastResult.action === 'not_checked_in_yet' ? '#fcd34d' : '#86efac'
+              }`,
               zIndex: 10,
               animation: 'fadeIn 0.2s ease',
             }}
           >
-            <CheckCircle2 size={16} color="#86efac" />
-            <span>✓ ĐÃ HOÀN THÀNH ĐIỂM DANH</span>
+            {lastResult.action === 'rejected' || lastResult.action === 'not_checked_in_yet' ? (
+              <>
+                <AlertCircle size={16} color="#fcd34d" />
+                <span>⚠ ĐÃ NHẬN DIỆN KHUÔN MẶT (CHƯA GHI NHẬN CÔNG)</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 size={16} color="#86efac" />
+                <span>✓ ĐÃ HOÀN THÀNH ĐIỂM DANH</span>
+              </>
+            )}
           </div>
         )}
 
@@ -858,8 +741,12 @@ export default function AttendanceTerminal() {
           </div>
         )}
 
-        {/* Popup Thẻ nhân viên khi nhận diện thành công */}
-        {lastResult && (
+        {/* Popup Thẻ nhân viên khi nhận diện thành công (hiển thị cả khi chưa đến giờ / hết giờ ca) */}
+        {lastResult && (() => {
+          const isRejectedResult =
+            lastResult.action === 'rejected' || lastResult.action === 'not_checked_in_yet';
+          const accentColor = isRejectedResult ? '#f59e0b' : '#22c55e';
+          return (
           <div
             style={{
               position: 'absolute',
@@ -874,7 +761,7 @@ export default function AttendanceTerminal() {
               alignItems: 'center',
               gap: 16,
               boxShadow: '0 8px 30px rgba(0,0,0,0.3)',
-              border: '2px solid #22c55e',
+              border: `2px solid ${accentColor}`,
               animation: 'fadeIn 0.3s ease',
             }}
           >
@@ -887,7 +774,7 @@ export default function AttendanceTerminal() {
                   height: 68,
                   borderRadius: '50%',
                   objectFit: 'cover',
-                  border: '3px solid #22c55e',
+                  border: `3px solid ${accentColor}`,
                 }}
               />
             ) : (
@@ -896,15 +783,15 @@ export default function AttendanceTerminal() {
                   width: 68,
                   height: 68,
                   borderRadius: '50%',
-                  background: '#dcfce7',
-                  color: '#16a34a',
+                  background: isRejectedResult ? '#fef3c7' : '#dcfce7',
+                  color: isRejectedResult ? '#d97706' : '#16a34a',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   fontSize: 28,
                 }}
               >
-                <CheckCircle2 size={36} color="#16a34a" />
+                {isRejectedResult ? <AlertCircle size={36} color="#d97706" /> : <CheckCircle2 size={36} color="#16a34a" />}
               </div>
             )}
             <div style={{ flex: 1 }}>
@@ -918,8 +805,16 @@ export default function AttendanceTerminal() {
                     borderRadius: 6,
                     fontSize: 12,
                     fontWeight: 700,
-                    background: lastResult.status === 'dung_gio' ? '#dcfce7' : '#fef3c7',
-                    color: lastResult.status === 'dung_gio' ? '#15803d' : '#b45309',
+                    background: isRejectedResult
+                      ? '#fee2e2'
+                      : lastResult.status === 'dung_gio'
+                        ? '#dcfce7'
+                        : '#fef3c7',
+                    color: isRejectedResult
+                      ? '#b91c1c'
+                      : lastResult.status === 'dung_gio'
+                        ? '#15803d'
+                        : '#b45309',
                   }}
                 >
                   {lastResult.statusLabel}
@@ -931,13 +826,29 @@ export default function AttendanceTerminal() {
                   <> · Độ khớp {lastResult.matchMode || '1:N'}: <strong>{(lastResult.confidence * 100).toFixed(1)}%</strong></>
                 )}
               </div>
-              <div style={{ fontSize: 12, color: '#16a34a', fontWeight: 600, marginTop: 4 }}>
-                ✓ {lastResult.action === 'check_out' ? 'Ghi nhận GIỜ RA' : 'Ghi nhận GIỜ VÀO'} {lastResult.shiftName ? `(${lastResult.shiftName})` : ''}:{' '}
-                {lastResult.time}
+              <div
+                style={{
+                  fontSize: 12,
+                  color: isRejectedResult ? '#b45309' : '#16a34a',
+                  fontWeight: 600,
+                  marginTop: 4,
+                }}
+              >
+                {isRejectedResult ? (
+                  <>
+                    ⚠ Đã nhận diện đúng nhân viên lúc {lastResult.time} — Chưa ghi nhận công ({lastResult.shiftName || 'Ngoài khung giờ ca'})
+                  </>
+                ) : (
+                  <>
+                    ✓ {lastResult.action === 'check_out' ? 'Ghi nhận GIỜ RA' : 'Ghi nhận GIỜ VÀO'} {lastResult.shiftName ? `(${lastResult.shiftName})` : ''}:{' '}
+                    {lastResult.time}
+                  </>
+                )}
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* Thông báo trạng thái dưới camera */}

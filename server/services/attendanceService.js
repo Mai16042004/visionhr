@@ -134,7 +134,14 @@ async function processFaceCheckIn(imageBase64, actionType = 'auto', shiftMode = 
     department: matchedEmp.department || 'Chưa phân phòng ban',
     time: formatVNTimeDisplay(),
     status: result.status,
-    statusLabel: result.status === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn',
+    statusLabel:
+      result.status === 'dung_gio'
+        ? 'Đúng giờ'
+        : result.status === 'di_muon'
+          ? 'Đi muộn'
+          : result.action === 'not_checked_in_yet'
+            ? 'Chưa vào ca'
+            : 'Ngoài giờ / Chưa mở ca',
     avatar: result.snapshotImage || faceImg,
     snapshotImage: result.snapshotImage || faceImg,
     confidence: matchConfidence,
