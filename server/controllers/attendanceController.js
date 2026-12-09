@@ -7,6 +7,7 @@ const { processFaceCheckIn } = require('../services/attendanceService');
 const { seedAndSyncDemoData } = require('../services/demoDataSeeder');
 const { logAudit } = require('../utils/auditLogger');
 
+// Lấy danh sách bản ghi chấm công theo quyền (Nhân viên chỉ xem của mình, Quản lý xem theo phòng ban)
 async function getAttendanceRecords(req, res) {
   try {
     let filterEmployeeId = null;
@@ -43,6 +44,7 @@ async function getAttendanceRecords(req, res) {
   }
 }
 
+// Lấy chi tiết một bản ghi chấm công kèm ảnh snapshot đối chiếu
 async function getAttendanceById(req, res) {
   try {
     const record = await Attendance.findById(req.params.id);
@@ -68,6 +70,7 @@ async function getAttendanceById(req, res) {
   }
 }
 
+// Tiếp nhận ảnh từ Kiosk/nhân viên và thực hiện chấm công nhận diện khuôn mặt AI
 async function faceCheckIn(req, res) {
   try {
     let currentUser = null;
@@ -104,6 +107,7 @@ async function faceCheckIn(req, res) {
   }
 }
 
+// Chấm công bù / điều chỉnh thủ công bởi Quản lý, HR hoặc Admin (khi mất điện/mạng)
 async function createManualAttendance(req, res) {
   try {
     const { employeeId, employeeIds, date, checkIn, checkOut, status, reason } = req.body;
@@ -167,6 +171,7 @@ async function createManualAttendance(req, res) {
   }
 }
 
+// Đồng bộ dữ liệu chấm công mẫu đến thời điểm hiện tại phục vụ kiểm thử
 async function seedDemoAttendanceData(req, res) {
   try {
     const daysBack = Number(req.body?.daysBack) || 30;
@@ -181,6 +186,7 @@ async function seedDemoAttendanceData(req, res) {
   }
 }
 
+// Lấy danh sách nhân viên đang làm việc và trạng thái đã đăng ký khuôn mặt cho màn hình Kiosk
 async function getKioskEmployees(req, res) {
   try {
     // [MySQL Workbench gốc]: CAST(SUBSTRING(e.ma_so, 3) AS UNSIGNED)

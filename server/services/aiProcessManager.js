@@ -58,7 +58,7 @@ async function ensureAIServiceRunning() {
   const scriptPath = path.join(serverDir, 'ai', 'service.py');
 
   console.log('[AI Supervisor] Starting Python AI service (ArcFace / FaceNet) on port 8001...');
-  
+
   try {
     aiProcess = spawn('python', [scriptPath], {
       cwd: serverDir,

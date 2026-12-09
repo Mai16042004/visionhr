@@ -160,7 +160,7 @@ const Schedule = {
         FROM don_nghi_phep
         WHERE trang_thai = 'da_duyet'
         GROUP BY ma_nhan_vien, tu_ngay, den_ngay, loai_phep
-      ) dnp ON dnp.ma_nhan_vien = l.ma_nhan_vien 
+      ) dnp ON dnp.ma_nhan_vien = l.ma_nhan_vien
             AND l.ngay_lam_viec BETWEEN dnp.tu_ngay AND dnp.den_ngay
       WHERE l.ma_nhan_vien = ?
     `;
@@ -219,7 +219,7 @@ const Schedule = {
         FROM don_nghi_phep
         WHERE trang_thai = 'da_duyet'
         GROUP BY ma_nhan_vien, tu_ngay, den_ngay, loai_phep
-      ) dnp ON dnp.ma_nhan_vien = l.ma_nhan_vien 
+      ) dnp ON dnp.ma_nhan_vien = l.ma_nhan_vien
             AND l.ngay_lam_viec BETWEEN dnp.tu_ngay AND dnp.den_ngay
       WHERE 1=1
     `;

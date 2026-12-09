@@ -71,4 +71,3 @@ router.delete('/holidays/:date', role(['admin', 'hr']), async (req, res) => {
 });
 
 module.exports = router;
-

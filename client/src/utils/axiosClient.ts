@@ -43,6 +43,7 @@ axiosClient.interceptors.response.use(
   (error) => {
     if (error.response && error.response.status === 401) {
       useAuthStore.getState().logout();
+      (window as any).__skipBeforeUnload = true;
       window.location.href = '/login';
     }
     return Promise.reject(error);

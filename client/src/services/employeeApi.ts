@@ -48,7 +48,6 @@ export const deleteFaceEnrollment = async (employeeId: number | string): Promise
   return data;
 };
 
-
 export const getUnlinkedAccounts = async (currentEmployeeId?: number | string): Promise<{ id: number; name: string; email: string; role: string; employeeId?: number }[]> => {
   const url = currentEmployeeId ? `/employees/unlinked-accounts?currentEmployeeId=${currentEmployeeId}` : '/employees/unlinked-accounts';
   const { data } = await axiosClient.get(url);
@@ -114,4 +113,3 @@ export const sendOnboardingEmail = async (payload: {
   const { data } = await axiosClient.post('/employees/send-onboarding-email', payload);
   return data;
 };
-

@@ -76,6 +76,7 @@ class CheckDuplicatePayload(BaseModel):
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 def decode_base64_image(base64_str: str) -> Optional[np.ndarray]:
+    """Giải mã chuỗi ảnh base64 (có hoặc không có tiền tố data URI) sang ảnh BGR OpenCV."""
     try:
         if not base64_str:
             return None
@@ -88,6 +89,7 @@ def decode_base64_image(base64_str: str) -> Optional[np.ndarray]:
         return None
 
 def encode_image_base64(image: np.ndarray) -> str:
+    """Mã hóa ảnh OpenCV BGR sang chuỗi Data URI JPEG base64."""
     _, buffer = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
     return f"data:image/jpeg;base64,{base64.b64encode(buffer).decode('utf-8')}"
 
@@ -104,7 +106,6 @@ def extract_faces(img: np.ndarray):
             faces = _app.get(resized)
     return faces
 
-
 def filter_valid_faces(faces, img_shape):
     """Lọc bỏ nhiễu quá nhỏ, giữ lại các khuôn mặt thực sự xuất hiện trong khung hình."""
     if not faces:
@@ -120,7 +121,6 @@ def filter_valid_faces(faces, img_shape):
         if score >= 0.45 and bw >= min_w and bh >= min_h:
             valid.append(f)
     return valid if valid else faces
-
 
 def _opencv_detect_faces(img: np.ndarray):
     """Phát hiện tất cả khuôn mặt trong chế độ dự phòng OpenCV."""
@@ -181,6 +181,7 @@ def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.dot(a, b))
 
 def get_candidate_image_str(cand: dict) -> Optional[str]:
+    """Trích xuất chuỗi ảnh base64 từ trường dữ liệu khuôn mặt của ứng viên."""
     raw = cand.get("face_data") or cand.get("du_lieu_khuon_mat")
     if isinstance(raw, dict):
         return raw.get("image")
@@ -193,6 +194,7 @@ def get_candidate_image_str(cand: dict) -> Optional[str]:
 
 # ─── Fallback OpenCV (khi không có InsightFace) ──────────────────────────────
 def _opencv_extract_features(img: np.ndarray):
+    """Trích xuất đặc trưng cục bộ OpenCV (histogram lưới, gradient, dHash) làm phương án dự phòng."""
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     resized = cv2.resize(gray, (128, 128))
     eq = cv2.equalizeHist(resized)
@@ -216,6 +218,7 @@ def _opencv_extract_features(img: np.ndarray):
     return eq, spatial_vec, dhash, grad_vec
 
 def _opencv_compare(img1, img2) -> float:
+    """So sánh độ tương đồng giữa 2 ảnh khuôn mặt bằng tổ hợp chỉ số OpenCV."""
     try:
         eq1, sv1, h1, g1 = _opencv_extract_features(img1)
         eq2, sv2, h2, g2 = _opencv_extract_features(img2)
@@ -228,6 +231,7 @@ def _opencv_compare(img1, img2) -> float:
         return 0.0
 
 def _opencv_extract_face(img):
+    """Cắt vùng khuôn mặt lớn nhất bằng Haar Cascade (dự phòng khi thiếu InsightFace)."""
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     faces = _face_cascade.detectMultiScale(gray, 1.05, 3, minSize=(40, 40))
     if len(faces) > 0:
@@ -239,6 +243,7 @@ def _opencv_extract_face(img):
 # ─── Routes ───────────────────────────────────────────────────────────────────
 @app.get("/health")
 def health():
+    """Kiểm tra trạng thái hoạt động của dịch vụ AI và mô hình nhận diện / chống giả mạo."""
     return {
         "status": "ok",
         "service": "VisionHR AI Face Recognition v3",
@@ -248,6 +253,7 @@ def health():
 
 @app.post("/detect-face")
 def detect_face(payload: ImagePayload):
+    """Phát hiện khuôn mặt chính diện trong ảnh, kiểm tra số lượng người và trích xuất vector ArcFace."""
     try:
         image = decode_base64_image(payload.imageBase64)
         if image is None:
@@ -322,12 +328,13 @@ def detect_face(payload: ImagePayload):
         return {"faceDetected": False, "error": str(e)}
 
 def _softmax(logits: np.ndarray) -> np.ndarray:
+    """Chuẩn hóa vector logits đầu ra thành phân phối xác suất [0, 1]."""
     """Compute numerically stable softmax probabilities."""
     e = np.exp(logits - np.max(logits))
     return e / np.sum(e)
 
-
 def _crop_pad_patch(img: np.ndarray, bbox, scale: float = 2.7, out_w: int = 80, out_h: int = 80) -> np.ndarray:
+    """Cắt vùng mở rộng quanh khuôn mặt theo tỷ lệ chuẩn để đưa vào mô hình MiniFASNetV2 PAD."""
     """Crop face region with Silent-Face scale (2.7x) and resize to 80x80."""
     src_h, src_w = img.shape[:2]
     x1, y1, x2, y2 = [float(v) for v in bbox]
@@ -342,9 +349,8 @@ def _crop_pad_patch(img: np.ndarray, bbox, scale: float = 2.7, out_w: int = 80, 
     crop = img[ny1 : ny2 + 1, nx1 : nx2 + 1]
     return cv2.resize(crop, (out_w, out_h))
 
-
 def evaluate_pad_minifasnet(img: np.ndarray, bbox) -> Optional[float]:
-    """Run MiniFASNetV2 ONNX PAD inference and return real-face probability [0, 1]."""
+    """Chạy suy luận mô hình MiniFASNetV2 ONNX PAD và trả về xác suất người thật [0, 1]."""
     if _pad_session is None or img is None:
         return None
     patch = _crop_pad_patch(img, bbox, scale=2.7, out_w=80, out_h=80)
@@ -353,7 +359,6 @@ def evaluate_pad_minifasnet(img: np.ndarray, bbox) -> Optional[float]:
     logits = _pad_session.run(None, {in_name: inp})[0][0]
     probs = _softmax(logits)
     return float(probs[1]) if len(probs) >= 2 else float(probs[0])
-
 
 def _validate_face_in_frame(image: np.ndarray, bbox) -> Optional[str]:
     """Kiểm tra khuôn mặt nằm gọn trong khung trung tâm, không bị cắt mép hoặc quá nhỏ."""
@@ -372,7 +377,6 @@ def _validate_face_in_frame(image: np.ndarray, bbox) -> Optional[str]:
     if not (0.22 * w <= cx <= 0.78 * w and 0.15 * h <= cy <= 0.85 * h):
         return "Vui lòng đưa khuôn mặt vào chính giữa khung quét trước khi chấm công."
     return None
-
 
 @app.post("/liveness-check")
 def liveness_check(payload: LivenessPayload):
@@ -477,6 +481,7 @@ def liveness_check(payload: LivenessPayload):
 
 @app.post("/check-duplicate-face")
 def check_duplicate_face(payload: CheckDuplicatePayload):
+    """Kiểm tra khuôn mặt đăng ký mới có bị trùng với nhân viên khác trong hệ thống hay không."""
     try:
         probe_img = decode_base64_image(payload.imageBase64)
         if probe_img is None:
@@ -562,14 +567,15 @@ def check_duplicate_face(payload: CheckDuplicatePayload):
         return {"isDuplicate": False, "error": str(e)}
 
 def _normalize_emb(arr) -> Optional[np.ndarray]:
+    """Chuẩn hóa vector embedding theo chuẩn L2 phục vụ tính cosine similarity."""
     if not arr:
         return None
     vec = np.array(arr, dtype=np.float32)
     norm = float(np.linalg.norm(vec))
     return (vec / norm) if norm > 0 else None
 
-
 def _extract_saved_embeddings(cand: dict, allow_image_decode: bool = True, include_enhanced: bool = False) -> List[np.ndarray]:
+    """Lấy danh sách vector embedding đã lưu (hoặc trích xuất lại từ ảnh gốc) của ứng viên."""
     embs: List[np.ndarray] = []
     raw = cand.get("face_data") or cand.get("du_lieu_khuon_mat")
     parsed = None
@@ -607,8 +613,8 @@ def _extract_saved_embeddings(cand: dict, allow_image_decode: bool = True, inclu
                         embs.append(c_enh)
     return embs
 
-
 def _rank_candidates(probe_embs: List[np.ndarray], candidates: List[Dict[str, Any]], include_enhanced: bool = False):
+    """Chấm điểm tương đồng cosine và xếp hạng ứng viên giảm dần theo độ khớp cao nhất."""
     scored = []
     for cand in candidates:
         cand_embs = _extract_saved_embeddings(cand, allow_image_decode=True, include_enhanced=include_enhanced)
@@ -619,8 +625,8 @@ def _rank_candidates(probe_embs: List[np.ndarray], candidates: List[Dict[str, An
     scored.sort(key=lambda item: item[0], reverse=True)
     return scored
 
-
 def _extract_probe_embeddings(img: Optional[np.ndarray], raw_emb: Optional[List[float]], with_enhance: bool = False) -> List[np.ndarray]:
+    """Trích xuất vector đặc trưng từ khung hình đầu vào (tùy chọn tăng cường bù sáng)."""
     embs: List[np.ndarray] = []
     normed = _normalize_emb(raw_emb)
     if normed is not None:
@@ -635,9 +641,9 @@ def _extract_probe_embeddings(img: Optional[np.ndarray], raw_emb: Optional[List[
             embs.append(enh_emb)
     return embs
 
-
 @app.post("/match-face")
 def match_face(payload: MatchPayload):
+    """So khớp khuôn mặt khi chấm công (hỗ trợ cả 1:N Kiosk với đồng thuận 2 khung hình và 1:1 theo Mã NV)."""
     try:
         candidates = payload.candidates or []
         if not candidates:

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import ProtectedRoute from './layouts/ProtectedRoute';
 import DashboardLayout from './layouts/DashboardLayout';
@@ -29,6 +30,20 @@ import ShiftScheduling from './pages/Shifts/ShiftScheduling';
 import Contracts from './pages/Contracts/Contracts';
 
 export default function App() {
+  // Hiển thị hộp thoại xác nhận của trình duyệt khi người dùng tải lại hoặc đóng trang
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if ((window as any).__skipBeforeUnload) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, []);
+
   return (
     <BrowserRouter>
       <Routes>

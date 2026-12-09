@@ -31,26 +31,8 @@ const TABLE_PRIMARY_KEYS = {
 };
 
 // ============================================================================
-// PHẦN 1: KẾT NỐI LOCAL MYSQL WORKBENCH (GIỮ NGUYÊN CODE GỐC ĐỂ TEST LOCAL)
+// PHẦN 1: KẾT NỐI LOCAL MYSQL WORKBENCH
 // ============================================================================
-/*
-// Đoạn code gốc kết nối trực tiếp MySQL Workbench:
-const mysqlPoolOriginal = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  port: Number(process.env.DB_PORT) || 3306,
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || 'Mai12345',
-  database: process.env.DB_NAME || 'visionhr',
-  timezone: '+07:00',
-  dateStrings: true,
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
-  enableKeepAlive: true,
-  keepAliveInitialDelay: 10000,
-});
-*/
-
 function createLocalMysqlPool() {
   const mysqlPool = mysql.createPool({
     host: process.env.DB_HOST || 'localhost',

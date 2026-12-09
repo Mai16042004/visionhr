@@ -15,4 +15,3 @@ export function canAccessKiosk(role?: string | null): boolean {
   if (!role) return false;
   return role === 'admin';
 }
-

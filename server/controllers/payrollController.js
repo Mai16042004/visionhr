@@ -1,10 +1,11 @@
 const Payroll = require('../models/Payroll');
 const User = require('../models/User');
 const { sendPayslipEmails } = require('../services/emailService');
+const { getVNMonthStr } = require('../utils/vnTime');
 
 async function getPayrolls(req, res) {
   try {
-    const month = req.query.month || new Date().toISOString().slice(0, 7);
+    const month = req.query.month || getVNMonthStr();
     let filterDeptId = req.query.departmentId ? Number(req.query.departmentId) : null;
 
     // PHÂN QUYỀN BẢO MẬT:
@@ -36,7 +37,7 @@ async function getPayrolls(req, res) {
 
 async function calculatePayroll(req, res) {
   try {
-    const month = req.body.month || new Date().toISOString().slice(0, 7);
+    const month = req.body.month || getVNMonthStr();
     let filterDeptId = req.body.departmentId ? Number(req.body.departmentId) : null;
 
     if (req.user && req.user.role === 'manager') {
@@ -58,7 +59,7 @@ async function calculatePayroll(req, res) {
 // Gửi Phiếu lương về Email cá nhân của nhân viên (1 người hoặc cả kỳ lương)
 async function sendPayslips(req, res) {
   try {
-    const month = req.body.month || new Date().toISOString().slice(0, 7);
+    const month = req.body.month || getVNMonthStr();
     const ids = Array.isArray(req.body.ids) ? req.body.ids.map(Number).filter(Boolean) : [];
     let filterDeptId = req.body.departmentId ? Number(req.body.departmentId) : null;
 

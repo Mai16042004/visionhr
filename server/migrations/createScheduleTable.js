@@ -38,7 +38,7 @@ async function migrate() {
           const d = new Date(baseMonday);
           d.setDate(baseMonday.getDate() + i);
           const dateStr = d.toISOString().slice(0, 10);
-          
+
           for (const emp of emps) {
             const shiftId = shifts[0].ma_ca;
             insertValues.push([emp.ma_nhan_vien, shiftId, dateStr, 'Ca hành chính tuần', 'da_phan_cong']);

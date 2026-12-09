@@ -23,6 +23,9 @@ import { Employee } from '../../types';
 import { getCameraErrorMessage } from '../../utils/cameraUtils';
 import { canAccessKiosk } from '../../config/featureFlags';
 
+/**
+ * Màn hình đăng ký & cập nhật dữ liệu sinh trắc học khuôn mặt nhân viên phục vụ chấm công Vision AI.
+ */
 export default function FaceEnrollment() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();

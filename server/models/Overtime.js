@@ -9,8 +9,8 @@ const Overtime = {
     // Chuẩn hóa dữ liệu cũ: các bản ghi tăng ca do Quản lý giao mặc định là 'da_duyet' và làm sạch dữ liệu nháp
     await pool
       .query(
-        `UPDATE don_tang_ca 
-         SET ly_do = 'Phân công rà soát và triển khai cập nhật hệ thống kỹ thuật' 
+        `UPDATE don_tang_ca
+         SET ly_do = 'Phân công rà soát và triển khai cập nhật hệ thống kỹ thuật'
          WHERE ly_do = 'njdd' OR LENGTH(TRIM(COALESCE(ly_do, ''))) < 5`
       )
       .catch(() => {});
@@ -27,7 +27,7 @@ const Overtime = {
               e.ma_phong_ban AS departmentId, d.ten_phong_ban AS department,
               ${dateExpr} AS date, o.so_gio AS hours, o.ly_do AS reason,
               o.trang_thai AS status, o.ly_do_tu_choi AS reject_reason
-       FROM don_tang_ca o 
+       FROM don_tang_ca o
        JOIN nhan_vien e ON e.ma_nhan_vien = o.ma_nhan_vien
        LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
        ORDER BY o.ngay DESC, o.ma_don DESC`
@@ -43,7 +43,7 @@ const Overtime = {
               e.ma_phong_ban AS departmentId, d.ten_phong_ban AS department,
               ${dateExpr} AS date, o.so_gio AS hours, o.ly_do AS reason,
               o.trang_thai AS status, o.ly_do_tu_choi AS reject_reason
-       FROM don_tang_ca o 
+       FROM don_tang_ca o
        JOIN nhan_vien e ON e.ma_nhan_vien = o.ma_nhan_vien
        LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
        WHERE o.ma_don = ?`,
@@ -61,7 +61,7 @@ const Overtime = {
               d.ten_phong_ban AS department,
               ${dateExpr} AS date, o.so_gio AS hours, o.ly_do AS reason,
               o.trang_thai AS status, o.ly_do_tu_choi AS reject_reason
-       FROM don_tang_ca o 
+       FROM don_tang_ca o
        JOIN nhan_vien e ON e.ma_nhan_vien = o.ma_nhan_vien
        LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
        WHERE o.ma_nhan_vien = ?

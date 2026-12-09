@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { getVNYear } = require('../utils/vnTime');
 
 let shiftColumnReady = false;
 let shiftColumnPromise = null;
@@ -41,7 +42,7 @@ const Contract = {
   async findAll({ departmentId, status, type, search, employeeId } = {}) {
     await ensureShiftColumn();
     let sql = `
-      SELECT 
+      SELECT
         c.ma_hop_dong AS id,
         c.so_hop_dong AS contractCode,
         c.ma_nhan_vien AS employeeId,
@@ -124,7 +125,7 @@ const Contract = {
   async findById(id) {
     await ensureShiftColumn();
     const [rows] = await pool.query(
-      `SELECT 
+      `SELECT
         c.ma_hop_dong AS id,
         c.so_hop_dong AS contractCode,
         c.ma_nhan_vien AS employeeId,
@@ -321,10 +322,10 @@ const Contract = {
   async terminate(id, note) {
     // [MySQL Workbench gốc]: CONCAT(IFNULL(ghi_chu, ''), '\n[Đã chấm dứt: ', CURDATE(), '] ', ?)
     const sql = pool.isPostgres
-      ? `UPDATE hop_dong_lao_dong 
+      ? `UPDATE hop_dong_lao_dong
          SET trang_thai = 'da_cham_dut', ghi_chu = COALESCE(ghi_chu, '') || E'\\n[Đã chấm dứt: ' || CURRENT_DATE::text || '] ' || ?
          WHERE ma_hop_dong = ?`
-      : `UPDATE hop_dong_lao_dong 
+      : `UPDATE hop_dong_lao_dong
          SET trang_thai = 'da_cham_dut', ghi_chu = CONCAT(IFNULL(ghi_chu, ''), '\n[Đã chấm dứt: ', CURDATE(), '] ', ?)
          WHERE ma_hop_dong = ?`;
     await pool.query(sql, [note || 'Thanh lý hợp đồng', id]);
@@ -345,9 +346,9 @@ const Contract = {
   // Tự động sinh số hợp đồng tiếp theo
   async generateNextCode(type = 'HDLD') {
     const prefix = type === 'thu_viec' ? 'HDTV' : 'HDLD';
-    const year = new Date().getFullYear();
+    const year = getVNYear();
     const [rows] = await pool.query(
-      `SELECT so_hop_dong FROM hop_dong_lao_dong 
+      `SELECT so_hop_dong FROM hop_dong_lao_dong
        WHERE so_hop_dong LIKE ? ORDER BY ma_hop_dong DESC LIMIT 1`,
       [`${prefix}-${year}/%`]
     );

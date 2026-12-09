@@ -44,6 +44,10 @@ interface ScanResult {
   matchMode?: '1:1' | '1:N';
 }
 
+/**
+ * Màn hình Kiosk điểm danh nhận diện khuôn mặt độc lập (1:N):
+ * Tự động chụp 2 khung hình liên tiếp, kiểm tra thực thể sống Liveness PAD và ghi nhận giờ vào/ra.
+ */
 export default function AttendanceTerminal() {
   const webcamRef = useRef<Webcam | null>(null);
   const navigate = useNavigate();
@@ -76,6 +80,7 @@ export default function AttendanceTerminal() {
   const [kioskAuthError, setKioskAuthError] = useState<string>('');
   const [activatingKiosk, setActivatingKiosk] = useState<boolean>(false);
 
+  // Xác thực Kiosk Key để mở khóa quyền chấm công tại thiết bị cổng công ty
   const verifyAndLoadKiosk = useCallback(async (overrideKey?: string) => {
     try {
       await getKioskEmployees(overrideKey);
@@ -131,6 +136,7 @@ export default function AttendanceTerminal() {
     };
   }, [role, verifyAndLoadKiosk]);
 
+  // Xử lý kích hoạt thiết bị Kiosk khi Quản trị viên nhập mã kích hoạt
   const handleActivateKiosk = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = kioskKeyInput.trim();
@@ -182,6 +188,7 @@ export default function AttendanceTerminal() {
     setStatusType('error');
   }, []);
 
+  // Đưa màn hình Kiosk về trạng thái chờ quét sau khi hiển thị kết quả
   const resetKioskToIdle = useCallback(() => {
     setCooldown(false);
     setFrozenImage(null);
@@ -205,9 +212,9 @@ export default function AttendanceTerminal() {
         actionType,
         shiftMode,
       });
-      setLastResult(result);
 
       if ((result as any).action === 'already_checked_in') {
+        setLastResult(result);
         setFrozenImage(imageBase64);
         setStatusType('success');
         setMessage(
@@ -217,12 +224,15 @@ export default function AttendanceTerminal() {
         setCooldown(true);
         setTimeout(resetKioskToIdle, 4000);
       } else if ((result as any).action === 'already_completed') {
+        setLastResult(result);
         setFrozenImage(imageBase64);
         setStatusType('success');
         setMessage((result as any).message || 'Hôm nay bạn đã hoàn thành điểm danh ca làm việc.');
         setCooldown(true);
         setTimeout(resetKioskToIdle, 4000);
       } else if ((result as any).action === 'not_checked_in_yet' || (result as any).action === 'rejected') {
+        setLastResult(null);
+        setFrozenImage(null);
         setStatusType('error');
         setMessage((result as any).message || 'Không thể thực hiện chấm công tại thời điểm này.');
         setCooldown(true);
@@ -234,6 +244,7 @@ export default function AttendanceTerminal() {
           setMessage(defaultPromptMsg);
         }, 3500);
       } else {
+        setLastResult(result);
         setFrozenImage(imageBase64);
         setStatusType('success');
         setMessage(

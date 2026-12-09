@@ -214,4 +214,3 @@ test('FaceRecognition 1:N: giữ ngưỡng chặt 0.55 / margin 0.08 và rút g�
 test.after(async () => {
   await pool.end().catch(() => {});
 });
-

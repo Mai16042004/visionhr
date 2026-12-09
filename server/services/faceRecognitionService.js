@@ -12,7 +12,7 @@ const aiClient = axios.create({
   httpsAgent: new https.Agent({ keepAlive: true }),
 });
 
-// Lấy SHA256 của chuỗi ảnh để đối chiếu nhanh
+// Tính mã băm SHA256 của chuỗi ảnh base64 để kiểm tra trùng lặp nhanh
 function getImageHash(base64Str) {
   if (!base64Str) return '';
   const cleanStr = base64Str.includes(',') ? base64Str.split(',')[1] : base64Str;
@@ -34,7 +34,7 @@ function extractImageStr(rawFace) {
   return null;
 }
 
-// Phát hiện khuôn mặt
+// Phát hiện khuôn mặt từ ảnh base64 qua AI service (có fallback kiểm tra độ dài ảnh khi AI offline)
 async function detectFace(imageBase64) {
   try {
     const { data } = await aiClient.post('/detect-face', { imageBase64 });

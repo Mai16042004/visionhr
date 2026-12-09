@@ -363,7 +363,6 @@ export default function Contracts() {
     }
   };
 
-
   const inputStyle: React.CSSProperties = {
     width: '100%',
     padding: '8px 12px',

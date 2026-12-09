@@ -11,7 +11,8 @@ const aiClient = axios.create({
   httpsAgent: new https.Agent({ keepAlive: true }),
 });
 
-// Kiểm tra liveness & anti-spoofing để chống giả mạo trước khi chấp nhận chấm công
+// Kiểm tra thực thể sống (Liveness & Anti-Spoofing MiniFASNetV2 + chuyển động 2 khung hình)
+// nhằm chặn ảnh in hoặc màn hình điện thoại trước khi chấp nhận chấm công
 async function checkLiveness(imageBase64, secondImageBase64 = null) {
   try {
     const { data } = await aiClient.post('/liveness-check', { imageBase64, secondImageBase64 });

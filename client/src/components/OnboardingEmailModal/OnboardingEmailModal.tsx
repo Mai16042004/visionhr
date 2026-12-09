@@ -57,7 +57,7 @@ export default function OnboardingEmailModal({
   const [smtpError, setSmtpError] = useState('');
 
   const targetEmail = employee.accountEmail || employee.email;
-  
+
   // Tạo link đăng nhập tối ưu cho cả máy tính lẫn điện thoại mở email
   const loginUrl = smtpStatus?.appUrl
     ? `${smtpStatus.appUrl}/login`

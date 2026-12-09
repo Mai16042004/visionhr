@@ -13,7 +13,7 @@ router.get('/', role(['admin', 'hr', 'manager']), async (req, res) => {
     let sql = `
       SELECT al.ma_nhat_ky AS id, u.ho_ten AS user, u.vai_tro AS userRole,
              al.hanh_dong AS action, al.chuc_nang AS module, al.ngay_tao AS timestamp
-      FROM nhat_ky_he_thong al 
+      FROM nhat_ky_he_thong al
       LEFT JOIN tai_khoan u ON u.ma_tai_khoan = al.ma_tai_khoan
     `;
     const params = [];

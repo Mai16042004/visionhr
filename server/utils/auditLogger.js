@@ -15,4 +15,3 @@ async function logAudit(accountId, action, moduleName) {
 }
 
 module.exports = { logAudit };
-

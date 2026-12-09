@@ -41,7 +41,7 @@ async function initContractTable() {
       // 1. Nhân viên 1 (nếu có): HĐ xác định thời hạn 1 năm
       const emp1 = employees[0];
       await pool.query(
-        `INSERT INTO hop_dong_lao_dong 
+        `INSERT INTO hop_dong_lao_dong
         (so_hop_dong, ma_nhan_vien, loai_hop_dong, ngay_ky, ngay_hieu_luc, ngay_het_han, luong_co_ban, luong_dong_bao_hiem, so_cong_chuan, so_ngay_phep_nam, phan_tram_luong, chuc_danh, trang_thai)
         VALUES (?, ?, 'xac_dinh_thoi_han', '2026-01-01', '2026-01-01', '2026-12-31', 20000000, 5000000, 26, 12, 100, ?, 'hieu_luc')`,
         [`HDLD-2026/${emp1.ma_so || '001'}`, emp1.ma_nhan_vien, emp1.chuc_vu || 'Lập trình viên']
@@ -51,7 +51,7 @@ async function initContractTable() {
       if (employees.length > 1) {
         const emp2 = employees[1];
         await pool.query(
-          `INSERT INTO hop_dong_lao_dong 
+          `INSERT INTO hop_dong_lao_dong
           (so_hop_dong, ma_nhan_vien, loai_hop_dong, ngay_ky, ngay_hieu_luc, ngay_het_han, luong_co_ban, luong_dong_bao_hiem, so_cong_chuan, so_ngay_phep_nam, phan_tram_luong, chuc_danh, trang_thai)
           VALUES (?, ?, 'xac_dinh_thoi_han', '2026-01-01', '2026-01-01', '2026-12-31', 25000000, 6000000, 26, 14, 100, ?, 'hieu_luc')`,
           [`HDLD-2026/${emp2.ma_so || '002'}`, emp2.ma_nhan_vien, emp2.chuc_vu || 'Trưởng phòng']
@@ -67,7 +67,7 @@ async function initContractTable() {
         const expireStr = expireDate.toISOString().split('T')[0];
 
         await pool.query(
-          `INSERT INTO hop_dong_lao_dong 
+          `INSERT INTO hop_dong_lao_dong
           (so_hop_dong, ma_nhan_vien, loai_hop_dong, ngay_ky, ngay_hieu_luc, ngay_het_han, luong_co_ban, luong_dong_bao_hiem, so_cong_chuan, so_ngay_phep_nam, phan_tram_luong, chuc_danh, trang_thai)
           VALUES (?, ?, 'xac_dinh_thoi_han', '2025-11-01', '2025-11-01', ?, 18000000, 5000000, 26, 12, 100, ?, 'sap_het_han')`,
           [`HDLD-2025/${emp3.ma_so || '003'}`, emp3.ma_nhan_vien, expireStr, emp3.chuc_vu || 'Chuyên viên']
@@ -78,7 +78,7 @@ async function initContractTable() {
       const maiEmp = employees.find((e) => e.ho_ten.includes('Mai')) || employees[employees.length - 1];
       if (maiEmp && maiEmp.ma_nhan_vien !== employees[0].ma_nhan_vien) {
         await pool.query(
-          `INSERT INTO hop_dong_lao_dong 
+          `INSERT INTO hop_dong_lao_dong
           (so_hop_dong, ma_nhan_vien, loai_hop_dong, ngay_ky, ngay_hieu_luc, ngay_het_han, luong_co_ban, luong_dong_bao_hiem, so_cong_chuan, so_ngay_phep_nam, phan_tram_luong, chuc_danh, ghi_chu, trang_thai)
           VALUES (?, ?, 'thu_viec', CURDATE(), CURDATE(), DATE_ADD(CURDATE(), INTERVAL 2 MONTH), 12000000, 0, 26, 12, 85, ?, 'Hợp đồng thử việc 02 tháng, hưởng 85% lương', 'hieu_luc')`,
           [`HDTV-2026/${maiEmp.ma_so || '014'}`, maiEmp.ma_nhan_vien, maiEmp.chuc_vu || 'Thực tập sinh']

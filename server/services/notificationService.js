@@ -166,3 +166,4 @@ module.exports = {
   markAllNotificationsRead,
   deleteNotification,
 };
+

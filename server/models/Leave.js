@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { getVNYear } = require('../utils/vnTime');
 
 const Leave = {
   async findAll() {
@@ -49,8 +50,8 @@ const Leave = {
     );
   },
 
-  async getAnnualLeaveSummary(employeeId, targetYear = new Date().getFullYear()) {
-    const year = Number(targetYear) || new Date().getFullYear();
+  async getAnnualLeaveSummary(employeeId, targetYear = getVNYear()) {
+    const year = Number(targetYear) || getVNYear();
 
     // 1. Lấy quỹ phép năm từ Hợp đồng hiệu lực mới nhất của nhân viên (mặc định 12 ngày/năm theo Điều 113 BLLĐ)
     const [contractRows] = await pool.query(

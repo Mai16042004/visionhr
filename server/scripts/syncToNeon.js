@@ -144,4 +144,3 @@ sync().catch((err) => {
   console.error('LỖI ĐỒNG BỘ SANG NEON:', err);
   process.exit(1);
 });
-

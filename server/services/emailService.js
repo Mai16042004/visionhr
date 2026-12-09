@@ -575,7 +575,6 @@ async function sendOnboardingEmail({
     logContent: `Cấp tài khoản nhân sự và gửi thư mời làm việc cho ${employeeName} (${employeeCode})`,
   });
 
-  console.log(`[EmailService] Sent onboarding email to ${to}. MessageId: ${result.messageId}`);
   return {
     ...result,
     message: result.isConfigured

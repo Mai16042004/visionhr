@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const Schedule = require('./Schedule');
 const { calculateEmployeePayroll } = require('../services/payrollService');
+const { getVNMonthStr } = require('../utils/vnTime');
 
 const PAYROLL_SELECT_COLS = `
   p.ma_bang_luong AS id, p.ma_nhan_vien AS employeeId,
@@ -22,7 +23,7 @@ const Payroll = {
    * - Khấu trừ 10.5% BHXH, BHYT, BHTN theo luật lao động
    */
   async calculateAndSync(targetMonth) {
-    const month = targetMonth || new Date().toISOString().slice(0, 7);
+    const month = targetMonth || getVNMonthStr();
     const standardDays = 26; // Chuẩn 26 ngày công/tháng (theo Điều 105 Bộ luật Lao động 2019)
 
     // Đồng bộ các ca Chủ Nhật trên Lịch làm việc vào bảng don_tang_ca trước khi tính lương

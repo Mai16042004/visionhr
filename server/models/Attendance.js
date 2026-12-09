@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const { saveAttendanceSnapshot, getAttendanceSnapshot } = require('../services/attendanceSnapshotService');
+const { getVNParts } = require('../utils/vnTime');
 
 // Hỗ trợ chuyển đổi hàm ngày/giờ giữa MySQL Workbench (CURDATE, CURTIME, HOUR) và Neon PostgreSQL
 const SQL_CURDATE = pool.isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
@@ -81,7 +82,7 @@ function buildAttendanceResult({
 const SHIFT_NAME_SELECT = `
   COALESCE(
     (SELECT c.ten_ca FROM lich_lam_viec l JOIN ca_lam_viec c ON c.ma_ca = l.ma_ca WHERE l.ma_nhan_vien = a.ma_nhan_vien AND ${sqlDateCol('l.ngay_lam_viec')} = ${sqlDateCol('a.ngay')} LIMIT 1),
-    CASE 
+    CASE
       WHEN (${sqlHour('a.gio_vao')} < 12 AND (a.gio_ra IS NULL OR ${sqlHour('a.gio_ra')} >= 14)) THEN 'Ca Hành chính (08:00 - 17:00)'
       WHEN (${sqlHour('a.gio_vao')} < 12 AND ${sqlHour('a.gio_ra')} < 13) THEN 'Ca Sáng (08:00 - 12:00)'
       WHEN ${sqlHour('a.gio_vao')} >= 18 THEN 'Ca Tối / Trực đêm (18:00 - 22:00)'
@@ -91,6 +92,7 @@ const SHIFT_NAME_SELECT = `
 `;
 
 const Attendance = {
+  // Lấy toàn bộ bản ghi chấm công (có thể lọc theo nhân viên hoặc phòng ban)
   async findAll(filterEmployeeId = null, filterDepartmentId = null) {
     let sql = `
       SELECT a.ma_cham_cong AS id, a.ma_nhan_vien AS employeeId,
@@ -142,6 +144,7 @@ const Attendance = {
     return rows.map((r) => attachSnapshot(r, avatarByEmpId));
   },
 
+  // Lấy chi tiết một bản ghi chấm công theo mã chấm công
   async findById(id) {
     const [rows] = await pool.query(
       `SELECT a.ma_cham_cong AS id, a.ma_nhan_vien AS employeeId,
@@ -162,10 +165,12 @@ const Attendance = {
     return attachSnapshot(rows[0]);
   },
 
+  // Lấy lịch sử chấm công của một nhân viên cụ thể
   async findByEmployeeId(employeeId) {
     return this.findAll(employeeId);
   },
 
+  // Ghi nhận lượt Check-in / Check-out theo múi giờ VN, lịch phân ca, đơn OT và giới hạn giờ mở/đóng ca
   async recordCheckIn({
     employeeId,
     method = 'nhan_dien_khuon_mat',
@@ -174,10 +179,10 @@ const Attendance = {
     imageBase64 = null,
     employeeName = '',
   }) {
-    const now = new Date();
-    const currentHour = now.getHours();
-    const currentMinute = now.getMinutes();
-    const currentTotalMin = currentHour * 60 + currentMinute;
+    const vnNow = getVNParts();
+    const currentHour = vnNow.hour;
+    const currentMinute = vnNow.minute;
+    const currentTotalMin = vnNow.totalMinutes;
 
     // 0. Lấy lịch phân ca thực tế hôm nay của nhân viên từ bảng lich_lam_viec
     const [scheduledTodayRows] = await pool.query(
@@ -191,15 +196,19 @@ const Attendance = {
       [employeeId]
     );
 
-    const dayOfWeek = now.getDay(); // 0 = Chủ Nhật
-    if (dayOfWeek === 0) {
-      const [approvedOt] = await pool.query(
-        `SELECT ma_don FROM don_tang_ca 
-         WHERE ma_nhan_vien = ? AND ${sqlDateCol('ngay')} = ${SQL_CURDATE} AND trang_thai = 'da_duyet'`,
-        [employeeId]
-      );
+    const [approvedOtTodayRows] = await pool.query(
+      `SELECT ma_don, so_gio FROM don_tang_ca
+       WHERE ma_nhan_vien = ? AND ${sqlDateCol('ngay')} = ${SQL_CURDATE} AND trang_thai = 'da_duyet'`,
+      [employeeId]
+    );
+    const hasApprovedOtToday = Boolean(approvedOtTodayRows && approvedOtTodayRows.length > 0);
+    const approvedOtMinutes = Math.round(
+      (approvedOtTodayRows || []).reduce((sum, r) => sum + Number(r.so_gio || 0), 0) * 60
+    );
 
-      if ((!scheduledTodayRows || scheduledTodayRows.length === 0) && (!approvedOt || approvedOt.length === 0)) {
+    const dayOfWeek = vnNow.dayOfWeek; // 0 = Chủ Nhật
+    if (dayOfWeek === 0) {
+      if ((!scheduledTodayRows || scheduledTodayRows.length === 0) && !hasApprovedOtToday) {
         const err = new Error(
           'Hôm nay (Chủ Nhật) là ngày nghỉ theo quy định công ty. Bạn không có lịch phân ca làm việc hôm nay. Vui lòng liên hệ Quản lý nếu cần làm việc ngoài giờ / tăng ca!'
         );
@@ -234,6 +243,20 @@ const Attendance = {
         return buildAttendanceResult({
           action: 'rejected',
           message: `Chưa đến giờ mở điểm danh ${shiftName} (chỉ mở từ ${formatMinToHHMM(openMin)}, tức trước giờ vào ca tối đa 1 tiếng)!`,
+          shiftName,
+        });
+      }
+      return null;
+    };
+    // Chặn điểm danh Vào ca khi đã hết giờ làm việc của ca (trừ trường hợp có đơn Tăng ca được duyệt)
+    const checkTooLate = (shiftEndMin, shiftName) => {
+      const effectiveCloseMin = hasApprovedOtToday
+        ? Math.min(23 * 60 + 59, shiftEndMin + Math.max(60, approvedOtMinutes))
+        : shiftEndMin;
+      if (currentTotalMin > effectiveCloseMin) {
+        return buildAttendanceResult({
+          action: 'rejected',
+          message: `Đã hết giờ làm việc ${shiftName} (kết thúc lúc ${formatMinToHHMM(shiftEndMin)}). Ngoài giờ chỉ được quét Ra về (nếu đã Check-in) hoặc cần có lịch Ca Tối / đơn Tăng ca được duyệt!`,
           shiftName,
         });
       }
@@ -293,15 +316,24 @@ const Attendance = {
     };
 
     const morningAssignedShift = (scheduledTodayRows || []).find((s) => parseTimeToMin(s.startTime, 480) < 12 * 60);
-    const afternoonAssignedShift = (scheduledTodayRows || []).find((s) => parseTimeToMin(s.startTime, 780) >= 12 * 60);
+    const afternoonOrEveningShifts = (scheduledTodayRows || []).filter((s) => parseTimeToMin(s.startTime, 780) >= 12 * 60);
+    const afternoonAssignedShift =
+      afternoonOrEveningShifts.find((s) => {
+        const st = parseTimeToMin(s.startTime, 780);
+        const en = parseTimeToMin(s.endTime, 1020);
+        return currentTotalMin >= st - 60 && currentTotalMin <= en;
+      }) ||
+      afternoonOrEveningShifts.find((s) => currentTotalMin < parseTimeToMin(s.startTime, 780) - 60) ||
+      afternoonOrEveningShifts[afternoonOrEveningShifts.length - 1] ||
+      null;
 
     // 1. Lấy danh sách các bản ghi chấm công trong ngày của nhân viên
     const [existingToday] = await pool.query(
       `SELECT ma_cham_cong, gio_vao, gio_ra, trang_thai,
               ${sqlDiffMinutesFromIn('gio_vao')} AS diffMinutes,
               ${sqlHour('gio_vao')} AS inHour
-       FROM cham_cong 
-       WHERE ma_nhan_vien = ? AND ${sqlDateCol('ngay')} = ${SQL_CURDATE} 
+       FROM cham_cong
+       WHERE ma_nhan_vien = ? AND ${sqlDateCol('ngay')} = ${SQL_CURDATE}
        ORDER BY ma_cham_cong ASC`,
       [employeeId]
     );
@@ -401,6 +433,9 @@ const Attendance = {
         );
       }
 
+      const lateAfternoonIn = checkTooLate(17 * 60, shiftName);
+      if (lateAfternoonIn) return lateAfternoonIn;
+
       const statusAfternoon = currentTotalMin > 13 * 60 + 15 ? 'di_muon' : 'dung_gio';
       return insertCheckIn(
         statusAfternoon,
@@ -410,32 +445,36 @@ const Attendance = {
     }
 
     // =========================================================================
-    // XỬ LÝ 4: CA CHIỀU - RA TAN SỞ (afternoon_out)
+    // XỬ LÝ 4: CA CHIỀU / HÀNH CHÍNH - RA TAN SỞ (afternoon_out)
     // =========================================================================
     if (shiftMode === 'afternoon_out') {
-      const shiftName = 'Ca Chiều (13:00 - 17:00)';
-      if (!afternoonRecord) {
+      const targetRecord = afternoonRecord || morningRecord;
+      const shiftName = afternoonRecord
+        ? formatShiftLabel(afternoonAssignedShift) || 'Ca Chiều (13:00 - 17:00)'
+        : formatShiftLabel(morningAssignedShift) || 'Ca Hành chính (08:00 - 17:00)';
+
+      if (!targetRecord) {
         return buildAttendanceResult({
           action: 'not_checked_in_yet',
-          message: 'Hôm nay bạn chưa có lượt Vào Ca Chiều nên không thể ghi nhận Ra ca chiều!',
+          message: 'Hôm nay bạn chưa có lượt Vào ca nên không thể ghi nhận Giờ Ra tan sở!',
           shiftName,
         });
       }
 
-      if (afternoonRecord.gio_ra) {
-        const formattedOut = (afternoonRecord.gio_ra || '').slice(0, 5);
+      if (targetRecord.gio_ra) {
+        const formattedOut = (targetRecord.gio_ra || '').slice(0, 5);
         return buildExistingResult(
-          afternoonRecord,
+          targetRecord,
           'already_completed',
           shiftName,
-          `Bạn đã ghi nhận Ra Ca Chiều lúc ${formattedOut} rồi! Tạm biệt và hẹn gặp lại!`
+          `Bạn đã ghi nhận Ra ${shiftName} lúc ${formattedOut} rồi! Tạm biệt và hẹn gặp lại!`
         );
       }
 
       return updateCheckOut(
-        afternoonRecord,
+        targetRecord,
         shiftName,
-        (formattedOut) => `Ghi nhận Ra Ca Chiều (tan sở) thành công lúc ${formattedOut}. Tạm biệt và hẹn gặp lại!`
+        (formattedOut) => `Ghi nhận Ra ${shiftName} (tan sở) thành công lúc ${formattedOut}. Tạm biệt và hẹn gặp lại!`
       );
     }
 
@@ -482,8 +521,15 @@ const Attendance = {
         );
       }
 
-      // Đã có đủ cả giờ vào và giờ ra Ca Hành chính hôm nay
-      if (morningRecord && morningRecord.gio_ra && actionType !== 'check_in' && !afternoonRecord && currentTotalMin >= 16 * 60) {
+      // Đã có đủ cả giờ vào và giờ ra Ca Hành chính hôm nay (và không có lịch ca chiều/tối tiếp theo)
+      if (
+        morningRecord &&
+        morningRecord.gio_ra &&
+        actionType !== 'check_in' &&
+        !afternoonRecord &&
+        !afternoonAssignedShift &&
+        currentTotalMin >= 16 * 60
+      ) {
         const formattedIn = (morningRecord.gio_vao || '').slice(0, 5);
         const formattedOut = (morningRecord.gio_ra || '').slice(0, 5);
         return buildExistingResult(
@@ -500,7 +546,7 @@ const Attendance = {
       const aftEndStr = afternoonAssignedShift?.endTime || '17:00';
       const statusAfternoon = currentTotalMin > aftStartMin + 15 ? 'di_muon' : 'dung_gio';
 
-      // 1. Chưa có lượt vào chiều
+      // 1. Chưa có lượt vào chiều/tối
       if (!afternoonRecord) {
         if (actionType === 'check_out') {
           return buildAttendanceResult({
@@ -510,8 +556,26 @@ const Attendance = {
           });
         }
 
+        // Nếu hôm nay nhân viên CHỈ có lịch Ca Sáng (<= 13:00), không có ca chiều/tối và không có đơn OT -> chặn check-in ngoài lịch
+        if (
+          scheduledTodayRows.length > 0 &&
+          !afternoonAssignedShift &&
+          morningAssignedShift &&
+          parseTimeToMin(morningAssignedShift.endTime, 1020) <= 13 * 60 &&
+          !hasApprovedOtToday
+        ) {
+          return buildAttendanceResult({
+            action: 'rejected',
+            message: `Hôm nay bạn chỉ có lịch ${formatShiftLabel(morningAssignedShift)} (đã kết thúc lúc ${morningAssignedShift.endTime}), không có lịch làm việc buổi chiều/tối!`,
+            shiftName: formatShiftLabel(morningAssignedShift),
+          });
+        }
+
         const earlyAft = checkTooEarly(aftStartMin, shiftName);
         if (earlyAft) return earlyAft;
+
+        const lateAft = checkTooLate(aftEndMin, shiftName);
+        if (lateAft) return lateAft;
 
         return insertCheckIn(
           statusAfternoon,
@@ -520,7 +584,18 @@ const Attendance = {
         );
       }
 
-      // 2. Đã có giờ vào chiều
+      // 2. Đã có giờ vào chiều/tối -> xác định ca khớp với giờ vào ban đầu để tính giờ tan ca chính xác
+      const recordInMin = parseTimeToMin((afternoonRecord.gio_vao || '').slice(0, 5), aftStartMin);
+      const matchedExistingShift =
+        afternoonOrEveningShifts.find((s) => {
+          const st = parseTimeToMin(s.startTime, 780);
+          const en = parseTimeToMin(s.endTime, 1020);
+          return recordInMin >= st - 60 && recordInMin <= en;
+        }) || afternoonAssignedShift;
+      const existingShiftName = formatShiftLabel(matchedExistingShift) || 'Ca Chiều (13:00 - 17:00)';
+      const existingEndMin = matchedExistingShift ? parseTimeToMin(matchedExistingShift.endTime, 17 * 60) : 17 * 60;
+      const existingEndStr = matchedExistingShift?.endTime || '17:00';
+
       const formattedIn = (afternoonRecord.gio_vao || '').slice(0, 5);
       const statusText = afternoonRecord.trang_thai === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn';
 
@@ -528,24 +603,24 @@ const Attendance = {
         return buildExistingResult(
           afternoonRecord,
           'already_completed',
-          shiftName,
-          `Hôm nay bạn đã hoàn thành điểm danh ${shiftName} (Vào: ${formattedIn} - Ra: ${(afternoonRecord.gio_ra || '').slice(0, 5)}).`
+          existingShiftName,
+          `Hôm nay bạn đã hoàn thành điểm danh ${existingShiftName} (Vào: ${formattedIn} - Ra: ${(afternoonRecord.gio_ra || '').slice(0, 5)}).`
         );
       }
 
-      if (actionType === 'check_out' || currentTotalMin >= aftEndMin) {
+      if (actionType === 'check_out' || currentTotalMin >= existingEndMin) {
         return updateCheckOut(
           afternoonRecord,
-          shiftName,
-          (formattedOut) => `Ghi nhận Ra ${shiftName} (tan sở) thành công lúc ${formattedOut}. Tạm biệt và hẹn gặp lại!`
+          existingShiftName,
+          (formattedOut) => `Ghi nhận Ra ${existingShiftName} (tan sở) thành công lúc ${formattedOut}. Tạm biệt và hẹn gặp lại!`
         );
       }
 
       return buildExistingResult(
         afternoonRecord,
         'already_checked_in',
-        shiftName,
-        `Bạn đã điểm danh Vào ${shiftName} lúc ${formattedIn} (${statusText}) rồi! Từ ${aftEndStr} mới cần quét ra ca.`
+        existingShiftName,
+        `Bạn đã điểm danh Vào ${existingShiftName} lúc ${formattedIn} (${statusText}) rồi! Từ ${existingEndStr} mới cần quét ra ca.`
       );
     }
 
@@ -570,6 +645,9 @@ const Attendance = {
 
       const earlyAutoMorning = checkTooEarly(morningStartMin, shiftName);
       if (earlyAutoMorning) return earlyAutoMorning;
+
+      const lateAutoMorning = checkTooLate(morningEndMin, shiftName);
+      if (lateAutoMorning) return lateAutoMorning;
 
       return insertCheckIn(
         statusMorning,
@@ -614,7 +692,7 @@ const Attendance = {
   // Phương thức Chấm công bù / Điều chỉnh thủ công (Dành cho Admin / HR khi mất điện, mạng hoặc sự cố)
   async createManual({ employeeId, date, checkIn, checkOut, status = 'dung_gio', method = 'thu_cong' }) {
     const [existing] = await pool.query(
-      `SELECT ma_cham_cong FROM cham_cong WHERE ma_nhan_vien = ? AND DATE(ngay) = DATE(?) ORDER BY ma_cham_cong ASC LIMIT 1`,
+      `SELECT ma_cham_cong FROM cham_cong WHERE ma_nhan_vien = ? AND ${sqlDateCol('ngay')} = ${sqlDateCol('?')} ORDER BY ma_cham_cong ASC LIMIT 1`,
       [employeeId, date]
     );
     if (existing.length > 0) {

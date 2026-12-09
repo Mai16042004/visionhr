@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const axios = require('axios');
+const { getVNParts, formatVNDateDisplay } = require('../utils/vnTime');
 
 // Xóa dấu tiếng Việt để tìm kiếm từ khóa linh hoạt
 function removeAccents(str) {
@@ -365,7 +366,7 @@ ${empSummary
           `**Lý do nghỉ:** Giải quyết việc cá nhân gia đình / Đi khám sức khỏe.\n` +
           `**Bàn giao công việc:** Trong thời gian nghỉ, các công việc cấp bách tôi đã bàn giao cho đồng nghiệp trong phòng hỗ trợ xử lý.\n\n` +
           `Kính mong Ban Giám đốc và Quản lý xem xét chấp thuận. Tôi xin chân thành cảm ơn!\n\n` +
-          `*Tp. Hồ Chí Minh, ngày ${new Date().getDate()} tháng ${new Date().getMonth() + 1} năm ${new Date().getFullYear()}*\n` +
+          `*Tp. Hồ Chí Minh, ngày ${getVNParts().day} tháng ${getVNParts().month} năm ${getVNParts().year}*\n` +
           `**Người làm đơn**\n` +
           `*(Ký và ghi rõ họ tên: ${empName})*\n` +
           `---\n\n` +
@@ -573,7 +574,7 @@ ${empSummary
 
       return {
         answer:
-          `Báo cáo điểm danh hôm nay (${new Date().toLocaleDateString('vi-VN')}) ${
+          `Báo cáo điểm danh hôm nay (${formatVNDateDisplay()}) ${
             role === 'manager' ? `của phòng **${deptName}**` : 'toàn công ty'
           }:\n\n` +
           `• **Đi làm đúng giờ:** ${onTime} nhân viên\n` +
@@ -616,7 +617,7 @@ ${empSummary
         answer:
           `Thông tin chấm công của ${empName} (${position}):\n\n` +
           `• **Hôm nay:** ${todayStatus}\n` +
-          `• **Tổng số ngày làm việc tháng ${new Date().getMonth() + 1}:** **${workDays} ngày công**\n` +
+          `• **Tổng số ngày làm việc tháng ${getVNParts().month}:** **${workDays} ngày công**\n` +
           `• **Số lượt đi muộn trong tháng:** ${lateDays} lần\n\n` +
           `*Mẹo:* Nhớ đứng chính diện camera Kiosk chấm công khoảng cách 40-70cm để AI nhận diện nhanh nhất nhé!`,
       };

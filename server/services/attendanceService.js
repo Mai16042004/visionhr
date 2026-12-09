@@ -2,11 +2,13 @@ const Employee = require('../models/Employee');
 const Attendance = require('../models/Attendance');
 const { detectFace, matchFace } = require('./faceRecognitionService');
 const { checkLiveness } = require('./livenessService');
+const { formatVNTimeDisplay } = require('../utils/vnTime');
 
 const ONE_TO_MANY_THRESHOLD = 0.55;
 const ONE_TO_MANY_MARGIN = 0.08;
 const ONE_TO_ONE_THRESHOLD = 0.40;
 
+// Trích xuất chuỗi ảnh base64 từ dữ liệu khuôn mặt đã lưu của nhân viên
 function extractEmployeeFaceImage(faceData) {
   if (!faceData) return null;
   if (typeof faceData === 'object') return faceData.image || null;
@@ -20,7 +22,10 @@ function extractEmployeeFaceImage(faceData) {
   return null;
 }
 
-// Luồng chấm công khuôn mặt hỗ trợ cả Nhận diện 1:N (mặc định Kiosk) và Xác minh 1:1 (khi có Mã NV)
+// Xử lý trọn luồng chấm công khuôn mặt (Kiosk 1:N hoặc xác minh 1:1):
+// Bước 1: Kiểm tra thực thể sống (Liveness PAD) + phát hiện khuôn mặt trên tối đa 2 khung hình
+// Bước 2: Đối chiếu vector ArcFace và kiểm tra ngưỡng tin cậy
+// Bước 3: Ghi nhận vào bảng chấm công theo ca làm việc & lưu ảnh snapshot
 async function processFaceCheckIn(imageBase64, actionType = 'auto', shiftMode = 'auto', secondImageBase64 = null, targetEmployeeCodeOrId = null) {
   const hasExplicitCode = Boolean(targetEmployeeCodeOrId && String(targetEmployeeCodeOrId).trim());
   let targetEmp = null;
@@ -126,7 +131,7 @@ async function processFaceCheckIn(imageBase64, actionType = 'auto', shiftMode = 
     employeeCode: matchedEmp.code,
     employeeName: matchedEmp.name,
     department: matchedEmp.department || 'Chưa phân phòng ban',
-    time: new Date().toLocaleTimeString('vi-VN'),
+    time: formatVNTimeDisplay(),
     status: result.status,
     statusLabel: result.status === 'dung_gio' ? 'Đúng giờ' : 'Đi muộn',
     avatar: result.snapshotImage || faceImg,
@@ -142,4 +147,3 @@ module.exports = {
   ONE_TO_MANY_MARGIN,
   ONE_TO_ONE_THRESHOLD,
 };
-

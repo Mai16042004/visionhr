@@ -166,7 +166,7 @@ export default function ContractDetailModal({
               <div style={{ position: 'relative' }}>
                 <strong style={{ color: '#0f172a' }}>ĐẠI DIỆN VISIONHR</strong><br />
                 <span style={{ fontSize: 11.5, fontStyle: 'italic', color: '#64748b' }}>(Ký tên và đóng dấu xác nhận)</span>
-                
+
                 {/* Dấu đỏ mô phỏng công ty */}
                 <div
                   style={{

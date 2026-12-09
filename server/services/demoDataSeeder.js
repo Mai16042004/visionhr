@@ -1,21 +1,21 @@
 const bcrypt = require('bcryptjs');
 const pool = require('../config/db');
+const { getVNParts } = require('../utils/vnTime');
 
 let isSeeding = false;
 let lastSeededSlotKey = null;
 
 function formatLocalDate(d) {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getVNParts(d).dateStr;
 }
 
 function formatLocalTime(d) {
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  const ss = String(d.getSeconds()).padStart(2, '0');
-  return `${hh}:${mm}:${ss}`;
+  return getVNParts(d).timeStr;
+}
+
+function addDaysToVNAnchor(vnBase, offsetDays) {
+  // Dùng 05:00 UTC (= 12:00 VN) để cộng/trừ ngày không bao giờ lệch ngày qua mốc nửa đêm UTC
+  return new Date(Date.UTC(vnBase.year, vnBase.month - 1, vnBase.day + offsetDays, 5, 0, 0));
 }
 
 const SAMPLE_DEPT_TEMPLATES = [
@@ -106,9 +106,9 @@ async function getNextEmpCode() {
 }
 
 async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
-  const nowCheck = new Date();
-  const todayStr = formatLocalDate(nowCheck);
-  const slotKey = `${todayStr}_${nowCheck.getHours()}_${Math.floor(nowCheck.getMinutes() / 5)}`;
+  const nowCheck = getVNParts();
+  const todayStr = nowCheck.dateStr;
+  const slotKey = `${todayStr}_${nowCheck.hour}_${Math.floor(nowCheck.minute / 5)}`;
   if (isSeeding) {
     return { status: 'busy', message: 'Đang đồng bộ dữ liệu mẫu...' };
   }
@@ -338,9 +338,9 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
     }
 
     // 5. ĐỔ DỮ LIỆU CHẤM CÔNG TỰ ĐỘNG CHO TẤT CẢ NHÂN VIÊN ĐẾN THỜI ĐIỂM THỰC TẾ HIỆN TẠI
-    const now = new Date();
-    const nowTimeStr = formatLocalTime(now);
-    const nowTotalMin = now.getHours() * 60 + now.getMinutes();
+    const vnNow = getVNParts();
+    const nowTimeStr = vnNow.timeStr;
+    const nowTotalMin = vnNow.totalMinutes;
     const attDateExpr = pool.isPostgres ? "TO_CHAR(ngay, 'YYYY-MM-DD')" : "DATE_FORMAT(ngay, '%Y-%m-%d')";
 
     // Dọn các bản ghi tự sinh hôm nay bị vượt quá giờ thực tế hoặc sinh trước giờ mở cổng (07:00)
@@ -366,13 +366,13 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
     const existingAttMap = new Map(existingAttRows.map((r) => [`${r.ma_nhan_vien}_${r.dateStr}`, r]));
 
     for (let dOffset = daysBack; dOffset >= 0; dOffset--) {
-      const targetDate = new Date(now);
-      targetDate.setDate(now.getDate() - dOffset);
+      const targetDate = addDaysToVNAnchor(vnNow, -dOffset);
+      const targetVN = getVNParts(targetDate);
 
       // Bỏ qua Chủ Nhật (0)
-      if (targetDate.getDay() === 0) continue;
+      if (targetVN.dayOfWeek === 0) continue;
 
-      const dateStr = formatLocalDate(targetDate);
+      const dateStr = targetVN.dateStr;
       const isToday = (dOffset === 0);
 
       // Trước 07:00 sáng (cổng chưa mở điểm danh): tuyệt đối chưa có ai quét mặt ngày hôm nay
@@ -389,9 +389,9 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
         }
 
         const key = `${emp.id}_${dateStr}`;
-        const hashSeed = (emp.id * 31 + targetDate.getDate() * 17 + (targetDate.getMonth() + 1) * 13) % 100;
+        const hashSeed = (emp.id * 31 + targetVN.day * 17 + targetVN.month * 13) % 100;
 
-        const outMin = 2 + ((emp.id * 5 + targetDate.getDate()) % 38); // 17:02 -> 17:39
+        const outMin = 2 + ((emp.id * 5 + targetVN.day) % 38); // 17:02 -> 17:39
         const outSec = String((emp.id * 13) % 60).padStart(2, '0');
         const plannedOutTime = `17:${String(outMin).padStart(2, '0')}:${outSec}`;
 
@@ -461,10 +461,8 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
       ];
       for (const sl of sampleLeaves) {
         const targetEmp = allActiveEmps[sl.empIdx % allActiveEmps.length];
-        const dStart = new Date(now);
-        dStart.setDate(now.getDate() + sl.offsetStart);
-        const dEnd = new Date(dStart);
-        dEnd.setDate(dStart.getDate() + sl.days - 1);
+        const dStart = addDaysToVNAnchor(vnNow, sl.offsetStart);
+        const dEnd = addDaysToVNAnchor(vnNow, sl.offsetStart + sl.days - 1);
         await pool.query(
           `INSERT INTO don_nghi_phep (ma_nhan_vien, loai_phep, tu_ngay, den_ngay, ly_do, trang_thai)
            VALUES (?, ?, ?, ?, ?, ?)`,
@@ -483,8 +481,7 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
       ];
       for (const sot of sampleOts) {
         const targetEmp = allActiveEmps[sot.empIdx % allActiveEmps.length];
-        const dOt = new Date(now);
-        dOt.setDate(now.getDate() + sot.offset);
+        const dOt = addDaysToVNAnchor(vnNow, sot.offset);
         await pool.query(
           `INSERT INTO don_tang_ca (ma_nhan_vien, ngay, so_gio, ly_do, trang_thai)
            VALUES (?, ?, ?, ?, ?)`,
@@ -508,10 +505,10 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
         );
         const schedValues = [];
         for (let offset = -10; offset <= 7; offset++) {
-          const dSched = new Date(now);
-          dSched.setDate(now.getDate() + offset);
-          if (dSched.getDay() === 0) continue; // Bỏ qua Chủ Nhật
-          const dStr = formatLocalDate(dSched);
+          const dSched = addDaysToVNAnchor(vnNow, offset);
+          const schedVN = getVNParts(dSched);
+          if (schedVN.dayOfWeek === 0) continue; // Bỏ qua Chủ Nhật
+          const dStr = schedVN.dateStr;
           for (const emp of allActiveEmps) {
             const sKey = `${emp.id}_${dStr}`;
             if (existingSchedSet.has(sKey)) continue;
@@ -558,4 +555,3 @@ async function seedAndSyncDemoData({ daysBack = 25, force = false } = {}) {
 }
 
 module.exports = { seedAndSyncDemoData };
-
