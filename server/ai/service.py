@@ -626,12 +626,12 @@ def _rank_candidates(probe_embs: List[np.ndarray], candidates: List[Dict[str, An
     return scored
 
 def _extract_probe_embeddings(img: Optional[np.ndarray], raw_emb: Optional[List[float]], with_enhance: bool = False) -> List[np.ndarray]:
-    """Trích xuất vector đặc trưng từ khung hình đầu vào (tùy chọn tăng cường bù sáng)."""
+    """Trích xuất vector đặc trưng từ khung hình đầu vào (hỗ trợ cả ảnh gốc và ảnh bù sáng)."""
     embs: List[np.ndarray] = []
     normed = _normalize_emb(raw_emb)
     if normed is not None:
         embs.append(normed)
-    elif img is not None:
+    if img is not None and (normed is None or with_enhance):
         fast_emb = get_embedding(img, try_enhance=False)
         if fast_emb is not None:
             embs.append(fast_emb)
@@ -656,19 +656,19 @@ def match_face(payload: MatchPayload):
         is_one_to_many = (str(payload.mode or "").upper() == "1:N") or (len(candidates) > 1)
 
         if USE_INSIGHTFACE:
-            # 1:1 mặc định 0.40; 1:N siết chặt mặc định 0.55 kèm kiểm tra chênh lệch Top-1/Top-2 >= 0.08
-            default_threshold = 0.55 if is_one_to_many else 0.40
+            # 1:1 mặc định 0.40; 1:N mặc định 0.45 kèm kiểm tra chênh lệch Top-1/Top-2 >= 0.08 và đồng thuận 2 khung hình
+            default_threshold = 0.45 if is_one_to_many else 0.40
             match_threshold = float(payload.threshold) if payload.threshold is not None else default_threshold
             margin_required = float(payload.margin) if payload.margin is not None else (0.08 if is_one_to_many else 0.0)
 
             probe_embs = _extract_probe_embeddings(probe_img, payload.embedding, with_enhance=False)
             scored = _rank_candidates(probe_embs, candidates, include_enhanced=False) if probe_embs else []
 
-            # Tầng 2 (Fallback bù sáng Gamma/CLAHE nếu tầng 1 chưa đạt ngưỡng)
+            # Tầng 2 (Fallback bù sáng Gamma/CLAHE cho cả probe và ảnh tĩnh lưu DB nếu tầng 1 chưa đạt ngưỡng)
             if (not scored or scored[0][0] < match_threshold) and probe_img is not None:
                 probe_embs = _extract_probe_embeddings(probe_img, payload.embedding, with_enhance=True)
                 if probe_embs:
-                    scored = _rank_candidates(probe_embs, candidates, include_enhanced=(not is_one_to_many))
+                    scored = _rank_candidates(probe_embs, candidates, include_enhanced=True)
 
             if not scored:
                 return {
@@ -720,7 +720,7 @@ def match_face(payload: MatchPayload):
                 if (not scored2 or scored2[0][0] < match_threshold) and second_img is not None:
                     probe2_embs = _extract_probe_embeddings(second_img, payload.secondEmbedding, with_enhance=True)
                     if probe2_embs:
-                        scored2 = _rank_candidates(probe2_embs, candidates, include_enhanced=False)
+                        scored2 = _rank_candidates(probe2_embs, candidates, include_enhanced=True)
 
                 if not scored2:
                     return {

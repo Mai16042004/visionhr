@@ -195,8 +195,8 @@ test('Integration (Neon DB): đồng bộ sequence 12 bảng, guard 1 quản lý
   );
 });
 
-test('FaceRecognition 1:N: giữ ngưỡng chặt 0.55 / margin 0.08 và rút gọn payload embedding', () => {
-  assert.equal(ONE_TO_MANY_THRESHOLD, 0.55);
+test('FaceRecognition 1:N: giữ ngưỡng cân bằng 0.45 / margin 0.08 và rút gọn payload embedding', () => {
+  assert.equal(ONE_TO_MANY_THRESHOLD, 0.45);
   assert.equal(ONE_TO_MANY_MARGIN, 0.08);
   assert.equal(ONE_TO_ONE_THRESHOLD, 0.40);
 

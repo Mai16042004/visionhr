@@ -128,7 +128,7 @@ export default function FaceEnrollment() {
     }
   }, [webcamRef]);
 
-  // Tải ảnh từ máy tính (Upload file)
+  // Tải ảnh từ máy tính (Upload file) và chuẩn hóa kích thước / hướng ảnh để AI nhận diện ổn định
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -138,10 +138,36 @@ export default function FaceEnrollment() {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      const result = reader.result as string;
-      setCapturedImage(result);
-      setIsCameraActive(false);
-      setStatusMsg({ text: 'Đã tải ảnh lên thành công. Bấm "Xác nhận & Lưu khuôn mặt" để hoàn tất.', type: 'info' });
+      const rawDataUrl = reader.result as string;
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1200;
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
+        if (width > maxSide || height > maxSide) {
+          const ratio = Math.min(maxSide / width, maxSide / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          setCapturedImage(canvas.toDataURL('image/jpeg', 0.92));
+        } else {
+          setCapturedImage(rawDataUrl);
+        }
+        setIsCameraActive(false);
+        setStatusMsg({ text: 'Đã tải ảnh lên thành công. Bấm "Xác nhận & Lưu khuôn mặt" để hoàn tất.', type: 'info' });
+      };
+      img.onerror = () => {
+        setCapturedImage(rawDataUrl);
+        setIsCameraActive(false);
+        setStatusMsg({ text: 'Đã tải ảnh lên thành công. Bấm "Xác nhận & Lưu khuôn mặt" để hoàn tất.', type: 'info' });
+      };
+      img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
   };

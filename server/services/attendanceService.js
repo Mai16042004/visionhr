@@ -4,7 +4,8 @@ const { detectFace, matchFace } = require('./faceRecognitionService');
 const { checkLiveness } = require('./livenessService');
 const { formatVNTimeDisplay } = require('../utils/vnTime');
 
-const ONE_TO_MANY_THRESHOLD = 0.55;
+// Ngưỡng 1:N cân bằng cho ArcFace buffalo_sc (kể cả ảnh thẻ/tải lên vs webcam tối), kết hợp margin >= 0.08 + đồng thuận 2 khung hình
+const ONE_TO_MANY_THRESHOLD = 0.45;
 const ONE_TO_MANY_MARGIN = 0.08;
 const ONE_TO_ONE_THRESHOLD = 0.40;
 
