@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Modal from '../../components/Modal/Modal';
 import Button from '../../components/Button/Button';
 import { Contract, ContractType } from '../../services/contractApi';
 import { Shift } from '../../types';
-import { formatDisplayDate } from '../../utils/formatters';
+import { formatDisplayDate, formatVND } from '../../utils/formatters';
 import { blockNonNumericKeys, onlyDigits } from '../../utils/inputGuards';
 
 export interface RenewFormData {
@@ -12,6 +12,7 @@ export interface RenewFormData {
   newEffectiveDate: string;
   newExpireDate: string;
   newBaseSalary: string;
+  newInsuranceSalary: string;
   shiftId: string;
   note: string;
 }
@@ -55,6 +56,15 @@ export default function ContractRenewModal({
   shifts,
   saving,
 }: ContractRenewModalProps) {
+  const [isInsuranceManual, setIsInsuranceManual] = useState(false);
+
+  useEffect(() => {
+    if (open) setIsInsuranceManual(false);
+  }, [open]);
+
+  const insNum = Number(renewForm.newInsuranceSalary) || 0;
+  const insDeduction = Math.round(insNum * 0.105);
+
   return (
     <Modal
       open={open}
@@ -135,18 +145,71 @@ export default function ContractRenewModal({
           </div>
         </div>
 
-        <div>
-          <label style={labelStyle}>Mức Lương Mới Sau Khi Gia Hạn (VNĐ) *</label>
-          <input
-            type="text"
-            inputMode="numeric"
-            maxLength={12}
-            onKeyDown={blockNonNumericKeys(false, 12)}
-            style={{ ...inputStyle, fontWeight: 700, color: '#15803d' }}
-            required
-            value={renewForm.newBaseSalary}
-            onChange={(e) => setRenewForm((prev) => ({ ...prev, newBaseSalary: onlyDigits(e.target.value, 12) }))}
-          />
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div>
+            <label style={labelStyle}>Mức Lương Mới Sau Gia Hạn (VNĐ) *</label>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={12}
+              onKeyDown={blockNonNumericKeys(false, 12)}
+              style={{ ...inputStyle, fontWeight: 700, color: '#15803d' }}
+              required
+              value={renewForm.newBaseSalary}
+              onChange={(e) => {
+                const nextBase = onlyDigits(e.target.value, 12);
+                setRenewForm((prev) => ({
+                  ...prev,
+                  newBaseSalary: nextBase,
+                  newInsuranceSalary: !isInsuranceManual ? nextBase : prev.newInsuranceSalary,
+                }));
+              }}
+            />
+            <span style={{ fontSize: 11, color: '#15803d', fontWeight: 600 }}>
+              {(Number(renewForm.newBaseSalary) || 0) > 0 ? formatVND(Number(renewForm.newBaseSalary)) : 'Nhập mức lương mới'}
+            </span>
+          </div>
+
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <label style={{ ...labelStyle, marginBottom: 0 }}>Lương Đóng BHXH Mới (VNĐ)</label>
+              {isInsuranceManual && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsInsuranceManual(false);
+                    setRenewForm((prev) => ({ ...prev, newInsuranceSalary: prev.newBaseSalary }));
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    color: '#2563eb',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ↺ Theo lương cơ bản
+                </button>
+              )}
+            </div>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={12}
+              onKeyDown={blockNonNumericKeys(false, 12)}
+              style={inputStyle}
+              value={renewForm.newInsuranceSalary}
+              onChange={(e) => {
+                setIsInsuranceManual(true);
+                setRenewForm((prev) => ({ ...prev, newInsuranceSalary: onlyDigits(e.target.value, 12) }));
+              }}
+            />
+            <span style={{ fontSize: 11, color: insNum > 0 ? '#047857' : '#6b7280', fontWeight: insNum > 0 ? 600 : 400 }}>
+              {insNum > 0 ? `Trích 10.5% BH: ${formatVND(insDeduction)}/tháng` : 'Không trích BHXH (0 đ)'}
+            </span>
+          </div>
         </div>
 
         <div>

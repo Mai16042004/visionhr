@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Modal from '../../components/Modal/Modal';
 import Button from '../../components/Button/Button';
 import { Employee, Shift } from '../../types';
 import { ContractType, ContractStatus } from '../../services/contractApi';
 import { STANDARD_POSITIONS } from '../../constants/jobPositions';
 import { blockNonNumericKeys, onlyDigits } from '../../utils/inputGuards';
+import { formatVND } from '../../utils/formatters';
 
 export interface ContractFormData {
   contractCode: string;
@@ -70,6 +71,18 @@ export default function ContractFormModal({
   onEmployeeSelect,
   onTypeChange,
 }: ContractFormModalProps) {
+  const [isInsuranceManual, setIsInsuranceManual] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setIsInsuranceManual(false);
+    }
+  }, [open]);
+
+  const baseNum = Number(formData.baseSalary) || 0;
+  const insNum = Number(formData.insuranceSalary) || 0;
+  const insDeduction = Math.round(insNum * 0.105);
+
   return (
     <Modal
       open={open}
@@ -206,12 +219,44 @@ export default function ContractFormModal({
               style={{ ...inputStyle, fontWeight: 700, color: '#1d4ed8' }}
               required
               value={formData.baseSalary}
-              onChange={(e) => setFormData((prev) => ({ ...prev, baseSalary: onlyDigits(e.target.value, 12) }))}
+              onChange={(e) => {
+                const nextBase = onlyDigits(e.target.value, 12);
+                setFormData((prev) => ({
+                  ...prev,
+                  baseSalary: nextBase,
+                  insuranceSalary: !isInsuranceManual && prev.contractType !== 'thoi_vu' ? nextBase : prev.insuranceSalary,
+                }));
+              }}
             />
+            <span style={{ fontSize: 11, color: '#2563eb', fontWeight: 600 }}>
+              {baseNum > 0 ? `Hiển thị: ${formatVND(baseNum)}` : 'Nhập mức lương cơ bản thỏa thuận'}
+            </span>
           </div>
 
           <div>
-            <label style={labelStyle}>Lương Đóng BHXH (VNĐ)</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+              <label style={{ ...labelStyle, marginBottom: 0 }}>Lương Đóng BHXH (VNĐ)</label>
+              {isInsuranceManual && formData.contractType !== 'thoi_vu' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsInsuranceManual(false);
+                    setFormData((prev) => ({ ...prev, insuranceSalary: prev.baseSalary }));
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    fontSize: 11,
+                    fontWeight: 600,
+                    color: '#2563eb',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ↺ Theo lương cơ bản
+                </button>
+              )}
+            </div>
             <input
               type="text"
               inputMode="numeric"
@@ -219,9 +264,16 @@ export default function ContractFormModal({
               onKeyDown={blockNonNumericKeys(false, 12)}
               style={inputStyle}
               value={formData.insuranceSalary}
-              onChange={(e) => setFormData((prev) => ({ ...prev, insuranceSalary: onlyDigits(e.target.value, 12) }))}
+              onChange={(e) => {
+                setIsInsuranceManual(true);
+                setFormData((prev) => ({ ...prev, insuranceSalary: onlyDigits(e.target.value, 12) }));
+              }}
             />
-            <span style={{ fontSize: 11, color: '#6b7280' }}>Mức căn cứ trích 10.5% BH (VD: 5tr → trừ 525k/tháng)</span>
+            <span style={{ fontSize: 11, color: insNum > 0 ? '#047857' : '#6b7280', fontWeight: insNum > 0 ? 600 : 400 }}>
+              {formData.contractType === 'thoi_vu' || insNum === 0
+                ? 'Không tham gia BHXH (khấu trừ 0 đ/tháng)'
+                : `Trích 10.5% BH (8% BHXH + 1.5% BHYT + 1% BHTN): ${formatVND(insDeduction)}/tháng`}
+            </span>
           </div>
         </div>
 

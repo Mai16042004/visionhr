@@ -58,7 +58,7 @@ const emptyForm = {
   effectiveDate: new Date().toISOString().split('T')[0],
   expireDate: '',
   baseSalary: '15000000',
-  insuranceSalary: '5000000',
+  insuranceSalary: '15000000',
   standardWorkDays: '26',
   annualLeaveDays: '12',
   salaryPercentage: '100',
@@ -107,6 +107,7 @@ export default function Contracts() {
     newEffectiveDate: '',
     newExpireDate: '',
     newBaseSalary: '',
+    newInsuranceSalary: '',
     shiftId: '',
     note: '',
   });
@@ -189,7 +190,7 @@ export default function Contracts() {
     let newExpire = '';
     let newLeave = '12';
     let newSalaryPct = '100';
-    let newInsurance = formData.insuranceSalary === '0' ? '5000000' : formData.insuranceSalary;
+    let newInsurance = formData.insuranceSalary === '0' ? formData.baseSalary || '15000000' : formData.insuranceSalary;
 
     if (type === 'thu_viec') {
       const d = new Date(today);
@@ -307,6 +308,7 @@ export default function Contracts() {
         newEffectiveDate: nextEffective,
         newExpireDate: nextExpireDate.toISOString().split('T')[0],
         newBaseSalary: nextSalary,
+        newInsuranceSalary: nextSalary,
         shiftId: defShift,
         note: defaultNote,
       });
@@ -317,6 +319,7 @@ export default function Contracts() {
         newEffectiveDate: nextEffective,
         newExpireDate: nextExpireDate.toISOString().split('T')[0],
         newBaseSalary: nextSalary,
+        newInsuranceSalary: nextSalary,
         shiftId: defShift,
         note: defaultNote,
       });
@@ -335,6 +338,7 @@ export default function Contracts() {
         newEffectiveDate: renewForm.newEffectiveDate,
         newExpireDate: renewForm.newExpireDate,
         newBaseSalary: Number(renewForm.newBaseSalary),
+        newInsuranceSalary: renewForm.newInsuranceSalary !== '' ? Number(renewForm.newInsuranceSalary) : Number(renewForm.newBaseSalary),
         shiftId: renewForm.shiftId ? Number(renewForm.shiftId) : undefined,
         note: renewForm.note,
       });
@@ -798,8 +802,11 @@ export default function Contracts() {
                         <div style={{ fontWeight: 700, color: '#111827', fontSize: 14 }}>
                           {formatVND(c.baseSalary)}
                         </div>
-                        <div style={{ fontSize: 11, color: '#6b7280', marginTop: 2 }}>
-                          Hưởng: <strong style={{ color: '#2563eb' }}>{c.salaryPercentage}%</strong> | Đóng BH: {formatVND(c.insuranceSalary)}
+                        <div
+                          style={{ fontSize: 11, color: '#6b7280', marginTop: 2 }}
+                          title={`Mức lương làm căn cứ đóng bảo hiểm (khấu trừ thực tế 10.5% = ${formatVND(Math.round((c.insuranceSalary || 0) * 0.105))}/tháng)`}
+                        >
+                          Hưởng: <strong style={{ color: '#2563eb' }}>{c.salaryPercentage}%</strong> | Mức đóng BH: {formatVND(c.insuranceSalary)}
                         </div>
                       </td>
 
