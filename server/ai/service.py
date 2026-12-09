@@ -639,6 +639,9 @@ def _extract_probe_embeddings(img: Optional[np.ndarray], raw_emb: Optional[List[
         enh_emb = get_embedding(enhance_low_light(img), try_enhance=False)
         if enh_emb is not None:
             embs.append(enh_emb)
+        flipped_emb = get_embedding(cv2.flip(img, 1), try_enhance=True)
+        if flipped_emb is not None:
+            embs.append(flipped_emb)
     return embs
 
 @app.post("/match-face")
@@ -656,8 +659,8 @@ def match_face(payload: MatchPayload):
         is_one_to_many = (str(payload.mode or "").upper() == "1:N") or (len(candidates) > 1)
 
         if USE_INSIGHTFACE:
-            # 1:1 mặc định 0.40; 1:N mặc định 0.45 kèm kiểm tra chênh lệch Top-1/Top-2 >= 0.08 và đồng thuận 2 khung hình
-            default_threshold = 0.45 if is_one_to_many else 0.40
+            # 1:1 mặc định 0.35; 1:N mặc định 0.36 kèm kiểm tra chênh lệch Top-1/Top-2 >= 0.08 và đồng thuận 2 khung hình
+            default_threshold = 0.36 if is_one_to_many else 0.35
             match_threshold = float(payload.threshold) if payload.threshold is not None else default_threshold
             margin_required = float(payload.margin) if payload.margin is not None else (0.08 if is_one_to_many else 0.0)
 

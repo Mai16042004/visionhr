@@ -195,10 +195,10 @@ test('Integration (Neon DB): đồng bộ sequence 12 bảng, guard 1 quản lý
   );
 });
 
-test('FaceRecognition 1:N: giữ ngưỡng cân bằng 0.45 / margin 0.08 và rút gọn payload embedding', () => {
-  assert.equal(ONE_TO_MANY_THRESHOLD, 0.45);
+test('FaceRecognition 1:N: giữ ngưỡng 0.36 / margin 0.08 và rút gọn payload embedding', () => {
+  assert.equal(ONE_TO_MANY_THRESHOLD, 0.36);
   assert.equal(ONE_TO_MANY_MARGIN, 0.08);
-  assert.equal(ONE_TO_ONE_THRESHOLD, 0.40);
+  assert.equal(ONE_TO_ONE_THRESHOLD, 0.35);
 
   const emb = Array.from({ length: 512 }, (_, i) => (i === 0 ? 1 : 0));
   const lightweight = buildLightweightCandidates([

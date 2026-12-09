@@ -4,10 +4,10 @@ const { detectFace, matchFace } = require('./faceRecognitionService');
 const { checkLiveness } = require('./livenessService');
 const { formatVNTimeDisplay } = require('../utils/vnTime');
 
-// Ngưỡng 1:N cân bằng cho ArcFace buffalo_sc (kể cả ảnh thẻ/tải lên vs webcam tối), kết hợp margin >= 0.08 + đồng thuận 2 khung hình
-const ONE_TO_MANY_THRESHOLD = 0.45;
+// Ngưỡng 1:N tối ưu cho ArcFace buffalo_sc (bao gồm ảnh thẻ / ảnh tải lên đối chiếu webcam ban đêm), bảo vệ bằng margin >= 0.08 + 2 khung hình + Liveness PAD
+const ONE_TO_MANY_THRESHOLD = 0.36;
 const ONE_TO_MANY_MARGIN = 0.08;
-const ONE_TO_ONE_THRESHOLD = 0.40;
+const ONE_TO_ONE_THRESHOLD = 0.35;
 
 // Trích xuất chuỗi ảnh base64 từ dữ liệu khuôn mặt đã lưu của nhân viên
 function extractEmployeeFaceImage(faceData) {
