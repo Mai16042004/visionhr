@@ -822,9 +822,6 @@ export default function AttendanceTerminal() {
               </div>
               <div style={{ fontSize: 13, color: '#475569', marginTop: 2 }}>
                 Mã NV: <strong>{lastResult.employeeCode}</strong> · {lastResult.department}
-                {typeof lastResult.confidence === 'number' && lastResult.confidence > 0 && (
-                  <> · Độ khớp {lastResult.matchMode || '1:N'}: <strong>{(lastResult.confidence * 100).toFixed(1)}%</strong></>
-                )}
               </div>
               <div
                 style={{
