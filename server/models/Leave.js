@@ -16,6 +16,20 @@ const Leave = {
     return rows;
   },
 
+  async findById(id) {
+    const [rows] = await pool.query(
+      `SELECT l.ma_don AS id, l.ma_nhan_vien AS employeeId, e.ho_ten AS employeeName,
+              e.ma_phong_ban AS departmentId, l.loai_phep AS type,
+              l.tu_ngay AS fromDate, l.den_ngay AS toDate,
+              l.ly_do AS reason, l.trang_thai AS status, l.ly_do_tu_choi AS reject_reason
+       FROM don_nghi_phep l
+       JOIN nhan_vien e ON e.ma_nhan_vien = l.ma_nhan_vien
+       WHERE l.ma_don = ? LIMIT 1`,
+      [id]
+    );
+    return rows[0] || null;
+  },
+
   async findByEmployeeId(employeeId) {
     const [rows] = await pool.query(
       `SELECT l.ma_don AS id, l.ma_nhan_vien AS employeeId, e.ho_ten AS employeeName,
@@ -48,6 +62,10 @@ const Leave = {
       "UPDATE don_nghi_phep SET trang_thai = 'tu_choi', ly_do_tu_choi = ? WHERE ma_don = ?",
       [reason || null, id]
     );
+  },
+
+  async delete(id) {
+    await pool.query('DELETE FROM don_nghi_phep WHERE ma_don = ?', [id]);
   },
 
   async getAnnualLeaveSummary(employeeId, targetYear = getVNYear()) {

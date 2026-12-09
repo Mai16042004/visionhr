@@ -40,7 +40,8 @@ async function getDashboardOverview(req, res) {
         const [[workDaysRow]] = await pool.query(
           `SELECT COUNT(DISTINCT ${sqlDateCol('ngay')}) AS workDays
            FROM cham_cong
-           WHERE ma_nhan_vien = ? AND ${sqlMonthCol('ngay')} = ${sqlMonthCur} AND ${sqlYearCol('ngay')} = ${sqlYearCur}`,
+           WHERE ma_nhan_vien = ? AND ${sqlMonthCol('ngay')} = ${sqlMonthCur} AND ${sqlYearCol('ngay')} = ${sqlYearCur}
+             AND (trang_thai IS NULL OR trang_thai != 'vang_mat')`,
           [empId]
         );
 
@@ -150,7 +151,8 @@ async function getDashboardOverview(req, res) {
         `SELECT COUNT(DISTINCT a.ma_nhan_vien) AS workingToday
          FROM cham_cong a
          INNER JOIN nhan_vien e ON e.ma_nhan_vien = a.ma_nhan_vien
-         WHERE a.ngay = ${sqlCurDate} AND e.ma_phong_ban = ?`,
+         WHERE a.ngay = ${sqlCurDate} AND e.ma_phong_ban = ?
+           AND (a.trang_thai IS NULL OR a.trang_thai != 'vang_mat')`,
         [filterDeptId]
       );
       workingToday = workRow.workingToday;
@@ -177,7 +179,9 @@ async function getDashboardOverview(req, res) {
       const [[empRow]] = await pool.query("SELECT COUNT(*) AS totalEmployees FROM nhan_vien WHERE trang_thai = 'dang_lam_viec'");
       totalEmployees = empRow.totalEmployees;
 
-      const [[workRow]] = await pool.query(`SELECT COUNT(DISTINCT ma_nhan_vien) AS workingToday FROM cham_cong WHERE ngay = ${sqlCurDate}`);
+      const [[workRow]] = await pool.query(
+        `SELECT COUNT(DISTINCT ma_nhan_vien) AS workingToday FROM cham_cong WHERE ngay = ${sqlCurDate} AND (trang_thai IS NULL OR trang_thai != 'vang_mat')`
+      );
       workingToday = workRow.workingToday;
 
       const [[lateRow]] = await pool.query(`SELECT COUNT(*) AS lateToday FROM cham_cong WHERE ngay = ${sqlCurDate} AND trang_thai = 'di_muon'`);
@@ -273,7 +277,11 @@ async function getKpiOverview(req, res) {
       const empOt = overtimes.filter((o) => Number(o.ma_nhan_vien) === Number(emp.id));
       const empSched = schedules.filter((s) => Number(s.ma_nhan_vien) === Number(emp.id));
 
-      const workingDays = new Set(empAtt.map((a) => (a.ngay instanceof Date ? a.ngay.toISOString().slice(0, 10) : String(a.ngay).slice(0, 10)))).size;
+      const workingDays = new Set(
+        empAtt
+          .filter((a) => a.trang_thai !== 'vang_mat')
+          .map((a) => (a.ngay instanceof Date ? a.ngay.toISOString().slice(0, 10) : String(a.ngay).slice(0, 10)))
+      ).size;
       const scheduledDays = new Set(empSched.map((s) => (s.ngay_lam_viec instanceof Date ? s.ngay_lam_viec.toISOString().slice(0, 10) : String(s.ngay_lam_viec).slice(0, 10)))).size;
       const onTimeDays = empAtt.filter((a) => a.trang_thai === 'dung_gio').length;
       const lateDays = empAtt.filter((a) => a.trang_thai === 'di_muon').length;

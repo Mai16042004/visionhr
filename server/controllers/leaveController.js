@@ -186,7 +186,7 @@ async function approveLeaveRequest(req, res) {
   try {
     await assertManagerOwnsLeaveRequest(req, req.params.id);
     const [leaveRows] = await pool.query(
-      'SELECT ma_nhan_vien AS employeeId, loai_nghi AS type FROM don_nghi_phep WHERE ma_don = ? LIMIT 1',
+      'SELECT ma_nhan_vien AS employeeId, loai_phep AS type FROM don_nghi_phep WHERE ma_don = ? LIMIT 1',
       [req.params.id]
     );
     await Leave.approve(req.params.id);
@@ -209,7 +209,7 @@ async function rejectLeaveRequest(req, res) {
   try {
     await assertManagerOwnsLeaveRequest(req, req.params.id);
     const [leaveRows] = await pool.query(
-      'SELECT ma_nhan_vien AS employeeId, loai_nghi AS type FROM don_nghi_phep WHERE ma_don = ? LIMIT 1',
+      'SELECT ma_nhan_vien AS employeeId, loai_phep AS type FROM don_nghi_phep WHERE ma_don = ? LIMIT 1',
       [req.params.id]
     );
     const { reason } = req.body || {};
@@ -229,10 +229,72 @@ async function rejectLeaveRequest(req, res) {
   }
 }
 
+// Hủy đơn nghỉ phép khi đang chờ duyệt (Nhân viên tự hủy đơn mình; Admin/HR/Manager hủy đơn thuộc phạm vi)
+async function cancelLeaveRequest(req, res) {
+  try {
+    const leave = await Leave.findById(req.params.id);
+    if (!leave) {
+      return res.status(404).json({ message: 'Không tìm thấy đơn nghỉ phép.' });
+    }
+    if (leave.status !== 'cho_duyet') {
+      return res.status(400).json({
+        message: 'Chỉ có thể hủy đơn đang ở trạng thái Chờ duyệt. Đơn đã duyệt cần dùng chức năng Thu hồi của Quản lý/HR.',
+      });
+    }
+
+    if (req.user?.role === 'employee') {
+      const myEmpId = await resolveEmployeeIdForUser(req.user);
+      if (!myEmpId || Number(leave.employeeId) !== Number(myEmpId)) {
+        return res.status(403).json({ message: 'Bạn chỉ được phép hủy đơn nghỉ phép của chính mình.' });
+      }
+    } else {
+      await assertManagerOwnsLeaveRequest(req, req.params.id);
+    }
+
+    await Leave.delete(req.params.id);
+    res.json({ message: 'Đã hủy đơn nghỉ phép thành công.' });
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'Không thể hủy đơn nghỉ phép.', error: err.message });
+  }
+}
+
+// Thu hồi đơn nghỉ phép đã lỡ duyệt (chuyển sang từ chối để hoàn quỹ phép & không tính lương ngày đó)
+async function revokeLeaveRequest(req, res) {
+  try {
+    await assertManagerOwnsLeaveRequest(req, req.params.id);
+    const leave = await Leave.findById(req.params.id);
+    if (!leave) {
+      return res.status(404).json({ message: 'Không tìm thấy đơn nghỉ phép.' });
+    }
+    if (leave.status !== 'da_duyet') {
+      return res.status(400).json({ message: 'Chỉ có thể thu hồi đơn đang ở trạng thái Đã duyệt.' });
+    }
+
+    const rawReason = String(req.body?.reason || '').trim();
+    const revokeReason = rawReason ? `[Thu hồi] ${rawReason}` : '[Thu hồi] Lý do nghỉ không hợp lệ / điều chỉnh bởi Quản lý';
+    await Leave.reject(req.params.id, revokeReason);
+
+    if (leave.employeeId) {
+      notifyEmployee(Number(leave.employeeId), {
+        title: 'Đơn nghỉ phép đã bị thu hồi',
+        message: `Đơn "${leave.type || 'Nghỉ phép'}" của bạn đã bị ${req.user?.name || 'Quản lý / HR'} thu hồi (${revokeReason}).`,
+        type: 'leave',
+        link: '/leave',
+        excludeUserId: req.user?.id,
+      }).catch(() => {});
+    }
+    res.json({ message: 'Đã thu hồi đơn nghỉ phép và hoàn lại quỹ phép năm tương ứng.' });
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'Không thể thu hồi đơn nghỉ phép.', error: err.message });
+  }
+}
+
 module.exports = {
   getLeaveRequests,
   getMyLeaveQuota,
   createLeaveRequest,
   approveLeaveRequest,
   rejectLeaveRequest,
+  cancelLeaveRequest,
+  revokeLeaveRequest,
 };

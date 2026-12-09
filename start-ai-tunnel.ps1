@@ -1,7 +1,13 @@
 $ErrorActionPreference = 'Stop'
 
 $RootDir = $PSScriptRoot
-$RepoDir = Join-Path $RootDir 'visionhr'
+if (Test-Path (Join-Path $RootDir 'server\ai\service.py')) {
+    $RepoDir = $RootDir
+} elseif (Test-Path (Join-Path $RootDir 'visionhr\server\ai\service.py')) {
+    $RepoDir = Join-Path $RootDir 'visionhr'
+} else {
+    $RepoDir = $RootDir
+}
 $ServerDir = Join-Path $RepoDir 'server'
 $CloudflaredExe = Join-Path $RepoDir 'cloudflared.exe'
 $LogDir = Join-Path $RootDir 'logs'

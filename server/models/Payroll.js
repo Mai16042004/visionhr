@@ -57,7 +57,7 @@ const Payroll = {
       `
       SELECT ma_nhan_vien, COUNT(DISTINCT ${dateExpr}) as workDays
       FROM cham_cong
-      WHERE ${monthFilterNgay}
+      WHERE ${monthFilterNgay} AND (trang_thai IS NULL OR trang_thai != 'vang_mat')
       GROUP BY ma_nhan_vien
     `,
       [month]

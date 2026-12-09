@@ -37,3 +37,13 @@ export const rejectLeaveRequest = async (id: string | number, reason?: string): 
   const { data } = await axiosClient.patch(`/leave/${id}/reject`, { reason });
   return data;
 };
+
+export const cancelLeaveRequest = async (id: string | number): Promise<{ message: string }> => {
+  const { data } = await axiosClient.delete(`/leave/${id}`);
+  return data;
+};
+
+export const revokeLeaveRequest = async (id: string | number, reason?: string): Promise<{ message: string }> => {
+  const { data } = await axiosClient.patch(`/leave/${id}/revoke`, { reason });
+  return data;
+};

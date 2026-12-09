@@ -865,7 +865,16 @@ export default function ShiftScheduling() {
                         {cellShifts.length > 0 ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                             {cellShifts.map((shiftItem) => {
-                              const palette = getShiftPalette(shiftItem.shiftName, isSunday);
+                              const hasLeave = Boolean(shiftItem.leaveType);
+                              const palette = hasLeave
+                                ? {
+                                    bg: '#fdf4ff',
+                                    border: '#f0abfc',
+                                    titleColor: '#a21caf',
+                                    timeColor: '#86198f',
+                                    dotColor: '#d946ef',
+                                  }
+                                : getShiftPalette(shiftItem.shiftName, isSunday);
                               const shortTitle = cleanShiftTitle(shiftItem.shiftName);
                               const otHrs = calcShiftHours(shiftItem.startTime, shiftItem.endTime);
 
@@ -884,19 +893,35 @@ export default function ShiftScheduling() {
                                     gap: 2,
                                   }}
                                 >
-                                  {isSunday && (
+                                  {hasLeave ? (
                                     <div
                                       style={{
                                         fontSize: 9.5,
                                         fontWeight: 800,
-                                        color: '#c2410c',
-                                        display: 'inline-flex',
-                                        alignItems: 'center',
-                                        gap: 2,
+                                        color: '#a21caf',
+                                        background: '#fae8ff',
+                                        padding: '1px 5px',
+                                        borderRadius: 4,
+                                        alignSelf: 'flex-start',
                                       }}
                                     >
-                                      <Flame size={10} /> Tăng ca (+{otHrs}h OT)
+                                      🏖️ Nghỉ phép
                                     </div>
+                                  ) : (
+                                    isSunday && (
+                                      <div
+                                        style={{
+                                          fontSize: 9.5,
+                                          fontWeight: 800,
+                                          color: '#c2410c',
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 2,
+                                        }}
+                                      >
+                                        <Flame size={10} /> Tăng ca (+{otHrs}h OT)
+                                      </div>
+                                    )
                                   )}
                                   <div
                                     style={{

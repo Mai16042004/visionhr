@@ -14,10 +14,11 @@ import {
   ShieldCheck,
   History,
   Search,
+  Trash2,
 } from 'lucide-react';
 import Button from '../../components/Button/Button';
 import Modal from '../../components/Modal/Modal';
-import { getEmployees, getEmployeeById, getMyProfile, enrollFace } from '../../services/employeeApi';
+import { getEmployees, getEmployeeById, getMyProfile, enrollFace, deleteFaceEnrollment } from '../../services/employeeApi';
 import { useAuthStore } from '../../store/authStore';
 import { Employee } from '../../types';
 import { getCameraErrorMessage } from '../../utils/cameraUtils';
@@ -42,6 +43,7 @@ export default function FaceEnrollment() {
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [deletingFace, setDeletingFace] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [useFallbackConstraint, setUseFallbackConstraint] = useState(false);
   const [showFaceLogModal, setShowFaceLogModal] = useState(false);
@@ -185,6 +187,36 @@ export default function FaceEnrollment() {
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Xóa riêng dữ liệu khuôn mặt đã đăng ký (giữ nguyên tài khoản, hồ sơ và lịch sử chấm công)
+  const handleDeleteFace = async () => {
+    if (!selectedEmployee?.id) return;
+    const confirmed = window.confirm(
+      `Bạn có chắc muốn gỡ dữ liệu khuôn mặt của "${selectedEmployee.name} (${selectedEmployee.code})"?\n\nTài khoản đăng nhập, hồ sơ nhân viên, hợp đồng và lịch sử chấm công vẫn được giữ nguyên.`
+    );
+    if (!confirmed) return;
+
+    setDeletingFace(true);
+    try {
+      const res = await deleteFaceEnrollment(selectedEmployee.id);
+      setCapturedImage(null);
+      setStatusMsg({
+        text: res.message || `Đã gỡ dữ liệu khuôn mặt của nhân viên ${selectedEmployee.name}.`,
+        type: 'success',
+      });
+      await Promise.all([
+        getEmployeeById(selectedEmployee.id).then(setSelectedEmployee),
+        getEmployees().then(setEmployees),
+      ]);
+    } catch (err: any) {
+      setStatusMsg({
+        text: err?.response?.data?.message || 'Không thể gỡ dữ liệu khuôn mặt, vui lòng thử lại.',
+        type: 'error',
+      });
+    } finally {
+      setDeletingFace(false);
     }
   };
 
@@ -391,7 +423,7 @@ export default function FaceEnrollment() {
                     <Users size={24} />
                   </div>
                 )}
-                <div style={{ fontSize: 13 }}>
+                <div style={{ fontSize: 13, flex: 1 }}>
                   <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 15 }}>
                     {selectedEmployee.name}{' '}
                     <span style={{ fontSize: 12, fontWeight: 500, color: '#64748b' }}>({selectedEmployee.code})</span>
@@ -399,11 +431,22 @@ export default function FaceEnrollment() {
                   <div style={{ color: '#475569' }}>
                     {selectedEmployee.position || 'Chưa cập nhật'} · {selectedEmployee.department || 'Toàn công ty'}
                   </div>
-                  <div style={{ marginTop: 4 }}>
+                  <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     {existingFaceImage ? (
-                      <span style={{ color: '#16a34a', fontWeight: 600, fontSize: 12 }}>
-                        ✓ Đã có dữ liệu khuôn mặt (Có thể chụp lại để cập nhật)
-                      </span>
+                      <>
+                        <span style={{ color: '#16a34a', fontWeight: 600, fontSize: 12 }}>
+                          ✓ Đã có dữ liệu khuôn mặt (Có thể chụp lại để cập nhật)
+                        </span>
+                        <Button
+                          variant="danger"
+                          onClick={handleDeleteFace}
+                          disabled={deletingFace}
+                          style={{ padding: '4px 10px', fontSize: 12 }}
+                        >
+                          <Trash2 size={13} />
+                          <span>{deletingFace ? 'Đang gỡ...' : 'Gỡ khuôn mặt'}</span>
+                        </Button>
+                      </>
                     ) : (
                       <span style={{ color: '#d97706', fontWeight: 600, fontSize: 12 }}>
                         ⚠ Chưa đăng ký khuôn mặt

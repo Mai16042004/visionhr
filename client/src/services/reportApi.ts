@@ -18,7 +18,7 @@ export interface EmployeeKpiItem {
   punctualityScore: number;
   totalOtHours: number;
   overallKpi: number;
-  grade: 'A' | 'B' | 'C' | 'D';
+  grade: 'A' | 'B' | 'C' | 'D' | 'N/A';
   gradeLabel: string;
   gradeColor: string;
 }

@@ -211,7 +211,8 @@ async function askAgent({ question, user }) {
             pool.query(
               `SELECT COUNT(DISTINCT ${sqlDateCol('ngay')}) AS workDays
                FROM cham_cong
-               WHERE ma_nhan_vien = ? AND ${sqlMonthCol('ngay')} = ${sqlMonthCur} AND ${sqlYearCol('ngay')} = ${sqlYearCur}`,
+               WHERE ma_nhan_vien = ? AND ${sqlMonthCol('ngay')} = ${sqlMonthCur} AND ${sqlYearCol('ngay')} = ${sqlYearCur}
+                 AND (trang_thai IS NULL OR trang_thai != 'vang_mat')`,
               [empId]
             ),
             pool.query(
@@ -598,7 +599,8 @@ ${empSummary
         `SELECT COUNT(DISTINCT ${dateColExpr}) AS workDays,
                 SUM(CASE WHEN trang_thai = 'di_muon' THEN 1 ELSE 0 END) AS lateDays
          FROM cham_cong
-         WHERE ma_nhan_vien = ? AND ${monthYearCond}`,
+         WHERE ma_nhan_vien = ? AND ${monthYearCond}
+           AND (trang_thai IS NULL OR trang_thai != 'vang_mat')`,
         [empId]
       );
 

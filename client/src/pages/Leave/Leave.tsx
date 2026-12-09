@@ -16,6 +16,8 @@ import {
   createLeaveRequest,
   approveLeaveRequest,
   rejectLeaveRequest,
+  cancelLeaveRequest,
+  revokeLeaveRequest,
 } from '../../services/leaveApi';
 import Table, { Column } from '../../components/Table/Table';
 import Button from '../../components/Button/Button';
@@ -121,6 +123,34 @@ export default function Leave() {
     }
   };
 
+  const handleCancel = async (id: number) => {
+    if (!window.confirm('Bạn có chắc muốn hủy đơn xin nghỉ phép đang chờ duyệt này?')) return;
+    try {
+      await cancelLeaveRequest(id);
+      load();
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Hủy đơn thất bại.');
+    }
+  };
+
+  const handleRevoke = async (id: number) => {
+    const reason = window.prompt('Lý do thu hồi đơn đã duyệt (ví dụ: nghỉ không đúng lý do / duyệt nhầm):');
+    if (reason === null) return;
+    try {
+      const targetReq = requests.find((r) => r.id === id);
+      await revokeLeaveRequest(id, reason);
+      emitSystemNotification({
+        title: 'Đã THU HỒI đơn nghỉ phép',
+        message: `Đơn nghỉ của ${targetReq?.employeeName || 'nhân viên'} đã được thu hồi và hoàn lại quỹ phép.${reason ? ' Lý do: ' + reason : ''}`,
+        type: 'leave',
+        link: '/leave',
+      });
+      load();
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Thu hồi đơn thất bại.');
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (form.fromDate < todayStr) {
@@ -179,21 +209,38 @@ export default function Leave() {
     {
       key: 'type',
       label: 'Loại nghỉ',
-      render: (row) => (
-        <span
-          style={{
-            background: row.type.toLowerCase().includes('phép năm') ? '#eff6ff' : '#fef3c7',
-            color: row.type.toLowerCase().includes('phép năm') ? '#1e40af' : '#92400e',
-            border: `1px solid ${row.type.toLowerCase().includes('phép năm') ? '#bfdbfe' : '#fde68a'}`,
-            padding: '2px 8px',
-            borderRadius: 6,
-            fontSize: 12,
-            fontWeight: 600,
-          }}
-        >
-          {row.type}
-        </span>
-      ),
+      render: (row) => {
+        const lower = (row.type || '').toLowerCase();
+        const isPaid =
+          lower.includes('phép năm') ||
+          (!lower.includes('không lương') && !lower.includes('thai sản') && !lower.includes('chế độ') && !lower.includes('việc riêng') && !lower.includes('bệnh'));
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+            <span
+              style={{
+                background: isPaid ? '#eff6ff' : '#fef3c7',
+                color: isPaid ? '#1e40af' : '#92400e',
+                border: `1px solid ${isPaid ? '#bfdbfe' : '#fde68a'}`,
+                padding: '2px 8px',
+                borderRadius: 6,
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              {row.type}
+            </span>
+            <span
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                color: isPaid ? '#15803d' : '#b45309',
+              }}
+            >
+              {isPaid ? '✓ Nghỉ có lương' : '• Nghỉ không lương'}
+            </span>
+          </div>
+        );
+      },
     },
     { key: 'fromDate', label: 'Từ ngày' },
     { key: 'toDate', label: 'Đến ngày' },
@@ -223,6 +270,11 @@ export default function Leave() {
           ) : (
             row.reason || '--'
           )}
+          {row.status === 'tu_choi' && (row as any).reject_reason && (
+            <div style={{ marginTop: 4, fontSize: 11.5, color: '#b91c1c', fontWeight: 600 }}>
+              Lý do từ chối/thu hồi: {(row as any).reject_reason}
+            </div>
+          )}
         </div>
       ),
     },
@@ -231,37 +283,60 @@ export default function Leave() {
       label: 'Trạng thái',
       render: (row) => <StatusBadge status={row.status} />,
     },
-    ...(canApprove
-      ? [
-          {
-            key: 'actions',
-            label: 'Thao tác',
-            render: (row: LeaveRequest) =>
-              row.status === 'cho_duyet' ? (
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <Button
-                    variant="secondary"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleApprove(row.id);
-                    }}
-                  >
-                    ✓ Duyệt
-                  </Button>
-                  <Button
-                    variant="danger"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleReject(row.id);
-                    }}
-                  >
-                    ✗ Từ chối
-                  </Button>
-                </div>
-              ) : null,
-          },
-        ]
-      : []),
+    {
+      key: 'actions',
+      label: 'Thao tác',
+      render: (row: LeaveRequest) => (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {canApprove && row.status === 'cho_duyet' && (
+            <>
+              <Button
+                variant="secondary"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleApprove(row.id);
+                }}
+              >
+                ✓ Duyệt
+              </Button>
+              <Button
+                variant="danger"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleReject(row.id);
+                }}
+              >
+                ✗ Từ chối
+              </Button>
+            </>
+          )}
+          {row.status === 'cho_duyet' && (role === 'employee' || canApprove) && (
+            <Button
+              variant="secondary"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleCancel(row.id);
+              }}
+              style={{ fontSize: 12 }}
+            >
+              Hủy đơn
+            </Button>
+          )}
+          {canApprove && row.status === 'da_duyet' && (
+            <Button
+              variant="danger"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleRevoke(row.id);
+              }}
+              style={{ fontSize: 12 }}
+            >
+              ↩ Thu hồi
+            </Button>
+          )}
+        </div>
+      ),
+    },
   ];
 
   return (
