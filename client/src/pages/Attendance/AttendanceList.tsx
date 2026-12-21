@@ -293,14 +293,15 @@ export default function AttendanceList() {
         ? 'Ca Tối / Trực đêm (18:00 - 22:00)'
         : 'Ca Chiều (13:00 - 17:00)');
 
-    const initialType = record.inImage ? 'in' : record.outImage ? 'out' : 'in';
+    const validOutImage = record.checkOut ? record.outImage : null;
+    const initialType = record.inImage ? 'in' : validOutImage ? 'out' : 'in';
     setActivePhotoType(initialType);
 
     const photoUrl =
-      (initialType === 'in' ? record.inImage : record.outImage) ||
+      (initialType === 'in' ? record.inImage : validOutImage) ||
       record.snapshotImage ||
       record.inImage ||
-      record.outImage ||
+      validOutImage ||
       record.avatar ||
       '';
 
@@ -313,7 +314,7 @@ export default function AttendanceList() {
       shiftName: cleanShift,
       imageUrl: photoUrl,
       inImage: record.inImage,
-      outImage: record.outImage,
+      outImage: validOutImage,
       avatar: record.avatar,
       hasRealSnapshot: record.hasRealSnapshot,
       status: record.status,

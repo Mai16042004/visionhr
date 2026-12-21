@@ -42,20 +42,23 @@ export default function AttendancePhotoModal({
   if (!data) return null;
 
   const hasInImg = Boolean(data.inImage);
-  const hasOutImg = Boolean(data.outImage);
+  const hasCheckedOut = Boolean(data.checkOut && String(data.checkOut).trim());
+  const hasOutImg = Boolean(hasCheckedOut && data.outImage);
+  // Chỉ hiển thị tab Ảnh Ra Ca khi nhân viên ĐÃ quét giờ ra và có ảnh ra ca riêng
   const showTabs = hasInImg && hasOutImg;
+  const effectiveType: 'in' | 'out' = activeType === 'out' && hasOutImg ? 'out' : 'in';
 
-  // Xác định ảnh và giờ theo tab đang chọn
+  // Xác định ảnh và giờ theo tab đang chọn (tuyệt đối không lấy nhầm ảnh/giờ vào làm ảnh/giờ ra)
   const rawImg =
-    activeType === 'in'
+    effectiveType === 'in'
       ? (data.inImage || data.imageUrl || data.avatar)
-      : (data.outImage || data.imageUrl || data.avatar);
+      : data.outImage;
   const currentImg = resolveAssetUrl(rawImg);
 
   const currentTime =
-    activeType === 'in'
+    effectiveType === 'in'
       ? (data.checkIn || data.time || '--:--')
-      : (data.checkOut || data.time || '--:--');
+      : (data.checkOut || '--:--');
 
   const isRealSnapshot =
     Boolean(currentImg && (currentImg.includes('/uploads/attendance/') || currentImg.startsWith('data:image')));
@@ -262,7 +265,7 @@ export default function AttendancePhotoModal({
               <strong style={{ color: '#38bdf8' }}>{data.shiftName}</strong>
             </div>
             <div>
-              <span style={{ color: '#94a3b8' }}>Thời điểm {activeType === 'out' ? 'Ra' : 'Vào'}: </span>
+              <span style={{ color: '#94a3b8' }}>Thời điểm {effectiveType === 'out' ? 'Ra' : 'Vào'}: </span>
               <strong style={{ color: '#4ade80' }}>{currentTime}</strong> ({formatDisplayDate(data.date)})
             </div>
           </div>

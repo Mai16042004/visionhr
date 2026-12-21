@@ -39,10 +39,11 @@ function attachSnapshot(row, avatarByEmpId = null) {
     : parseAvatarFromFaceData(row.face_data);
 
   // Ưu tiên ảnh có sẵn (khi xem chi tiết findById), hoặc trả URL nhẹ /uploads/attendance/... để trình duyệt tự cache thay vì kéo Base64 nặng hàng loạt từ Neon
+  const hasCheckedOut = Boolean(row.checkOut || row.gio_ra);
   const lazyInUrl = row.has_anh_vao ? `/uploads/attendance/att_${row.id}_check_in_0.jpg` : null;
-  const lazyOutUrl = row.has_anh_ra ? `/uploads/attendance/att_${row.id}_check_out_0.jpg` : null;
+  const lazyOutUrl = hasCheckedOut && row.has_anh_ra ? `/uploads/attendance/att_${row.id}_check_out_0.jpg` : null;
   const inImg = row.anh_vao || snapshot?.inImage || lazyInUrl || fallbackImg;
-  const outImg = row.anh_ra || snapshot?.outImage || lazyOutUrl || inImg;
+  const outImg = hasCheckedOut ? (row.anh_ra || snapshot?.outImage || lazyOutUrl || null) : null;
   const snapshotImage = inImg || outImg || fallbackImg;
 
   const { face_data, has_anh_vao, has_anh_ra, ...cleanRow } = row;
@@ -52,7 +53,14 @@ function attachSnapshot(row, avatarByEmpId = null) {
     snapshotImage,
     inImage: inImg,
     outImage: outImg,
-    hasRealSnapshot: Boolean(row.anh_vao || row.anh_ra || row.has_anh_vao || row.has_anh_ra || snapshot?.inImage || snapshot?.outImage),
+    hasRealSnapshot: Boolean(
+      row.anh_vao ||
+        (hasCheckedOut && row.anh_ra) ||
+        row.has_anh_vao ||
+        (hasCheckedOut && row.has_anh_ra) ||
+        snapshot?.inImage ||
+        (hasCheckedOut && snapshot?.outImage)
+    ),
   };
 }
 
