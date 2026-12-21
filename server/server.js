@@ -23,6 +23,7 @@ const path = require('path');
 
 const pool = require('./config/db');
 const { serveAttendancePhotoFallback } = require('./services/attendanceSnapshotService');
+const { getAiServiceUrl } = require('./services/aiEndpointStore');
 const app = express();
 
 const allowedOrigins = (process.env.CORS_ORIGIN || process.env.APP_URL || '')
@@ -58,7 +59,7 @@ app.use('/api/contracts', contractRoutes);
 app.use('/api/policies', policyRoutes);
 app.use('/api/notifications', notificationRoutes);
 
-app.get('/api/health', (req, res) => res.json({ status: 'ok', dbMode: pool.dbMode }));
+app.get('/api/health', (req, res) => res.json({ status: 'ok', dbMode: pool.dbMode, aiServiceUrl: getAiServiceUrl() }));
 
 // Middleware xử lý lỗi tập trung
 app.use((err, req, res, next) => {

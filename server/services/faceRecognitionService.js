@@ -1,16 +1,5 @@
-const http = require('http');
-const https = require('https');
-const axios = require('axios');
 const crypto = require('crypto');
-require('dotenv').config();
-
-const AI_SERVICE_URL = (process.env.AI_SERVICE_URL || 'http://127.0.0.1:8001').trim().replace(/\/+$/, '');
-const aiClient = axios.create({
-  baseURL: AI_SERVICE_URL,
-  timeout: 15000,
-  httpAgent: new http.Agent({ keepAlive: true }),
-  httpsAgent: new https.Agent({ keepAlive: true }),
-});
+const { aiClient } = require('./aiEndpointStore');
 
 // Tính mã băm SHA256 của chuỗi ảnh base64 để kiểm tra trùng lặp nhanh
 function getImageHash(base64Str) {

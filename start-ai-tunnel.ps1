@@ -151,6 +151,42 @@ try {
         $copied = $false
     }
 
+    # Tu dong dong bo link Tunnel len Render (khong can mo Render dan tay hay rebuild)
+    $renderSynced = $false
+    $renderSyncMsg = ''
+    $renderBaseUrl = 'https://visionhr.onrender.com'
+    $tunnelSecret = ''
+    $envPath = Join-Path $ServerDir '.env'
+    if (Test-Path $envPath) {
+        foreach ($line in Get-Content $envPath) {
+            if ($line -match '^\s*AI_TUNNEL_SECRET\s*=\s*(.+)$') {
+                $tunnelSecret = $Matches[1].Trim().Trim('"').Trim("'")
+            } elseif (-not $tunnelSecret -and $line -match '^\s*JWT_SECRET\s*=\s*(.+)$') {
+                $tunnelSecret = $Matches[1].Trim().Trim('"').Trim("'")
+            } elseif ($line -match '^\s*RENDER_API_URL\s*=\s*(.+)$') {
+                $renderBaseUrl = $Matches[1].Trim().Trim('"').Trim("'").TrimEnd('/')
+            }
+        }
+    }
+
+    if ($tunnelSecret) {
+        Write-Host "[3/3] Dang tu dong day link Tunnel len Render ($renderBaseUrl)..." -ForegroundColor Yellow
+        try {
+            $syncBody = @{ url = $tunnelUrl } | ConvertTo-Json -Compress
+            $syncRes = Invoke-RestMethod -Method Post `
+                -Uri "$renderBaseUrl/api/settings/ai-tunnel" `
+                -Headers @{ 'x-tunnel-secret' = $tunnelSecret } `
+                -ContentType 'application/json' `
+                -Body $syncBody `
+                -TimeoutSec 60
+            if ($syncRes -and $syncRes.success) {
+                $renderSynced = $true
+            }
+        } catch {
+            $renderSyncMsg = $_.Exception.Message
+        }
+    }
+
     Clear-Host
     Write-Host "================================================================" -ForegroundColor Green
     Write-Host "  VISIONHR - AI & TUNNEL DANG CHAY (SAN SANG DEMO)" -ForegroundColor Green
@@ -159,11 +195,19 @@ try {
     Write-Host "  Trang thai AI : SAN SANG (http://127.0.0.1:8001)" -ForegroundColor White
     Write-Host "  Link Tunnel   : $tunnelUrl" -ForegroundColor Yellow
     Write-Host ""
-    if ($copied) {
-        Write-Host "  [DA TU DONG COPY] Link da nam san trong Clipboard!" -ForegroundColor Cyan
-        Write-Host "  -> Vao Render -> Environment -> AI_SERVICE_URL -> bam Ctrl + V" -ForegroundColor Gray
+    if ($renderSynced) {
+        Write-Host "  [DA TU DONG DONG BO LEN RENDER]" -ForegroundColor Cyan
+        Write-Host "  -> Khong can vao Render dan link hay rebuild! Mo web la quet mat ngay." -ForegroundColor Gray
     } else {
-        Write-Host "  -> Copy link mau vang o tren dan vao AI_SERVICE_URL tren Render." -ForegroundColor Gray
+        if ($renderSyncMsg) {
+            Write-Host "  [CHUA DONG BO TU DONG DUOC]: $renderSyncMsg" -ForegroundColor Yellow
+        }
+        if ($copied) {
+            Write-Host "  [DA TU DONG COPY] Link da nam san trong Clipboard!" -ForegroundColor Cyan
+            Write-Host "  -> Vao Render -> Environment -> AI_SERVICE_URL -> bam Ctrl + V" -ForegroundColor Gray
+        } else {
+            Write-Host "  -> Copy link mau vang o tren dan vao AI_SERVICE_URL tren Render." -ForegroundColor Gray
+        }
     }
     Write-Host ""
     Write-Host "  File luu link : $UrlFile" -ForegroundColor Gray

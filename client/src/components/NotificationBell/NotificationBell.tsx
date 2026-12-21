@@ -58,12 +58,15 @@ export default function NotificationBell() {
     hasHydratedDbRef.current = false;
   }, [user?.id]);
 
-  // Đồng bộ thông báo thật từ Database mỗi 15 giây (hỗ trợ thông báo hai chiều giữa HR/Quản lý và Nhân viên)
+  // Đồng bộ thông báo thật từ Database mỗi 60 giây CHỈ KHI TAB ĐANG MỞ (tiết kiệm tối đa quota Neon PostgreSQL)
   useEffect(() => {
     if (!user?.id) return;
     let cancelled = false;
 
     const syncFromServer = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
       try {
         const rows = await getServerNotifications(40);
         if (cancelled || !Array.isArray(rows)) return;
@@ -102,13 +105,21 @@ export default function NotificationBell() {
       }
     };
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncFromServer();
+      }
+    };
+
     syncFromServer();
-    const interval = setInterval(syncFromServer, 15000);
+    const interval = setInterval(syncFromServer, 60000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       cancelled = true;
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [user?.id]);
+  }, [user?.id, isOpen]);
 
   // Tự động chuẩn hóa dữ liệu cũ trong localStorage nếu thiếu createdAt
   const sanitizeNotifications = (list: any[]): AppNotification[] => {
@@ -178,6 +189,7 @@ export default function NotificationBell() {
   }, [user?.id, user?.role]);
 
   // Tự động đồng bộ các lượt nhân viên đăng nhập hệ thống từ Nhật ký (Audit Trail) cho Admin & HR
+  // Chỉ tải khi đăng nhập hoặc khi bấm mở chuông (không gọi lặp 30s/lần để tiết kiệm quota Neon)
   useEffect(() => {
     if (user?.role === 'admin' || user?.role === 'hr') {
       getAuditLogs()
@@ -214,7 +226,7 @@ export default function NotificationBell() {
         })
         .catch(() => {});
     }
-  }, [user?.id, user?.role, tick]);
+  }, [user?.id, user?.role, isOpen]);
 
   // Click outside to close dropdown
   useEffect(() => {

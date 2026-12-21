@@ -2,12 +2,12 @@ const { spawn } = require('child_process');
 const path = require('path');
 const http = require('http');
 const https = require('https');
+const { getAiServiceUrl } = require('./aiEndpointStore');
 
 let aiProcess = null;
 
 function getAiHealthUrl() {
-  const base = (process.env.AI_SERVICE_URL || 'http://127.0.0.1:8001').trim().replace(/\/+$/, '');
-  return `${base}/health`;
+  return `${getAiServiceUrl()}/health`;
 }
 
 function isRemoteAiUrl(urlStr) {
