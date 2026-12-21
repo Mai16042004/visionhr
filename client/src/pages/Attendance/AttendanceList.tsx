@@ -1097,21 +1097,24 @@ export default function AttendanceList() {
         })()
       )}
 
-      {/* MODAL 1: KHUNG ẢNH CHẤM CÔNG CỦA NHÂN VIÊN LẦN ĐÓ */}
+      {/* MODAL 1: CHI TIẾT BẢN GHI CHẤM CÔNG */}
+      <AttendanceDetailModal
+        open={detailModalOpen}
+        onClose={() => setDetailModalOpen(false)}
+        record={selectedRecord}
+        onOpenPhoto={(rec) => {
+          setDetailModalOpen(false);
+          handleOpenPhoto(rec);
+        }}
+      />
+
+      {/* MODAL 2: KHUNG ẢNH CHẤM CÔNG CỦA NHÂN VIÊN LẦN ĐÓ (nằm trên cùng, ẩn khung chi tiết trước đó) */}
       <AttendancePhotoModal
         open={photoModalOpen}
         onClose={() => setPhotoModalOpen(false)}
         data={photoModalData}
         activeType={activePhotoType}
         setActiveType={setActivePhotoType}
-      />
-
-      {/* MODAL 2: CHI TIẾT BẢN GHI CHẤM CÔNG */}
-      <AttendanceDetailModal
-        open={detailModalOpen}
-        onClose={() => setDetailModalOpen(false)}
-        record={selectedRecord}
-        onOpenPhoto={handleOpenPhoto}
       />
 
       {/* MODAL 3: CHẤM CÔNG BÙ / ĐIỀU CHỈNH THỦ CÔNG */}

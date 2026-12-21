@@ -9,6 +9,8 @@ interface ContractDetailModalProps {
   open: boolean;
   onClose: () => void;
   contract: Contract | null;
+  historyContracts?: Contract[];
+  onSelectContract?: (c: Contract) => void;
   typeMap: Record<ContractType, { label: string; bg: string; color: string; border: string }>;
 }
 
@@ -16,6 +18,8 @@ export default function ContractDetailModal({
   open,
   onClose,
   contract,
+  historyContracts = [],
+  onSelectContract,
   typeMap,
 }: ContractDetailModalProps) {
   return (
@@ -27,8 +31,8 @@ export default function ContractDetailModal({
       footer={
         <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', alignItems: 'center' }}>
           <div style={{ fontSize: 12, color: '#64748b' }}>
-            Trạng thái: <strong style={{ color: contract?.status === 'da_cham_dut' ? '#dc2626' : '#15803d' }}>
-              {contract?.status === 'da_cham_dut' ? 'ĐÃ CHẤM DỨT' : contract?.status === 'sap_het_han' ? 'SẮP HẾT HẠN' : 'ĐANG HIỆU LỰC'}
+            Trạng thái: <strong style={{ color: contract?.status === 'da_cham_dut' ? '#dc2626' : contract?.status === 'het_han' ? '#64748b' : '#15803d' }}>
+              {contract?.status === 'da_cham_dut' ? 'ĐÃ CHẤM DỨT' : contract?.status === 'het_han' ? 'ĐÃ HẾT HẠN / ĐÃ GIA HẠN' : contract?.status === 'sap_het_han' ? 'SẮP HẾT HẠN' : 'ĐANG HIỆU LỰC'}
             </strong>
           </div>
           <div style={{ display: 'flex', gap: 10 }}>
@@ -41,6 +45,61 @@ export default function ContractDetailModal({
         </div>
       }
     >
+      {historyContracts.length > 1 && contract && (
+        <div
+          style={{
+            marginBottom: 14,
+            padding: '10px 14px',
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            borderRadius: 10,
+          }}
+        >
+          <div style={{ fontSize: 12, fontWeight: 700, color: '#334155', marginBottom: 8 }}>
+            Lịch sử hợp đồng của {contract.employeeName} ({historyContracts.length} hợp đồng — bấm để chuyển xem):
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {historyContracts.map((item, i) => {
+              const isSelected = Number(item.id) === Number(contract.id);
+              const isCurrent = i === 0;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectContract && onSelectContract(item)}
+                  style={{
+                    padding: '6px 11px',
+                    borderRadius: 8,
+                    border: isSelected ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                    background: isSelected ? '#eff6ff' : '#ffffff',
+                    color: isSelected ? '#1d4ed8' : '#334155',
+                    fontSize: 12,
+                    fontWeight: isSelected ? 700 : 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <span style={{ fontFamily: 'monospace' }}>{item.contractCode}</span>
+                  <span
+                    style={{
+                      fontSize: 10.5,
+                      padding: '1px 6px',
+                      borderRadius: 999,
+                      background: isCurrent ? '#dcfce7' : '#f1f5f9',
+                      color: isCurrent ? '#166534' : '#64748b',
+                    }}
+                  >
+                    {isCurrent ? 'Hiện tại' : 'HĐ cũ'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {contract && (
         <div
           id="printable-contract"

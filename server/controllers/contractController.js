@@ -392,6 +392,12 @@ async function renewContract(req, res) {
     if (!oldContract) {
       return res.status(404).json({ message: 'Không tìm thấy hợp đồng gốc để gia hạn.' });
     }
+    if (oldContract.status === 'da_cham_dut') {
+      return res.status(400).json({ message: 'Hợp đồng này đã chấm dứt, không thể gia hạn.' });
+    }
+    if (oldContract.status === 'het_han' && String(oldContract.note || '').includes('Đã gia hạn sang HĐ')) {
+      return res.status(400).json({ message: `Hợp đồng ${oldContract.contractCode} đã được gia hạn/chuyển sang hợp đồng mới trước đó rồi.` });
+    }
 
     const {
       newContractCode,

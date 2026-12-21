@@ -385,6 +385,40 @@ export default function Contracts() {
     marginBottom: 4,
   };
 
+  // Gộp hiển thị mỗi nhân viên 1 dòng (ưu tiên hợp đồng đang hiệu lực / mới nhất), đồng thời gom lịch sử HĐ cũ để xem lại
+  const { displayContracts, historyByEmployee } = React.useMemo(() => {
+    const byEmp = new Map<number, Contract[]>();
+    for (const c of contracts) {
+      const empId = Number(c.employeeId);
+      if (!byEmp.has(empId)) byEmp.set(empId, []);
+      byEmp.get(empId)!.push(c);
+    }
+
+    const rankStatus = (c: Contract) => {
+      if (c.status === 'hieu_luc') return 3;
+      if (c.status === 'sap_het_han') return 2;
+      if (c.status === 'het_han') return 1;
+      return 0; // da_cham_dut
+    };
+
+    const grouped: Contract[] = [];
+    const historyMap = new Map<number, Contract[]>();
+
+    for (const [empId, list] of byEmp.entries()) {
+      const sorted = [...list].sort((a, b) => {
+        const diffRank = rankStatus(b) - rankStatus(a);
+        if (diffRank !== 0) return diffRank;
+        return Number(b.id) - Number(a.id);
+      });
+      grouped.push(sorted[0]);
+      historyMap.set(empId, sorted);
+    }
+
+    // Giữ thứ tự mới nhất lên trên theo id
+    grouped.sort((a, b) => Number(b.id) - Number(a.id));
+    return { displayContracts: grouped, historyByEmployee: historyMap };
+  }, [contracts]);
+
   return (
     <div style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* 1. HEADER CARD */}
@@ -676,14 +710,16 @@ export default function Contracts() {
               </tr>
             </thead>
             <tbody>
-              {contracts.length === 0 ? (
+              {displayContracts.length === 0 ? (
                 <tr>
                   <td colSpan={9} style={{ padding: 48, textAlign: 'center', color: '#9ca3af' }}>
                     Chưa có hợp đồng nào phù hợp.
                   </td>
                 </tr>
               ) : (
-                contracts.map((c, idx) => {
+                displayContracts.map((c, idx) => {
+                  const empHistory = historyByEmployee.get(Number(c.employeeId)) || [c];
+                  const oldCount = Math.max(0, empHistory.length - 1);
                   const typeMeta = CONTRACT_TYPE_MAP[c.contractType] || {
                     label: c.contractType,
                     bg: '#f3f4f6',
@@ -696,10 +732,46 @@ export default function Contracts() {
                     color: '#374151',
                   };
                   const isTerminated = c.status === 'da_cham_dut';
-                  const isExpired = !isTerminated && (c.status === 'het_han' || (c.daysRemaining !== null && c.daysRemaining !== undefined && c.daysRemaining < 0));
-                  const isExpiring = !isTerminated && !isExpired && c.daysRemaining !== null && c.daysRemaining !== undefined && c.daysRemaining >= 0 && c.daysRemaining <= 30;
+                  const isAlreadyRenewed = c.status === 'het_han' && String(c.note || '').includes('Đã gia hạn sang HĐ');
+                  const isOverdue = !isTerminated && c.daysRemaining !== null && c.daysRemaining !== undefined && Number(c.daysRemaining) < 0;
+                  const isExpired = !isTerminated && (c.status === 'het_han' || isOverdue);
+                  const isExpiring = !isTerminated && !isExpired && c.daysRemaining !== null && c.daysRemaining !== undefined && Number(c.daysRemaining) >= 0 && Number(c.daysRemaining) <= 30;
 
-                  return (
+                  // Gộp hiển thị mỗi nhân viên 1 dòng (ưu tiên hợp đồng đang hiệu lực / mới nhất), đồng thời gom lịch sử HĐ cũ để xem lại
+  const { displayContracts, historyByEmployee } = React.useMemo(() => {
+    const byEmp = new Map<number, Contract[]>();
+    for (const c of contracts) {
+      const empId = Number(c.employeeId);
+      if (!byEmp.has(empId)) byEmp.set(empId, []);
+      byEmp.get(empId)!.push(c);
+    }
+
+    const rankStatus = (c: Contract) => {
+      if (c.status === 'hieu_luc') return 3;
+      if (c.status === 'sap_het_han') return 2;
+      if (c.status === 'het_han') return 1;
+      return 0; // da_cham_dut
+    };
+
+    const grouped: Contract[] = [];
+    const historyMap = new Map<number, Contract[]>();
+
+    for (const [empId, list] of byEmp.entries()) {
+      const sorted = [...list].sort((a, b) => {
+        const diffRank = rankStatus(b) - rankStatus(a);
+        if (diffRank !== 0) return diffRank;
+        return Number(b.id) - Number(a.id);
+      });
+      grouped.push(sorted[0]);
+      historyMap.set(empId, sorted);
+    }
+
+    // Giữ thứ tự mới nhất lên trên theo id
+    grouped.sort((a, b) => Number(b.id) - Number(a.id));
+    return { displayContracts: grouped, historyByEmployee: historyMap };
+  }, [contracts]);
+
+  return (
                     <tr
                       key={c.id}
                       onClick={() => {
@@ -722,6 +794,26 @@ export default function Contracts() {
                           {c.contractCode}
                         </span>
                         <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>Ký: {formatDisplayDate(c.signDate)}</div>
+                        {oldCount > 0 && (
+                          <div
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              marginTop: 4,
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              color: '#4338ca',
+                              background: '#eef2ff',
+                              border: '1px solid #c7d2fe',
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                            }}
+                            title="Bấm vào dòng để xem toàn bộ lịch sử hợp đồng cũ của nhân viên này"
+                          >
+                            Lịch sử: {oldCount} HĐ cũ
+                          </div>
+                        )}
                       </td>
 
                       {/* Nhân viên */}
@@ -777,7 +869,7 @@ export default function Contracts() {
                             <Clock size={11} /> Còn {c.daysRemaining} ngày
                           </div>
                         )}
-                        {isExpired && c.daysRemaining !== null && c.daysRemaining !== undefined && (
+                        {isOverdue && (
                           <div
                             style={{
                               display: 'inline-flex',
@@ -792,7 +884,25 @@ export default function Contracts() {
                               marginTop: 4,
                             }}
                           >
-                            <AlertTriangle size={11} /> Quá hạn {Math.abs(c.daysRemaining)} ngày
+                            <AlertTriangle size={11} /> Quá hạn {Math.abs(Number(c.daysRemaining))} ngày
+                          </div>
+                        )}
+                        {!isOverdue && isAlreadyRenewed && (
+                          <div
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              fontSize: 11,
+                              fontWeight: 700,
+                              color: '#475569',
+                              background: '#f1f5f9',
+                              padding: '2px 6px',
+                              borderRadius: 4,
+                              marginTop: 4,
+                            }}
+                          >
+                            Đã chuyển HĐ mới
                           </div>
                         )}
                       </td>
@@ -856,8 +966,8 @@ export default function Contracts() {
                       {/* Thao tác */}
                       <td style={{ padding: '14px 16px', textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                         <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
-                          {/* Nút Xét lên chính thức cho HĐ Thử việc */}
-                          {isHRorAdmin && c.contractType === 'thu_viec' && c.status !== 'da_cham_dut' && (
+                          {/* Nút Xét lên chính thức cho HĐ Thử việc (ẩn nếu đã gia hạn/lên chính thức) */}
+                          {isHRorAdmin && c.contractType === 'thu_viec' && !isTerminated && !isAlreadyRenewed && (
                             <button
                               title="Xét duyệt lên nhân viên chính thức (Ký HĐ 1 năm)"
                               onClick={(e) => {
@@ -902,7 +1012,7 @@ export default function Contracts() {
                             <Eye size={15} />
                           </button>
 
-                          {isHRorAdmin && c.status !== 'da_cham_dut' && (
+                          {isHRorAdmin && !isTerminated && !isAlreadyRenewed && (
                             <button
                               title={c.contractType === 'thu_viec' ? 'Chuyển HĐ mới' : 'Gia hạn hợp đồng (Thành tích tốt)'}
                               onClick={(e) => {
@@ -979,11 +1089,13 @@ export default function Contracts() {
         saving={saving}
       />
 
-      {/* 7. MODAL XEM CHI TIẾT & IN VĂN BẢN HỢP ĐỒNG */}
+      {/* 7. MODAL XEM CHI TIẾT & IN VĂN BẢN HỢP ĐỒNG (KÈM CHUYỂN XEM LỊCH SỬ HĐ CŨ) */}
       <ContractDetailModal
         open={detailModalOpen}
         onClose={() => setDetailModalOpen(false)}
         contract={selectedContract}
+        historyContracts={selectedContract ? (historyByEmployee.get(Number(selectedContract.employeeId)) || [selectedContract]) : []}
+        onSelectContract={(c) => setSelectedContract(c)}
         typeMap={CONTRACT_TYPE_MAP}
       />
     </div>

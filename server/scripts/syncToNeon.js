@@ -88,25 +88,33 @@ async function sync() {
 
     const columns = Object.keys(rows[0]);
     const colList = columns.map((c) => `"${c}"`).join(', ');
-    const placeholders = columns.map((_, idx) => `$${idx + 1}`).join(', ');
-    const insertSql = `INSERT INTO "${table}" (${colList}) VALUES (${placeholders})`;
+    const BATCH_SIZE = table === 'nhan_vien' || table === 'cham_cong' ? 10 : 250;
 
-    // Chèn theo lô (batch) hoặc từng dòng an toàn
-    for (const row of rows) {
-      const values = columns.map((col) => {
-        let val = row[col];
-        if (table === 'phong_ban' && col === 'ma_truong_phong' && val !== null) {
-          deptManagersToUpdate.push({ ma_phong_ban: row.ma_phong_ban, ma_truong_phong: val });
-          return null;
+    for (let start = 0; start < rows.length; start += BATCH_SIZE) {
+      const batch = rows.slice(start, start + BATCH_SIZE);
+      const values = [];
+      const rowPlaceholders = [];
+      let pIdx = 1;
+
+      for (const row of batch) {
+        const ph = [];
+        for (const col of columns) {
+          let val = row[col];
+          if (table === 'phong_ban' && col === 'ma_truong_phong' && val !== null) {
+            deptManagersToUpdate.push({ ma_phong_ban: row.ma_phong_ban, ma_truong_phong: val });
+            val = null;
+          } else if (col === 'du_lieu_khuon_mat' && val !== null) {
+            val = typeof val === 'string' ? val : JSON.stringify(val);
+          } else if (val !== null && typeof val === 'object' && !(val instanceof Date)) {
+            val = JSON.stringify(val);
+          }
+          values.push(val);
+          ph.push(`$${pIdx++}`);
         }
-        if (col === 'du_lieu_khuon_mat' && val !== null) {
-          return typeof val === 'string' ? val : JSON.stringify(val);
-        }
-        if (val !== null && typeof val === 'object' && !(val instanceof Date)) {
-          return JSON.stringify(val);
-        }
-        return val;
-      });
+        rowPlaceholders.push(`(${ph.join(', ')})`);
+      }
+
+      const insertSql = `INSERT INTO "${table}" (${colList}) VALUES ${rowPlaceholders.join(', ')}`;
       await pgClient.query(insertSql, values);
     }
 
