@@ -272,6 +272,7 @@ async function createEmployee(req, res) {
       });
     }
 
+    Employee.invalidateCache();
     const result = await Employee.findById(employee.id);
     if (employee.emailDelivery) {
       result.emailDelivery = employee.emailDelivery;
@@ -429,6 +430,7 @@ async function updateEmployee(req, res) {
       accountRole: effectiveRole,
     });
 
+    Employee.invalidateCache();
     const updated = await Employee.findById(targetId);
 
     // Gửi thông báo realtime (lưu DB) tới nhân viên khi Quản trị / HR / Quản lý cập nhật hồ sơ

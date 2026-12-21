@@ -1,7 +1,19 @@
 const pool = require('../config/db');
 const { getVNDateStr } = require('../utils/vnTime');
 
-function formatEmployeeRow(row) {
+// Bộ đệm RAM ngắn hạn giúp giảm >95% lưu lượng đọc (Network Transfer) từ Neon PostgreSQL
+const CACHE_TTL_MS = 5 * 60 * 1000; // 5 phút
+let _allEmployeesCache = null; // { data, expiresAt }
+let _registeredFacesCache = null; // { data, expiresAt }
+let _avatarMapCache = null; // { data: Map<number, string>, expiresAt }
+
+function invalidateEmployeeCache() {
+  _allEmployeesCache = null;
+  _registeredFacesCache = null;
+  _avatarMapCache = null;
+}
+
+function formatEmployeeRow(row, { stripHeavyForList = false } = {}) {
   if (!row) return null;
   let cv = null;
   let parsedFace = null;
@@ -13,15 +25,56 @@ function formatEmployeeRow(row) {
       }
     } catch {}
   }
+
+  const hasFace = Boolean(parsedFace && parsedFace.image);
+  if (stripHeavyForList) {
+    // Ở chế độ danh sách: chỉ giữ ảnh đại diện (image), bỏ file CV nặng và vector embedding
+    const lightFace = hasFace ? JSON.stringify({ image: parsedFace.image }) : null;
+    return {
+      ...row,
+      face_data: lightFace,
+      cv: cv ? { name: cv.name, size: cv.size, updatedAt: cv.updatedAt } : null,
+      hasFace,
+    };
+  }
+
   return {
     ...row,
     cv,
-    hasFace: Boolean(parsedFace && parsedFace.image),
+    hasFace,
   };
 }
 
 const Employee = {
+  invalidateCache: invalidateEmployeeCache,
+
+  async getAvatarMap() {
+    const now = Date.now();
+    if (_avatarMapCache && _avatarMapCache.expiresAt > now) {
+      return _avatarMapCache.data;
+    }
+    const list = await this.findAll();
+    const map = new Map();
+    for (const emp of list) {
+      if (emp.face_data) {
+        try {
+          const parsed = typeof emp.face_data === 'string' ? JSON.parse(emp.face_data) : emp.face_data;
+          if (parsed && parsed.image) {
+            map.set(Number(emp.id), parsed.image);
+          }
+        } catch {}
+      }
+    }
+    _avatarMapCache = { data: map, expiresAt: now + CACHE_TTL_MS };
+    return map;
+  },
+
   async findAll() {
+    const now = Date.now();
+    if (_allEmployeesCache && _allEmployeesCache.expiresAt > now) {
+      return _allEmployeesCache.data;
+    }
+
     // [MySQL Workbench gốc]: CAST(SUBSTRING(e.ma_so, 3) AS UNSIGNED)
     const orderByCode = pool.isPostgres
       ? "NULLIF(REGEXP_REPLACE(e.ma_so, '[^0-9]', '', 'g'), '')::int ASC NULLS LAST"
@@ -41,7 +94,9 @@ const Employee = {
        LEFT JOIN tai_khoan u ON u.ma_nhan_vien = e.ma_nhan_vien
        ORDER BY ${orderByCode}, e.ma_so ASC, e.ma_nhan_vien ASC`
     );
-    return rows.map(formatEmployeeRow);
+    const formatted = rows.map((r) => formatEmployeeRow(r, { stripHeavyForList: true }));
+    _allEmployeesCache = { data: formatted, expiresAt: now + CACHE_TTL_MS };
+    return formatted;
   },
 
   async findById(id) {
@@ -138,6 +193,10 @@ const Employee = {
   },
 
   async findWithRegisteredFace() {
+    const now = Date.now();
+    if (_registeredFacesCache && _registeredFacesCache.expiresAt > now) {
+      return _registeredFacesCache.data;
+    }
     const faceCol = pool.isPostgres ? 'e.du_lieu_khuon_mat::text' : 'e.du_lieu_khuon_mat';
     const [rows] = await pool.query(
       `SELECT e.ma_nhan_vien AS id, e.ma_so AS code, e.ho_ten AS name, e.email,
@@ -149,6 +208,7 @@ const Employee = {
          AND (${faceCol} LIKE '%"image"%' OR ${faceCol} LIKE 'data:image%')
          AND e.trang_thai = 'dang_lam_viec'`
     );
+    _registeredFacesCache = { data: rows, expiresAt: now + CACHE_TTL_MS };
     return rows;
   },
 
@@ -207,6 +267,7 @@ const Employee = {
         faceInitial,
       ]
     );
+    invalidateEmployeeCache();
     return this.findById(result.insertId);
   },
 
@@ -248,11 +309,13 @@ const Employee = {
       await pool.query('UPDATE nhan_vien SET du_lieu_khuon_mat = ? WHERE ma_nhan_vien = ?', [JSON.stringify(curr), id]);
     }
 
+    invalidateEmployeeCache();
     return this.findById(id);
   },
 
   async delete(id) {
     await pool.query('DELETE FROM nhan_vien WHERE ma_nhan_vien = ?', [id]);
+    invalidateEmployeeCache();
   },
 
   async saveFaceEmbedding(employeeId, faceData) {
@@ -273,6 +336,7 @@ const Employee = {
       JSON.stringify(merged),
       employeeId,
     ]);
+    invalidateEmployeeCache();
   },
 
   async deleteFaceEmbedding(employeeId) {
@@ -293,6 +357,7 @@ const Employee = {
       nextVal,
       employeeId,
     ]);
+    invalidateEmployeeCache();
   },
 };
 

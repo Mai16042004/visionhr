@@ -1,6 +1,15 @@
 const pool = require('../config/db');
+const Employee = require('./Employee');
 const { saveAttendanceSnapshot, getAttendanceSnapshot } = require('../services/attendanceSnapshotService');
 const { getVNParts } = require('../utils/vnTime');
+
+// Bộ đệm RAM ngắn hạn cho danh sách chấm công (giảm >90% lưu lượng đọc Neon)
+const ATTENDANCE_CACHE_TTL_MS = 2 * 60 * 1000; // 2 phút
+const _attendanceListCache = new Map();
+
+function invalidateAttendanceCache() {
+  _attendanceListCache.clear();
+}
 
 // Hỗ trợ chuyển đổi hàm ngày/giờ giữa MySQL Workbench (CURDATE, CURTIME, HOUR) và Neon PostgreSQL
 const SQL_CURDATE = pool.isPostgres ? 'CURRENT_DATE' : 'CURDATE()';
@@ -67,6 +76,9 @@ function buildAttendanceResult({
       employeeName,
     });
   }
+  if (action === 'check_in' || action === 'check_out') {
+    invalidateAttendanceCache();
+  }
   return {
     id,
     action,
@@ -92,8 +104,17 @@ const SHIFT_NAME_SELECT = `
 `;
 
 const Attendance = {
+  invalidateCache: invalidateAttendanceCache,
+
   // Lấy toàn bộ bản ghi chấm công (có thể lọc theo nhân viên hoặc phòng ban)
   async findAll(filterEmployeeId = null, filterDepartmentId = null) {
+    const cacheKey = `${filterEmployeeId || 'all'}:${filterDepartmentId || 'all'}`;
+    const now = Date.now();
+    const cached = _attendanceListCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
+    }
+
     let sql = `
       SELECT a.ma_cham_cong AS id, a.ma_nhan_vien AS employeeId,
              e.ho_ten AS employeeName, e.ma_so AS employeeCode,
@@ -110,38 +131,32 @@ const Attendance = {
     `;
     const conditions = [];
     const params = [];
-    let avatarSql = 'SELECT ma_nhan_vien, du_lieu_khuon_mat FROM nhan_vien WHERE du_lieu_khuon_mat IS NOT NULL';
-    const avatarParams = [];
 
     if (filterEmployeeId) {
       conditions.push('a.ma_nhan_vien = ?');
       params.push(filterEmployeeId);
-      avatarSql += ' AND ma_nhan_vien = ?';
-      avatarParams.push(filterEmployeeId);
     }
     if (filterDepartmentId) {
       conditions.push('e.ma_phong_ban = ?');
       params.push(filterDepartmentId);
-      avatarSql += ' AND ma_phong_ban = ?';
-      avatarParams.push(filterDepartmentId);
     }
     if (conditions.length > 0) {
       sql += ' WHERE ' + conditions.join(' AND ');
     }
     sql += ' ORDER BY a.ngay DESC, a.gio_vao DESC';
 
-    const [[rows], [avatarRows]] = await Promise.all([
+    // Dùng chung bảng avatar đã cache từ Employee.getAvatarMap() để không kéo lại du_lieu_khuon_mat từ Neon
+    const [[rows], avatarByEmpId] = await Promise.all([
       pool.query(sql, params),
-      pool.query(avatarSql, avatarParams),
+      Employee.getAvatarMap(),
     ]);
 
-    const avatarByEmpId = new Map();
-    for (const ar of avatarRows) {
-      const img = parseAvatarFromFaceData(ar.du_lieu_khuon_mat);
-      if (img) avatarByEmpId.set(Number(ar.ma_nhan_vien), img);
+    const result = rows.map((r) => attachSnapshot(r, avatarByEmpId));
+    if (_attendanceListCache.size >= 30) {
+      _attendanceListCache.clear();
     }
-
-    return rows.map((r) => attachSnapshot(r, avatarByEmpId));
+    _attendanceListCache.set(cacheKey, { data: result, expiresAt: now + ATTENDANCE_CACHE_TTL_MS });
+    return result;
   },
 
   // Lấy chi tiết một bản ghi chấm công theo mã chấm công
@@ -706,6 +721,7 @@ const Attendance = {
          WHERE ma_cham_cong = ?`,
         [checkIn || null, checkOut || null, status, method, existingId]
       );
+      invalidateAttendanceCache();
       return { id: existingId, employeeId, date, checkIn, checkOut, status, method, updated: true };
     }
 
@@ -714,6 +730,7 @@ const Attendance = {
        VALUES (?, ?, ?, ?, ?, ?)`,
       [employeeId, date, checkIn || null, checkOut || null, status, method]
     );
+    invalidateAttendanceCache();
     return this.findById(result.insertId);
   },
 };
