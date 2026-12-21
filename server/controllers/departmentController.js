@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const Employee = require('../models/Employee');
 const { assertSingleDepartmentManager } = require('../utils/departmentManagerGuard');
 
 const faceTextCol = pool.isPostgres ? 'e.du_lieu_khuon_mat::text' : 'e.du_lieu_khuon_mat';
@@ -68,29 +69,12 @@ async function getDepartmentById(req, res) {
   }
 }
 
-// Lấy danh sách nhân viên thuộc một phòng ban
+// Lấy danh sách nhân viên thuộc một phòng ban (dùng RAM Cache từ Employee.findAll để tiết kiệm tối đa lưu lượng Neon)
 async function getDepartmentEmployees(req, res) {
   try {
-    const [rows] = await pool.query(
-      `SELECT e.ma_nhan_vien AS id,
-              e.ma_so AS code,
-              e.ho_ten AS name,
-              e.email,
-              e.so_dien_thoai AS phone,
-              e.chuc_vu AS position,
-              e.trang_thai AS status,
-              e.ngay_vao_lam AS joinDate,
-              ${hasFaceExpr} AS hasFace,
-              e.du_lieu_khuon_mat AS face_data,
-              u.ma_tai_khoan AS accountId,
-              u.email AS accountEmail,
-              u.vai_tro AS accountRole
-       FROM nhan_vien e
-       LEFT JOIN tai_khoan u ON u.ma_nhan_vien = e.ma_nhan_vien
-       WHERE e.ma_phong_ban = ?
-       ORDER BY e.ma_nhan_vien ASC`,
-      [req.params.id]
-    );
+    const deptId = Number(req.params.id);
+    const allEmployees = await Employee.findAll();
+    const rows = allEmployees.filter((e) => Number(e.department_id) === deptId);
     res.json(rows);
   } catch (err) {
     console.error('[DepartmentController] getDepartmentEmployees error:', err);

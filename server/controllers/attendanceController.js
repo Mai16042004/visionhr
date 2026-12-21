@@ -187,43 +187,20 @@ async function seedDemoAttendanceData(req, res) {
 }
 
 // Lấy danh sách nhân viên đang làm việc và trạng thái đã đăng ký khuôn mặt cho màn hình Kiosk
+// Dùng dữ liệu đã cache trong RAM của Employee.findAll() để không tốn lưu lượng tải du_lieu_khuon_mat từ Neon
 async function getKioskEmployees(req, res) {
   try {
-    // [MySQL Workbench gốc]: CAST(SUBSTRING(e.ma_so, 3) AS UNSIGNED)
-    const orderByCode = pool.isPostgres
-      ? "NULLIF(REGEXP_REPLACE(e.ma_so, '[^0-9]', '', 'g'), '')::int ASC NULLS LAST"
-      : 'CAST(SUBSTRING(e.ma_so, 3) AS UNSIGNED) ASC';
-
-    const [rows] = await pool.query(
-      `SELECT e.ma_nhan_vien AS id, e.ma_so AS code, e.ho_ten AS name,
-              e.chuc_vu AS position, e.trang_thai AS status,
-              e.du_lieu_khuon_mat AS face_data,
-              d.ten_phong_ban AS department
-       FROM nhan_vien e
-       LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
-       WHERE e.trang_thai IS NULL OR e.trang_thai != 'da_nghi_viec'
-       ORDER BY ${orderByCode}, e.ma_so ASC, e.ho_ten ASC`
-    );
-
-    const safeList = rows.map((row) => {
-      let hasFace = false;
-      if (row.face_data) {
-        try {
-          const parsed = typeof row.face_data === 'string' ? JSON.parse(row.face_data) : row.face_data;
-          hasFace = Boolean(parsed && parsed.image);
-        } catch {
-          hasFace = false;
-        }
-      }
-      return {
+    const allEmployees = await Employee.findAll();
+    const safeList = allEmployees
+      .filter((row) => !row.status || row.status !== 'da_nghi_viec')
+      .map((row) => ({
         id: row.id,
         code: row.code,
         name: row.name,
         position: row.position,
         department: row.department,
-        hasFace,
-      };
-    });
+        hasFace: Boolean(row.hasFace),
+      }));
 
     res.json(safeList);
   } catch (err) {

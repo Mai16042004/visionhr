@@ -2,7 +2,7 @@ const pool = require('../config/db');
 const { getVNDateStr } = require('../utils/vnTime');
 
 // Bộ đệm RAM ngắn hạn giúp giảm >95% lưu lượng đọc (Network Transfer) từ Neon PostgreSQL
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 phút
+const CACHE_TTL_MS = 30 * 60 * 1000; // 30 phút (tự xóa ngay lập tức khi có thêm/sửa/xóa)
 let _allEmployeesCache = null; // { data, expiresAt }
 let _registeredFacesCache = null; // { data, expiresAt }
 let _avatarMapCache = null; // { data: Map<number, string>, expiresAt }

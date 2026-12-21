@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const User = require('../models/User');
+const Employee = require('../models/Employee');
 const Leave = require('../models/Leave');
 const { getVNMonthStr } = require('../utils/vnTime');
 
@@ -226,22 +227,25 @@ async function getKpiOverview(req, res) {
       }
     }
 
-    // 1. Lấy danh sách nhân viên
-    let empSql = `
-      SELECT e.ma_nhan_vien AS id, e.ma_so AS code, e.ho_ten AS name,
-             e.chuc_vu AS position, e.ma_phong_ban AS departmentId,
-             d.ten_phong_ban AS department, e.du_lieu_khuon_mat AS face_data
-      FROM nhan_vien e
-      LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
-      WHERE e.trang_thai = 'dang_lam_viec'
-    `;
-    const empParams = [];
-    if (departmentId && departmentId !== 'all') {
-      empSql += ' AND e.ma_phong_ban = ?';
-      empParams.push(Number(departmentId));
-    }
-    empSql += ' ORDER BY e.ma_nhan_vien ASC';
-    const [employees] = await pool.query(empSql, empParams);
+    // 1. Lấy danh sách nhân viên đang làm việc từ RAM Cache (không kéo lại du_lieu_khuon_mat từ Neon)
+    const allEmployees = await Employee.findAll();
+    const employees = allEmployees
+      .filter((e) => {
+        if (e.status && e.status !== 'dang_lam_viec') return false;
+        if (departmentId && departmentId !== 'all' && Number(e.department_id) !== Number(departmentId)) {
+          return false;
+        }
+        return true;
+      })
+      .map((e) => ({
+        id: e.id,
+        code: e.code,
+        name: e.name,
+        position: e.position,
+        departmentId: e.department_id,
+        department: e.department,
+        face_data: e.face_data,
+      }));
 
     // 2. Lấy dữ liệu chấm công trong tháng
     const monthFilterNgay = pool.isPostgres ? "TO_CHAR(ngay, 'YYYY-MM') = ?" : "DATE_FORMAT(ngay, '%Y-%m') = ?";

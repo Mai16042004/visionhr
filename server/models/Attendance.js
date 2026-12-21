@@ -4,7 +4,7 @@ const { saveAttendanceSnapshot, getAttendanceSnapshot } = require('../services/a
 const { getVNParts } = require('../utils/vnTime');
 
 // Bộ đệm RAM ngắn hạn cho danh sách chấm công (giảm >90% lưu lượng đọc Neon)
-const ATTENDANCE_CACHE_TTL_MS = 2 * 60 * 1000; // 2 phút
+const ATTENDANCE_CACHE_TTL_MS = 15 * 60 * 1000; // 15 phút (tự xóa ngay khi có lượt chấm công mới)
 const _attendanceListCache = new Map();
 
 function invalidateAttendanceCache() {
@@ -38,19 +38,21 @@ function attachSnapshot(row, avatarByEmpId = null) {
     ? avatarByEmpId.get(Number(row.employeeId)) || null
     : parseAvatarFromFaceData(row.face_data);
 
-  // Ưu tiên đọc từ cột MySQL anh_vao/anh_ra, sau đó fallback sang file JSON snapshot, cuối cùng fallback sang ảnh khuôn mặt hồ sơ
-  const inImg = row.anh_vao || snapshot?.inImage || fallbackImg;
-  const outImg = row.anh_ra || snapshot?.outImage || inImg;
+  // Ưu tiên ảnh có sẵn (khi xem chi tiết findById), hoặc trả URL nhẹ /uploads/attendance/... để trình duyệt tự cache thay vì kéo Base64 nặng hàng loạt từ Neon
+  const lazyInUrl = row.has_anh_vao ? `/uploads/attendance/att_${row.id}_check_in_0.jpg` : null;
+  const lazyOutUrl = row.has_anh_ra ? `/uploads/attendance/att_${row.id}_check_out_0.jpg` : null;
+  const inImg = row.anh_vao || snapshot?.inImage || lazyInUrl || fallbackImg;
+  const outImg = row.anh_ra || snapshot?.outImage || lazyOutUrl || inImg;
   const snapshotImage = inImg || outImg || fallbackImg;
 
-  const { face_data, ...cleanRow } = row;
+  const { face_data, has_anh_vao, has_anh_ra, ...cleanRow } = row;
   return {
     ...cleanRow,
     avatar: fallbackImg,
     snapshotImage,
     inImage: inImg,
     outImage: outImg,
-    hasRealSnapshot: Boolean(row.anh_vao || row.anh_ra || snapshot?.inImage || snapshot?.outImage),
+    hasRealSnapshot: Boolean(row.anh_vao || row.anh_ra || row.has_anh_vao || row.has_anh_ra || snapshot?.inImage || snapshot?.outImage),
   };
 }
 
@@ -123,7 +125,8 @@ const Attendance = {
              ${sqlDateFmt('a.ngay')} AS date,
              a.gio_vao AS checkIn, a.gio_ra AS checkOut,
              a.trang_thai AS status, a.phuong_thuc AS method,
-             a.anh_vao, a.anh_ra,
+             (a.anh_vao IS NOT NULL AND a.anh_vao != '') AS has_anh_vao,
+             (a.anh_ra IS NOT NULL AND a.anh_ra != '') AS has_anh_ra,
              ${SHIFT_NAME_SELECT}
       FROM cham_cong a
       JOIN nhan_vien e ON e.ma_nhan_vien = a.ma_nhan_vien
