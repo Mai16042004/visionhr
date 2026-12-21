@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Bell,
   CheckCheck,
@@ -37,6 +37,7 @@ export interface AppNotification {
 export default function NotificationBell() {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
+  const location = useLocation();
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'all' | 'unread'>('all');
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -58,7 +59,8 @@ export default function NotificationBell() {
     hasHydratedDbRef.current = false;
   }, [user?.id]);
 
-  // Đồng bộ thông báo thật từ Database mỗi 60 giây CHỈ KHI TAB ĐANG MỞ (tiết kiệm tối đa quota Neon PostgreSQL)
+  // Chỉ đồng bộ thông báo từ Database khi người dùng THỰC SỰ thao tác:
+  // (vừa đăng nhập, chuyển trang, quay lại tab, hoặc bấm mở chuông) — KHÔNG chạy ngầm định kỳ khi để tab yên
   useEffect(() => {
     if (!user?.id) return;
     let cancelled = false;
@@ -101,7 +103,7 @@ export default function NotificationBell() {
           return combined.slice(0, 60);
         });
       } catch {
-        // Bỏ qua lỗi mạng tạm thời khi polling
+        // Bỏ qua lỗi mạng tạm thời
       }
     };
 
@@ -112,14 +114,12 @@ export default function NotificationBell() {
     };
 
     syncFromServer();
-    const interval = setInterval(syncFromServer, 60000);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       cancelled = true;
-      clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [user?.id, isOpen]);
+  }, [user?.id, location.pathname, isOpen]);
 
   // Tự động chuẩn hóa dữ liệu cũ trong localStorage nếu thiếu createdAt
   const sanitizeNotifications = (list: any[]): AppNotification[] => {
