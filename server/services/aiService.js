@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const axios = require('axios');
+const Employee = require('../models/Employee');
 const { getVNParts, formatVNDateDisplay } = require('../utils/vnTime');
 const { getLaborPolicy } = require('./laborPolicyService');
 
@@ -71,15 +72,25 @@ HƯỚNG DẪN TRẢ LỜI:
  * Hàm tìm kiếm nhân viên được nhắc tên hoặc mã số trong câu hỏi
  */
 async function findMentionedEmployee(qClean, qNorm) {
-  const [allEmployees] = await pool.query(`
-    SELECT e.ma_nhan_vien, e.ma_so, e.ho_ten, e.email, e.so_dien_thoai, e.chuc_vu, e.trang_thai,
-           e.ngay_vao_lam, e.gioi_tinh, e.dia_chi,
-           (e.du_lieu_khuon_mat IS NOT NULL) AS hasFace,
-           d.ma_phong_ban, d.ten_phong_ban
-    FROM nhan_vien e
-    LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
-    ORDER BY LENGTH(e.ho_ten) DESC
-  `);
+  // Đọc từ RAM Cache của Employee.findAll() để không tốn truy vấn Neon mỗi câu chat AI
+  const cachedEmps = await Employee.findAll().catch(() => []);
+  const allEmployees = [...cachedEmps]
+    .map((e) => ({
+      ma_nhan_vien: e.id,
+      ma_so: e.code,
+      ho_ten: e.name,
+      email: e.email,
+      so_dien_thoai: e.phone,
+      chuc_vu: e.position,
+      trang_thai: e.status,
+      ngay_vao_lam: e.joinDate,
+      gioi_tinh: e.gender,
+      dia_chi: e.address,
+      hasFace: e.hasFace,
+      ma_phong_ban: e.department_id,
+      ten_phong_ban: e.department,
+    }))
+    .sort((a, b) => String(b.ho_ten || '').length - String(a.ho_ten || '').length);
 
   if (!allEmployees || allEmployees.length === 0) return null;
 

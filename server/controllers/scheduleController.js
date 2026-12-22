@@ -301,8 +301,10 @@ async function bulkAssignSchedule(req, res) {
             ? `${String(sh.gio_bat_dau).slice(0, 5)} - ${String(sh.gio_ket_thuc).slice(0, 5)}`
             : '';
         const dateLabel = `${formatVNDate(cleanStart)} – ${formatVNDate(cleanEnd)}`;
+        const allEmps = await Employee.findAll().catch(() => []);
+        const empById = new Map(allEmps.map((item) => [Number(item.id), item]));
         for (const empId of uniqueEmpIds) {
-          const e = await Employee.findById(empId).catch(() => null);
+          const e = empById.get(Number(empId)) || (await Employee.findById(empId).catch(() => null));
           if (e?.email) {
             await sendShiftChangeEmail({
               to: e.email,
