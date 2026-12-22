@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const axios = require('axios');
 const { getVNParts, formatVNDateDisplay } = require('../utils/vnTime');
+const { getLaborPolicy } = require('./laborPolicyService');
 
 // Xóa dấu tiếng Việt để tìm kiếm từ khóa linh hoạt
 function removeAccents(str) {
@@ -236,6 +237,11 @@ async function askAgent({ question, user }) {
         }
       }
 
+      const policy = await getLaborPolicy().catch(() => null);
+      const holidaySummary = (policy?.holidays || [])
+        .map((h) => `${h.date} (${h.name})`)
+        .join(', ');
+
       const context = `
 1. Thông tin người dùng đang hỏi:
 - Họ tên: ${empName}
@@ -243,13 +249,14 @@ async function askAgent({ question, user }) {
 - Chức vụ: ${position}
 - Phòng ban: ${deptName}${personalStatsBlock}
 
-2. Quy chế công ty VisionHR:
-- Giờ làm việc: 08:00 - 17:00 (Nghỉ trưa 12:00 - 13:00), từ Thứ 2 đến Thứ 7, Chủ Nhật nghỉ.
-- Chuẩn công: Cố định 26 ngày công/tháng (Bộ luật Lao động 2019 Điều 105).
-- Công thức lương: Lương CB hiệu lực = Lương cơ bản × % Lương hưởng trên HĐ (85% thử việc / 100% chính thức); Tiền lương ngày công = (Lương CB hiệu lực ÷ Công chuẩn) × Số ngày công thực tế; Khấu trừ BHXH bắt buộc 10.5% (8% BHXH + 1.5% BHYT + 1% BHTN) tính trên mức lương đóng BHXH của hợp đồng (0đ nếu HĐ thời vụ hoặc nghỉ không lương ≥ 14 ngày/tháng); Thực lĩnh = Tiền lương ngày công + Tiền OT + Phụ cấp − Khấu trừ BHXH.
-- Tăng ca OT: Ngày thường 150%, ngày nghỉ hằng tuần (Chủ Nhật) 200%, ngày Lễ Tết 300%.
-- Nghỉ phép năm: 12 ngày phép nguyên lương/năm (làm đủ 12 tháng). Mỗi 5 năm thâm niên cộng 1 ngày.
-- Quét mặt chấm công: Thực hiện nhận diện khuôn mặt tự động 1:N tại Kiosk AI đặt ở công ty (đứng một mình trước camera, hệ thống tự nhận diện, chống giả mạo Liveness và không cần nhập Mã NV).
+2. Quy chế công ty VisionHR (Cập nhật trực tiếp từ hệ thống):
+- Giờ làm việc & Hệ số công: Ca Hành chính 08:00–17:00 (8h) = 1.0 công; Ca gãy 4h (Sáng/Chiều/Tối) = 0.5 công. Từ Thứ 2 đến Thứ 7, Chủ Nhật nghỉ.
+- Chuẩn công: ${policy?.internalRules?.standardWorkDaysPerMonth || 26} ngày công/tháng (BLLĐ 2019 Điều 105).
+- Tăng ca OT (Điều 98 BLLĐ 2019): Ngày thường ×${policy?.overtimeRates?.weekdayMultiplier || 1.5} (150%), Chủ Nhật ×${policy?.overtimeRates?.weekendMultiplier || 2.0} (200%), Ngày Lễ/Tết ×${policy?.overtimeRates?.holidayMultiplier || 3.0} (300%).
+- Bảo hiểm (Luật BHXH 2024): Tách rõ ${policy?.insurance?.bhxhRate ?? 8}% BHXH + ${policy?.insurance?.bhytRate ?? 1.5}% BHYT + ${policy?.insurance?.bhtnRate ?? 1}% BHTN. Nếu nghỉ không lương / chế độ BHXH >= ${policy?.insurance?.unpaidThresholdWorkingDays ?? 14} ngày làm việc/tháng -> miễn BHXH & BHTN (riêng thai sản miễn cả BHYT; trợ cấp ốm đau/thai sản do Cơ quan BHXH chi trả trực tiếp).
+- 4 loại nghỉ phép: (1) Nghỉ phép năm (${policy?.annualLeave?.normalDays || 12} ngày/năm + 1 ngày mỗi ${policy?.annualLeave?.seniorityYearsPerExtraDay || 5} năm thâm niên + tỷ lệ tháng năm đầu, tự động loại Chủ Nhật & Lễ); (2) Nghỉ việc riêng hưởng lương Đ115 (cưới hỏi, tang chế — không trừ phép năm); (3) Nghỉ không hưởng lương; (4) Nghỉ chế độ BHXH (ốm đau, thai sản — BHXH chi trả).
+- Quy chế nội bộ duyệt phép & đổi ca: Phép 1-2 ngày báo trước >= ${policy?.internalRules?.noticeShortLeaveDays ?? 1} ngày, >= 3 ngày báo trước >= ${policy?.internalRules?.noticeLongLeaveDays ?? 3} ngày; Quản lý xét duyệt trước 3–5 ngày và bắt buộc nêu lý do nếu Từ chối. Khi đổi ca làm việc, hệ thống tự động gửi Email thông báo cho nhân viên.
+- Danh sách Ngày nghỉ Lễ/Tết hưởng 100% lương: ${holidaySummary || 'Theo quy định Nhà nước'}.
 - Bảo mật lương: Nhân viên KHÔNG xem lương trên Web. Phiếu lương được Phòng Nhân sự gửi riêng qua Email cá nhân hàng tháng. Tuyệt đối không tiết lộ mức lương của bất kỳ ai cho người dùng có vai trò EMPLOYEE.
 
 3. Danh sách phòng ban:

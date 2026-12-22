@@ -4,6 +4,12 @@ const User = require('../models/User');
 const pool = require('../config/db');
 const { getVNDateStr, getVNYear } = require('../utils/vnTime');
 const { notifyEmployee, notifyManagersAndHR } = require('../services/notificationService');
+const {
+  getLaborPolicy,
+  getHolidaySet,
+  countWorkingDays,
+  classifyLeaveType,
+} = require('../services/laborPolicyService');
 
 function getTodayDateStr(refDate = new Date()) {
   return getVNDateStr(refDate);
@@ -84,16 +90,22 @@ async function createLeaveRequest(req, res) {
       return res.status(400).json({ message: 'Ngày kết thúc không được nhỏ hơn ngày bắt đầu.' });
     }
 
+    const isHrOrAdmin = req.user && (req.user.role === 'admin' || req.user.role === 'hr');
+    const [policy, holidaySet] = await Promise.all([getLaborPolicy(), getHolidaySet()]);
+
     const todayStr = getTodayDateStr();
-    if (fromDate < todayStr) {
-      return res.status(400).json({ message: 'Không thể tạo đơn nghỉ phép cho ngày trong quá khứ.' });
+    if (fromDate < todayStr && !(isHrOrAdmin && policy.internalRules?.allowHrRetroactiveLeave !== false)) {
+      return res.status(400).json({ message: 'Không thể tạo đơn nghỉ phép cho ngày trong quá khứ (chỉ HR/Admin được lập đơn bổ sung cho trường hợp nghỉ đột xuất).' });
     }
 
     if (!reason || !String(reason).trim()) {
       return res.status(400).json({ message: 'Vui lòng nhập lý do xin nghỉ phép.' });
     }
 
-    const employeeId = await resolveEmployeeIdForUser(req.user);
+    const employeeId =
+      isHrOrAdmin && req.body?.employeeId
+        ? Number(req.body.employeeId)
+        : await resolveEmployeeIdForUser(req.user);
     if (!employeeId) {
       return res.status(400).json({ message: 'Tài khoản chưa được liên kết với hồ sơ nhân viên nên không thể tạo đơn nghỉ phép.' });
     }
@@ -111,46 +123,61 @@ async function createLeaveRequest(req, res) {
     );
     if (overlapRows.length > 0) {
       return res.status(400).json({
-        message: 'Bạn đã có đơn nghỉ phép (chờ duyệt hoặc đã duyệt) trùng với khoảng ngày này.',
+        message: 'Nhân viên đã có đơn nghỉ phép (chờ duyệt hoặc đã duyệt) trùng với khoảng ngày này.',
       });
     }
 
-    const requestedDays = diffCalendarDays(fromDate, toDate) + 1;
-    const advanceDays = diffCalendarDays(todayStr, fromDate);
-    const isAnnualPaid = type === 'Nghỉ phép năm' || type.toLowerCase().includes('phép năm');
+    // Tính số ngày làm việc thực tế (tự động loại trừ Chủ Nhật & Ngày nghỉ Lễ theo Điều 112 BLLĐ 2019)
+    const requestedDays = countWorkingDays(fromDate, toDate, holidaySet);
+    if (requestedDays <= 0) {
+      return res.status(400).json({
+        message: 'Khoảng thời gian chọn chỉ rơi vào Chủ Nhật hoặc Ngày nghỉ Lễ (vốn đã được nghỉ hưởng nguyên lương), không cần tạo đơn xin nghỉ phép.',
+      });
+    }
 
-    if (isAnnualPaid) {
-      // Quy chuẩn nội quy theo Điều 113 BLLĐ 2019: 1-2 ngày báo trước >= 1 ngày; >= 3 ngày báo trước >= 3 ngày
-      const minNoticeDays = requestedDays >= 3 ? 3 : 1;
-      if (advanceDays < minNoticeDays) {
-        return res.status(400).json({
-          message: `Đơn "Nghỉ phép năm" ${requestedDays} ngày cần gửi trước tối thiểu ${minNoticeDays} ngày so với ngày bắt đầu nghỉ!`,
-        });
+    const advanceDays = diffCalendarDays(todayStr, fromDate);
+    const leaveCategory = classifyLeaveType(type);
+
+    if (leaveCategory === 'annual_paid') {
+      // Quy chế nội bộ công ty VisionHR: nghỉ 1-2 ngày báo trước >= 1 ngày; >= 3 ngày báo trước >= 3 ngày (không chặn khi HR/Admin tạo đơn bổ sung)
+      if (!isHrOrAdmin) {
+        const minNoticeShort = Number(policy.internalRules?.noticeShortLeaveDays ?? 1);
+        const minNoticeLong = Number(policy.internalRules?.noticeLongLeaveDays ?? 3);
+        const minNoticeDays = requestedDays >= 3 ? minNoticeLong : minNoticeShort;
+        if (advanceDays < minNoticeDays) {
+          return res.status(400).json({
+            message: `Theo Quy chế nội bộ công ty, đơn "Nghỉ phép năm" ${requestedDays} ngày làm việc cần gửi trước tối thiểu ${minNoticeDays} ngày so với ngày bắt đầu nghỉ!`,
+          });
+        }
       }
 
       const targetYear = Number(fromDate.slice(0, 4)) || getVNYear();
       const summary = await Leave.getAnnualLeaveSummary(employeeId, targetYear);
       if (summary.annualQuota <= 0) {
         return res.status(400).json({
-          message: `Hợp đồng hiện tại (${summary.contractType || 'Thử việc / Thực tập'}) có 0 ngày phép năm. Vui lòng chọn "Nghỉ không lương / Chế độ khác".`,
+          message: `Hợp đồng hiện tại (${summary.contractType || 'Thử việc / Thực tập'}) có 0 ngày phép năm. Vui lòng chọn "Nghỉ không hưởng lương" hoặc "Nghỉ việc riêng hưởng lương".`,
         });
       }
       if (requestedDays > summary.remainingAnnualDays) {
         return res.status(400).json({
-          message: `Quỹ phép năm ${targetYear} theo hợp đồng chỉ còn ${summary.remainingAnnualDays}/${summary.annualQuota} ngày (đã dùng ${summary.usedAnnualDays} ngày). Vui lòng giảm số ngày hoặc chọn "Nghỉ không lương / Chế độ khác".`,
+          message: `Quỹ phép năm ${targetYear} theo hợp đồng chỉ còn ${summary.remainingAnnualDays}/${summary.annualQuota} ngày làm việc (đã dùng ${summary.usedAnnualDays} ngày). Vui lòng giảm số ngày hoặc chọn "Nghỉ không hưởng lương".`,
         });
       }
     }
 
     const id = await Leave.create({ ...req.body, type, fromDate, toDate, employeeId });
 
-    // Thông báo cho HR / Quản lý phòng ban biết có đơn nghỉ phép mới
+    // Thông báo cho HR / Quản lý phòng ban biết có đơn nghỉ phép mới (kèm nhắc duyệt trước 3-5 ngày)
     Employee.findById(employeeId)
       .then((emp) => {
         if (!emp) return;
+        const urgencyNote =
+          advanceDays >= 0 && advanceDays <= 5
+            ? ` (Cần duyệt sớm trước 3–5 ngày — còn ${advanceDays} ngày tới ngày nghỉ!)`
+            : ' (Lưu ý: xét duyệt trước ngày nghỉ 3–5 ngày theo quy chế)';
         return notifyManagersAndHR(emp.department_id, {
           title: 'Đơn xin nghỉ phép mới chờ duyệt',
-          message: `${emp.name} (${emp.code}) gửi đơn "${type}" từ ${fromDate} đến ${toDate} (${requestedDays} ngày).`,
+          message: `${emp.name} (${emp.code}) gửi đơn "${type}" từ ${fromDate} đến ${toDate} (${requestedDays} ngày làm việc).${urgencyNote}`,
           type: 'leave',
           link: '/leave',
           excludeUserId: req.user?.id,
@@ -158,7 +185,7 @@ async function createLeaveRequest(req, res) {
       })
       .catch(() => {});
 
-    res.status(201).json({ id, requestedDays });
+    res.status(201).json({ id, requestedDays, leaveCategory });
   } catch (err) {
     res.status(400).json({ message: 'Không thể tạo đơn nghỉ phép.', error: err.message });
   }
@@ -208,16 +235,19 @@ async function approveLeaveRequest(req, res) {
 async function rejectLeaveRequest(req, res) {
   try {
     await assertManagerOwnsLeaveRequest(req, req.params.id);
+    const { reason } = req.body || {};
+    if (!reason || !String(reason).trim()) {
+      return res.status(400).json({ message: 'Vui lòng nhập lý do từ chối đơn nghỉ phép.' });
+    }
     const [leaveRows] = await pool.query(
       'SELECT ma_nhan_vien AS employeeId, loai_phep AS type FROM don_nghi_phep WHERE ma_don = ? LIMIT 1',
       [req.params.id]
     );
-    const { reason } = req.body || {};
-    await Leave.reject(req.params.id, reason);
+    await Leave.reject(req.params.id, String(reason).trim());
     if (leaveRows[0]?.employeeId) {
       notifyEmployee(Number(leaveRows[0].employeeId), {
         title: 'Đơn nghỉ phép bị từ chối',
-        message: `Đơn "${leaveRows[0].type || 'Nghỉ phép'}" của bạn bị từ chối${reason ? `: ${reason}` : '.'}`,
+        message: `Đơn "${leaveRows[0].type || 'Nghỉ phép'}" của bạn bị từ chối: ${String(reason).trim()}.`,
         type: 'leave',
         link: '/leave',
         excludeUserId: req.user?.id,

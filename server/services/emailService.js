@@ -972,11 +972,71 @@ async function sendPayslipEmails(slips = [], { sentBy = 'Phòng Nhân sự' } = 
   return { isConfigured: cfg.isConfigured, results };
 }
 
+// Gửi Email tự động khi HR/Quản lý phân ca hoặc đổi ca cho nhân viên
+async function sendShiftChangeEmail({
+  to,
+  employeeName,
+  employeeCode,
+  dateLabel,
+  shiftName,
+  shiftTime = '',
+  note = '',
+  changedBy = 'Quản lý / Phòng Nhân sự',
+  isSunday = false,
+  reqOrigin,
+}) {
+  if (!to || !to.includes('@')) {
+    return { success: false, message: 'Nhân viên chưa có email hợp lệ.' };
+  }
+  const scheduleUrl = `${getBaseAppUrl(reqOrigin)}/my-schedule`;
+  const subject = `[VisionHR] Thông báo ${isSunday ? 'phân công ca Chủ Nhật (OT 200%)' : 'điều chỉnh / đổi ca làm việc'} — ${dateLabel}`;
+  const html = `
+    <!DOCTYPE html>
+    <html lang="vi">
+    <head><meta charset="UTF-8" /></head>
+    <body style="font-family: 'Segoe UI', Arial, sans-serif; background:#f1f5f9; padding:24px; color:#1e293b;">
+      <div style="max-width:580px; margin:0 auto; background:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #e2e8f0;">
+        <div style="background:linear-gradient(135deg,#184a8c,#2563eb); color:#fff; padding:22px 24px;">
+          <h2 style="margin:0; font-size:19px;">Thông Báo Thay Đổi Lịch Làm Việc</h2>
+          <p style="margin:4px 0 0; font-size:13px; opacity:0.9;">Hệ thống Quản trị Nhân sự & Chấm công AI — VisionHR</p>
+        </div>
+        <div style="padding:24px;">
+          <p style="margin-top:0;">Xin chào <strong>${employeeName || 'Nhân viên'}</strong> (${employeeCode || 'NV'}),</p>
+          <p style="line-height:1.6;">Lịch làm việc của bạn vừa được <strong>${changedBy}</strong> cập nhật với thông tin chi tiết sau:</p>
+          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:16px; margin:16px 0; font-size:14px; line-height:1.7;">
+            <div><strong>Thời gian áp dụng:</strong> ${dateLabel}</div>
+            <div><strong>Ca làm việc mới:</strong> <span style="color:#1d4ed8; font-weight:700;">${shiftName}</span>${shiftTime ? ` (${shiftTime})` : ''}</div>
+            ${isSunday ? '<div style="color:#c2410c; font-weight:700;">Chế độ: Ca Chủ Nhật — hưởng lương tăng ca 200%</div>' : ''}
+            ${note ? `<div><strong>Ghi chú / Lý do:</strong> ${note}</div>` : ''}
+          </div>
+          <p style="font-size:13px; color:#475569;">Vui lòng kiểm tra lại lịch làm việc và chấm công đúng giờ trên Kiosk VisionHR AI.</p>
+          <div style="text-align:center; margin-top:18px;">
+            <a href="${scheduleUrl}" style="display:inline-block; background:#2563eb; color:#fff; text-decoration:none; padding:10px 22px; border-radius:8px; font-weight:600; font-size:13.5px;">Xem Lịch Làm Việc Của Tôi</a>
+          </div>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+  const text = `Xin chào ${employeeName}, lịch làm việc của bạn (${dateLabel}) vừa được ${changedBy} cập nhật sang ${shiftName}${shiftTime ? ` (${shiftTime})` : ''}. ${note ? `Ghi chú: ${note}` : ''}`;
+
+  return dispatchMail({
+    to,
+    subject,
+    text,
+    html,
+    fromName: 'Phòng Nhân Sự VisionHR',
+    type: 'thong_bao_doi_ca',
+    logContent: `Thông báo đổi ca (${shiftName}, ${dateLabel}) cho ${employeeName} (${employeeCode || 'NV'})`,
+  });
+}
+
 module.exports = {
   sendOnboardingEmail,
   sendPasswordChangedEmail,
   sendForgotPasswordEmail,
   sendOvertimeAssignmentEmail,
+  sendShiftChangeEmail,
   sendPayslipEmails,
   buildPayslipContent,
   getTransporter,

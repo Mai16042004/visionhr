@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import Button from '../../components/Button/Button';
 import { getMySchedule, MyScheduleResponse, ScheduleItem } from '../../services/scheduleApi';
+import { getLaborPolicy, PublicHoliday } from '../../services/policyApi';
 import { useAuthStore } from '../../store/authStore';
 import { canAccessKiosk } from '../../config/featureFlags';
 
@@ -65,8 +66,21 @@ export default function MySchedule() {
   const role = useAuthStore((s) => s.user?.role);
   const [currentMonday, setCurrentMonday] = useState<Date>(() => getMonday(new Date()));
   const [data, setData] = useState<MyScheduleResponse | null>(null);
+  const [holidayMap, setHolidayMap] = useState<Record<string, PublicHoliday>>({});
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    getLaborPolicy()
+      .then((pol) => {
+        const map: Record<string, PublicHoliday> = {};
+        (pol.holidays || []).forEach((h) => {
+          map[h.date] = h;
+        });
+        setHolidayMap(map);
+      })
+      .catch(() => {});
+  }, []);
 
   // 7 ngày trong tuần: Thứ 2 (idx 0) đến Chủ Nhật (idx 6)
   const weekDays = Array.from({ length: 7 }, (_, i) => {
@@ -563,6 +577,7 @@ export default function MySchedule() {
             const isToday = dateKey === todayStr;
             const dayOfWeekIdx = dayDate.getDay(); // 0: Chủ Nhật, 1: T2, 2: T3 ... 6: T7
             const isSunday = dayOfWeekIdx === 0;
+            const holiday = holidayMap[dateKey];
 
             const shiftsInDay = scheduleByDate[dateKey] || [];
             // Lấy dữ liệu chấm công và nghỉ phép của ngày này
@@ -653,7 +668,7 @@ export default function MySchedule() {
                       style={{
                         fontSize: 17,
                         fontWeight: 800,
-                        color: isSunday ? '#dc2626' : isToday ? '#1d4ed8' : '#0f172a',
+                        color: holiday ? '#b91c1c' : isSunday ? '#dc2626' : isToday ? '#1d4ed8' : '#0f172a',
                       }}
                     >
                       {dayDate.getDate()}
@@ -662,6 +677,22 @@ export default function MySchedule() {
                       Thg {dayDate.getMonth() + 1}
                     </span>
                   </div>
+                  {holiday && (
+                    <div
+                      style={{
+                        marginTop: 6,
+                        fontSize: 10,
+                        fontWeight: 700,
+                        color: '#b91c1c',
+                        background: '#fee2e2',
+                        border: '1px solid #fecaca',
+                        borderRadius: 6,
+                        padding: '3px 6px',
+                      }}
+                    >
+                      Lễ: {holiday.name} (Nghỉ hưởng lương / Làm ×300%)
+                    </div>
+                  )}
                 </div>
 
                 {/* Nội dung ca làm việc (Ưu tiên hiển thị ca thực tế kể cả ngày Chủ Nhật tăng ca) */}

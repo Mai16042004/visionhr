@@ -3,11 +3,16 @@ import { LeaveRequest } from '../types';
 
 export interface LeaveQuotaSummary {
   year: number;
+  baseQuota?: number;
+  seniorityBonus?: number;
+  proratedMonths?: number;
   annualQuota: number;
   usedAnnualDays: number;
   pendingAnnualDays: number;
   remainingAnnualDays: number;
+  usedSpecialPaidDays?: number;
   usedUnpaidDays: number;
+  usedSocialInsuranceDays?: number;
   contractCode?: string | null;
   contractType?: string | null;
   hasActiveContract?: boolean;

@@ -1,5 +1,11 @@
 const pool = require('../config/db');
 const { getVNYear } = require('../utils/vnTime');
+const {
+  getLaborPolicy,
+  getHolidaySet,
+  countWorkingDays,
+  classifyLeaveType,
+} = require('../services/laborPolicyService');
 
 const Leave = {
   async findAll() {
@@ -70,8 +76,13 @@ const Leave = {
 
   async getAnnualLeaveSummary(employeeId, targetYear = getVNYear()) {
     const year = Number(targetYear) || getVNYear();
+    const [policy, holidaySet] = await Promise.all([getLaborPolicy(), getHolidaySet()]);
 
-    // 1. Lấy quỹ phép năm từ Hợp đồng hiệu lực mới nhất của nhân viên (mặc định 12 ngày/năm theo Điều 113 BLLĐ)
+    // 1. Lấy ngày vào làm & hợp đồng hiệu lực mới nhất
+    const [empRows] = await pool.query(
+      'SELECT ngay_vao_lam AS joinDate FROM nhan_vien WHERE ma_nhan_vien = ? LIMIT 1',
+      [employeeId]
+    );
     const [contractRows] = await pool.query(
       `SELECT so_hop_dong AS contractCode, loai_hop_dong AS contractType,
               so_ngay_phep_nam AS annualLeaveDays, trang_thai AS status
@@ -82,15 +93,44 @@ const Leave = {
       [employeeId]
     );
     const activeContract = contractRows[0] || null;
-    // Quỹ phép <= 0 hoặc không hợp lệ (dữ liệu cũ / hợp đồng thử việc seed bằng 0) -> áp dụng mặc định 12 ngày
-    const contractQuota = Number(activeContract?.annualLeaveDays);
-    const annualQuota = Number.isFinite(contractQuota) && contractQuota > 0 ? contractQuota : 12;
+    const isProbation = activeContract?.contractType === 'thu_viec';
 
-    // 2. Thống kê các đơn nghỉ trong năm (phân tách Phép năm hưởng lương và Nghỉ không lương / Chế độ khác)
+    // Quỹ phép chuẩn theo hợp đồng (mặc định 12 ngày/năm theo Điều 113 BLLĐ 2019; thử việc mặc định 0)
+    const rawContractQuota = Number(activeContract?.annualLeaveDays);
+    const baseQuota = isProbation
+      ? Math.max(0, Number.isFinite(rawContractQuota) ? rawContractQuota : Number(policy.annualLeave?.probationDefaultDays || 0))
+      : Number.isFinite(rawContractQuota) && rawContractQuota > 0
+        ? rawContractQuota
+        : Number(policy.annualLeave?.normalDays || 12);
+
+    // Tính thâm niên (+1 ngày mỗi 5 năm theo Điều 114 BLLĐ) & tỷ lệ tháng nếu mới vào làm trong năm
+    let seniorityBonus = 0;
+    let proratedMonths = 12;
+    let annualQuota = baseQuota;
+
+    const joinRaw = empRows[0]?.joinDate;
+    if (joinRaw && baseQuota > 0) {
+      const joinStr = joinRaw instanceof Date ? joinRaw.toISOString().slice(0, 10) : String(joinRaw).slice(0, 10);
+      const [jy, jm] = joinStr.split('-').map(Number);
+      if (jy && jm) {
+        if (jy === year && policy.annualLeave?.prorateFirstYear !== false) {
+          proratedMonths = Math.max(1, 13 - jm);
+          annualQuota = Math.max(1, Math.round((baseQuota * proratedMonths) / 12));
+        } else if (jy < year) {
+          const yearsWorked = year - jy;
+          const step = Math.max(1, Number(policy.annualLeave?.seniorityYearsPerExtraDay || 5));
+          seniorityBonus = Math.floor(yearsWorked / step);
+          annualQuota = baseQuota + seniorityBonus;
+        }
+      }
+    }
+
+    // 2. Thống kê các đơn nghỉ trong năm (loại trừ Chủ Nhật & Ngày nghỉ Lễ theo Điều 112 BLLĐ)
     const yearExpr = pool.isPostgres ? 'EXTRACT(YEAR FROM tu_ngay)' : 'YEAR(tu_ngay)';
-    const daysExpr = pool.isPostgres ? '((den_ngay::date - tu_ngay::date) + 1)' : '(DATEDIFF(den_ngay, tu_ngay) + 1)';
+    const fromFmt = pool.isPostgres ? "TO_CHAR(tu_ngay, 'YYYY-MM-DD')" : "DATE_FORMAT(tu_ngay, '%Y-%m-%d')";
+    const toFmt = pool.isPostgres ? "TO_CHAR(den_ngay, 'YYYY-MM-DD')" : "DATE_FORMAT(den_ngay, '%Y-%m-%d')";
     const [leaveRows] = await pool.query(
-      `SELECT loai_phep AS type, trang_thai AS status, ${daysExpr} AS days
+      `SELECT loai_phep AS type, trang_thai AS status, ${fromFmt} AS fromDate, ${toFmt} AS toDate
        FROM don_nghi_phep
        WHERE ma_nhan_vien = ? AND ${yearExpr} = ?`,
       [employeeId, year]
@@ -98,18 +138,23 @@ const Leave = {
 
     let usedAnnualDays = 0;
     let pendingAnnualDays = 0;
+    let usedSpecialPaidDays = 0;
     let usedUnpaidDays = 0;
+    let usedSocialInsuranceDays = 0;
 
     for (const row of leaveRows) {
-      const days = Math.max(0, Number(row.days || 0));
-      const t = String(row.type || '').toLowerCase();
-      const isAnnualPaid = t.includes('phép năm') || (!t.includes('không lương') && !t.includes('thai sản') && !t.includes('chế độ') && !t.includes('việc riêng') && !t.includes('bệnh'));
+      const workingDays = countWorkingDays(row.fromDate, row.toDate, holidaySet);
+      const category = classifyLeaveType(row.type);
 
-      if (isAnnualPaid) {
-        if (row.status === 'da_duyet') usedAnnualDays += days;
-        else if (row.status === 'cho_duyet') pendingAnnualDays += days;
+      if (category === 'annual_paid') {
+        if (row.status === 'da_duyet') usedAnnualDays += workingDays;
+        else if (row.status === 'cho_duyet') pendingAnnualDays += workingDays;
+      } else if (category === 'special_paid') {
+        if (row.status === 'da_duyet') usedSpecialPaidDays += workingDays;
+      } else if (category === 'social_insurance') {
+        if (row.status === 'da_duyet') usedSocialInsuranceDays += workingDays;
       } else if (row.status === 'da_duyet') {
-        usedUnpaidDays += days;
+        usedUnpaidDays += workingDays;
       }
     }
 
@@ -117,11 +162,16 @@ const Leave = {
 
     return {
       year,
+      baseQuota,
+      seniorityBonus,
+      proratedMonths,
       annualQuota,
       usedAnnualDays,
       pendingAnnualDays,
       remainingAnnualDays,
+      usedSpecialPaidDays,
       usedUnpaidDays,
+      usedSocialInsuranceDays,
       contractCode: activeContract?.contractCode || null,
       contractType: activeContract?.contractType || null,
       hasActiveContract: Boolean(activeContract),

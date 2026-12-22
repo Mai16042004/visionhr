@@ -318,8 +318,9 @@ export default function Payroll() {
               onChange={(e) => setSelectedMonth(e.target.value)}
               style={selectStyle}
             >
-              <option value="2026-11">Tháng 11/2026 (Hiện tại)</option>
-              <option value="2026-10">Tháng 10/2026 (Đã qua)</option>
+              <option value="2026-12">Tháng 12/2026 (Hiện tại)</option>
+              <option value="2026-11">Tháng 11/2026</option>
+              <option value="2026-10">Tháng 10/2026</option>
               <option value="2026-09">Tháng 09/2026</option>
             </select>
           </div>
@@ -714,14 +715,14 @@ export default function Payroll() {
 
                 <div style={slipRowStyle}>
                   <div>
-                    <span style={{ color: '#475569' }}>Ngày công thực tế (Kiosk AI)</span>
+                    <span style={{ color: '#475569' }}>Ngày công tính lương (Thực tế + Phép + Lễ)</span>
                     <div style={{ fontSize: 11, color: '#64748b' }}>
-                      Công thức: (Lương CB ÷ 26 ngày) × {selectedSlip.workDays || 26} công
+                      Ca Hành chính 8h = 1.0 công • Ca gãy 4h = 0.5 công • ({selectedSlip.workDays ?? 0}/26 công)
                     </div>
                   </div>
                   <strong style={{ color: '#0f172a' }}>
                     {formatVND(
-                      Math.round((Number(selectedSlip.baseSalary) / 26) * Number(selectedSlip.workDays || 26))
+                      Math.round((Number(selectedSlip.baseSalary) / 26) * Number(selectedSlip.workDays || 0))
                     )}
                   </strong>
                 </div>
@@ -730,7 +731,7 @@ export default function Payroll() {
                   <div>
                     <span style={{ color: '#475569' }}>Lương làm thêm giờ (Tăng ca OT)</span>
                     <div style={{ fontSize: 11, color: '#d97706' }}>
-                      {selectedSlip.otHours || 0} giờ làm thêm (150% ngày thường, 200% Chủ Nhật)
+                      {selectedSlip.otHours || 0} giờ (Thường ×150%, Chủ Nhật ×200%, Lễ/Tết ×300%)
                     </div>
                   </div>
                   <strong style={{ color: '#d97706' }}>+{formatVND(selectedSlip.otPay)}</strong>
@@ -741,13 +742,25 @@ export default function Payroll() {
                   <strong style={{ color: '#0f172a' }}>+{formatVND(selectedSlip.allowance || 800000)}</strong>
                 </div>
 
-                <div style={slipRowStyle}>
-                  <div>
-                    <span style={{ color: '#dc2626' }}>Khấu trừ Bảo hiểm bắt buộc (10.5%)</span>
-                    <div style={{ fontSize: 11, color: '#64748b' }}>BHXH (8%) + BHYT (1.5%) + BHTN (1%)</div>
-                  </div>
-                  <strong style={{ color: '#dc2626' }}>-{formatVND(selectedSlip.insuranceDeduction || 0)}</strong>
-                </div>
+                {(() => {
+                  const totalIns = Number(selectedSlip.insuranceDeduction || 0);
+                  const bhxhPart = Math.round((totalIns * 8) / 10.5);
+                  const bhytPart = Math.round((totalIns * 1.5) / 10.5);
+                  const bhtnPart = Math.max(0, totalIns - bhxhPart - bhytPart);
+                  return (
+                    <div style={{ ...slipRowStyle, flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ color: '#dc2626', fontWeight: 600 }}>Khấu trừ Bảo hiểm bắt buộc (Luật BHXH 2024)</span>
+                        <strong style={{ color: '#dc2626' }}>-{formatVND(totalIns)}</strong>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, fontSize: 11, color: '#64748b', background: '#fef2f2', padding: '6px 10px', borderRadius: 6 }}>
+                        <div>BHXH (8%): <strong style={{ color: '#991b1b' }}>{formatVND(bhxhPart)}</strong></div>
+                        <div>BHYT (1.5%): <strong style={{ color: '#991b1b' }}>{formatVND(bhytPart)}</strong></div>
+                        <div>BHTN (1%): <strong style={{ color: '#991b1b' }}>{formatVND(bhtnPart)}</strong></div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Dòng Thực lĩnh */}
                 <div

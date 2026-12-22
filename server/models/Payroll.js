@@ -1,7 +1,51 @@
 const pool = require('../config/db');
 const Schedule = require('./Schedule');
 const { calculateEmployeePayroll } = require('../services/payrollService');
+const {
+  getLaborPolicy,
+  getHolidaySet,
+  enumerateWorkingDatesInMonth,
+  classifyLeaveType,
+} = require('../services/laborPolicyService');
 const { getVNMonthStr } = require('../utils/vnTime');
+
+let decimalWorkDaysEnsured = false;
+
+async function ensureDecimalWorkDaysColumn() {
+  if (decimalWorkDaysEnsured) return;
+  try {
+    if (pool.isPostgres) {
+      await pool.query('ALTER TABLE bang_luong ALTER COLUMN so_ngay_cong TYPE NUMERIC(5,1)');
+    } else {
+      await pool.query('ALTER TABLE bang_luong MODIFY COLUMN so_ngay_cong DECIMAL(5,1) DEFAULT 0');
+    }
+    decimalWorkDaysEnsured = true;
+  } catch (err) {
+    console.warn('[Payroll.ensureDecimalWorkDaysColumn] warning:', err.message);
+    decimalWorkDaysEnsured = true;
+  }
+}
+
+function computeShiftWorkUnit(shiftStart, shiftEnd, shiftName = '') {
+  const nameLower = String(shiftName || '').toLowerCase();
+  if (nameLower.includes('hành chính')) return 1.0;
+  if (shiftStart && shiftEnd) {
+    const [sh, sm] = String(shiftStart).split(':').map(Number);
+    const [eh, em] = String(shiftEnd).split(':').map(Number);
+    if (Number.isFinite(sh) && Number.isFinite(eh)) {
+      let mins = eh * 60 + (em || 0) - (sh * 60 + (sm || 0));
+      if (mins <= 0) mins += 24 * 60;
+      // Trừ 60 phút nghỉ trưa nếu ca vắt qua khung 12:00 - 13:00
+      if (sh < 12 && eh >= 14) mins -= 60;
+      const hours = mins / 60;
+      return hours <= 5.5 ? 0.5 : 1.0;
+    }
+  }
+  if (nameLower.includes('sáng') || nameLower.includes('chiều') || nameLower.includes('tối')) {
+    return 0.5;
+  }
+  return 1.0;
+}
 
 const PAYROLL_SELECT_COLS = `
   p.ma_bang_luong AS id, p.ma_nhan_vien AS employeeId,
@@ -24,7 +68,13 @@ const Payroll = {
    */
   async calculateAndSync(targetMonth) {
     const month = targetMonth || getVNMonthStr();
-    const standardDays = 26; // Chuẩn 26 ngày công/tháng (theo Điều 105 Bộ luật Lao động 2019)
+    await ensureDecimalWorkDaysColumn();
+    const [policy, holidaySet] = await Promise.all([getLaborPolicy(), getHolidaySet()]);
+    const standardDays = Number(policy.internalRules?.standardWorkDaysPerMonth || 26);
+    const weekdayMul = Number(policy.overtimeRates?.weekdayMultiplier || 1.5);
+    const weekendMul = Number(policy.overtimeRates?.weekendMultiplier || 2.0);
+    const holidayMul = Number(policy.overtimeRates?.holidayMultiplier || 3.0);
+    const unpaidThreshold = Number(policy.insurance?.unpaidThresholdWorkingDays || 14);
 
     // Đồng bộ các ca Chủ Nhật trên Lịch làm việc vào bảng don_tang_ca trước khi tính lương
     await Schedule.syncSundayOvertime().catch(() => {});
@@ -49,70 +99,106 @@ const Payroll = {
     }
     const employees = Array.from(empMap.values());
 
-    // 2. Lấy số ngày công từ bảng cham_cong trong tháng
-    // [MySQL Workbench gốc]: COUNT(DISTINCT DATE(ngay)) / DATE_FORMAT(ngay, '%Y-%m')
-    const monthFilterNgay = pool.isPostgres ? "TO_CHAR(ngay, 'YYYY-MM') = ?" : "DATE_FORMAT(ngay, '%Y-%m') = ?";
-    const dateExpr = pool.isPostgres ? 'ngay::date' : 'DATE(ngay)';
+    // 2. Lấy chi tiết từng ngày đi làm từ cham_cong + ca làm việc để tính đúng hệ số công (Ca Hành chính 8h = 1.0 công, Ca gãy 4h = 0.5 công)
+    const monthFilterNgay = pool.isPostgres ? "TO_CHAR(a.ngay, 'YYYY-MM') = ?" : "DATE_FORMAT(a.ngay, '%Y-%m') = ?";
+    const dateFmtA = pool.isPostgres ? "TO_CHAR(a.ngay, 'YYYY-MM-DD')" : "DATE_FORMAT(a.ngay, '%Y-%m-%d')";
+    const dateColA = pool.isPostgres ? 'a.ngay::date' : 'DATE(a.ngay)';
+    const dateColL = pool.isPostgres ? 'l.ngay_lam_viec::date' : 'DATE(l.ngay_lam_viec)';
     const [attRows] = await pool.query(
       `
-      SELECT ma_nhan_vien, COUNT(DISTINCT ${dateExpr}) as workDays
-      FROM cham_cong
-      WHERE ${monthFilterNgay} AND (trang_thai IS NULL OR trang_thai != 'vang_mat')
-      GROUP BY ma_nhan_vien
+      SELECT a.ma_nhan_vien, ${dateFmtA} AS workDate,
+             ca.ten_ca AS shiftName, ca.gio_bat_dau AS shiftStart, ca.gio_ket_thuc AS shiftEnd
+      FROM cham_cong a
+      LEFT JOIN lich_lam_viec l ON l.ma_nhan_vien = a.ma_nhan_vien AND ${dateColL} = ${dateColA}
+      LEFT JOIN ca_lam_viec ca ON ca.ma_ca = l.ma_ca
+      WHERE ${monthFilterNgay} AND (a.trang_thai IS NULL OR a.trang_thai != 'vang_mat')
     `,
       [month]
     );
-    const attMap = new Map();
-    attRows.forEach((r) => attMap.set(r.ma_nhan_vien, Number(r.workDays || 0)));
 
-    // 3. Lấy số ngày nghỉ trong tháng: chỉ cộng công hưởng lương cho đơn "Nghỉ phép năm" (trừ quỹ 12 phép/năm),
-    // còn "Nghỉ không lương / Chế độ khác" không cộng ngày công; nếu nghỉ không lương >= 14 ngày/tháng thì không trích BHXH tháng đó.
-    const leaveDaysExpr = pool.isPostgres ? 'SUM((den_ngay::date - tu_ngay::date) + 1)' : 'SUM(DATEDIFF(den_ngay, tu_ngay) + 1)';
-    const monthFilterTuNgay = pool.isPostgres ? "TO_CHAR(tu_ngay, 'YYYY-MM') = ?" : "DATE_FORMAT(tu_ngay, '%Y-%m') = ?";
+    const attDatesByEmp = new Map(); // empId -> Map<dateStr, workUnit (0.5 or 1.0)>
+    for (const r of attRows) {
+      if (!attDatesByEmp.has(r.ma_nhan_vien)) attDatesByEmp.set(r.ma_nhan_vien, new Map());
+      const unit = computeShiftWorkUnit(r.shiftStart, r.shiftEnd, r.shiftName);
+      const dayMap = attDatesByEmp.get(r.ma_nhan_vien);
+      // Nếu 1 ngày làm 2 ca gãy -> cộng dồn tối đa 1.0 công
+      const prev = dayMap.get(r.workDate) || 0;
+      dayMap.set(r.workDate, Math.min(1.0, prev + unit));
+    }
+
+    // 3. Lấy đơn nghỉ phép đã duyệt giao với tháng đang tính (tách 4 loại chuẩn, KHÔNG tính trùng ngày đã đi làm & loại Chủ Nhật/Lễ)
+    const [myYear, myMonth] = month.split('-').map(Number);
+    const lastDayOfMonth = new Date(myYear, myMonth, 0).getDate();
+    const monthStartStr = `${month}-01`;
+    const monthEndStr = `${month}-${String(lastDayOfMonth).padStart(2, '0')}`;
+    const fromFmt = pool.isPostgres ? "TO_CHAR(tu_ngay, 'YYYY-MM-DD')" : "DATE_FORMAT(tu_ngay, '%Y-%m-%d')";
+    const toFmt = pool.isPostgres ? "TO_CHAR(den_ngay, 'YYYY-MM-DD')" : "DATE_FORMAT(den_ngay, '%Y-%m-%d')";
+    const fromCol = pool.isPostgres ? 'tu_ngay::date' : 'DATE(tu_ngay)';
+    const toCol = pool.isPostgres ? 'den_ngay::date' : 'DATE(den_ngay)';
+
     const [leaveRows] = await pool.query(
       `
-      SELECT ma_nhan_vien, loai_phep AS type, ${leaveDaysExpr} AS leaveDays
+      SELECT ma_nhan_vien, loai_phep AS type, ${fromFmt} AS fromDate, ${toFmt} AS toDate
       FROM don_nghi_phep
-      WHERE trang_thai = 'da_duyet' AND ${monthFilterTuNgay}
-      GROUP BY ma_nhan_vien, loai_phep
+      WHERE trang_thai = 'da_duyet' AND ${fromCol} <= ? AND ${toCol} >= ?
     `,
-      [month]
+      [monthEndStr, monthStartStr]
     );
-    const leaveMap = new Map();
-    const unpaidLeaveMap = new Map();
-    leaveRows.forEach((r) => {
-      const t = String(r.type || '').toLowerCase();
-      const days = Number(r.leaveDays || 0);
-      const isPaidAnnual =
-        t.includes('phép năm') ||
-        (!t.includes('không lương') && !t.includes('thai sản') && !t.includes('chế độ') && !t.includes('việc riêng') && !t.includes('bệnh'));
-      if (isPaidAnnual) {
-        leaveMap.set(r.ma_nhan_vien, (leaveMap.get(r.ma_nhan_vien) || 0) + days);
-      } else {
-        unpaidLeaveMap.set(r.ma_nhan_vien, (unpaidLeaveMap.get(r.ma_nhan_vien) || 0) + days);
-      }
-    });
 
-    // 4. Lấy tổng số giờ tăng ca (da_duyet) trong tháng (Ngày thường x1.5, Chủ Nhật x2.0 theo Điều 98 BLLĐ 2019)
-    // [MySQL Workbench gốc]: DAYOFWEEK(ngay) = 1 (CN)
-    const isSundaySql = pool.isPostgres ? 'EXTRACT(DOW FROM ngay) = 0' : 'DAYOFWEEK(ngay) = 1';
+    const paidLeaveDatesByEmp = new Map(); // empId -> Set<dateStr>
+    const unpaidDatesByEmp = new Map(); // empId -> Set<dateStr>
+    const maternityDatesByEmp = new Map(); // empId -> Set<dateStr>
+
+    for (const r of leaveRows) {
+      const workingDates = enumerateWorkingDatesInMonth(r.fromDate, r.toDate, month, holidaySet);
+      const cat = classifyLeaveType(r.type);
+      const isMaternity = String(r.type || '').toLowerCase().includes('thai sản');
+      for (const ds of workingDates) {
+        if (cat === 'annual_paid' || cat === 'special_paid') {
+          if (!paidLeaveDatesByEmp.has(r.ma_nhan_vien)) paidLeaveDatesByEmp.set(r.ma_nhan_vien, new Set());
+          paidLeaveDatesByEmp.get(r.ma_nhan_vien).add(ds);
+        } else {
+          if (!unpaidDatesByEmp.has(r.ma_nhan_vien)) unpaidDatesByEmp.set(r.ma_nhan_vien, new Set());
+          unpaidDatesByEmp.get(r.ma_nhan_vien).add(ds);
+          if (isMaternity) {
+            if (!maternityDatesByEmp.has(r.ma_nhan_vien)) maternityDatesByEmp.set(r.ma_nhan_vien, new Set());
+            maternityDatesByEmp.get(r.ma_nhan_vien).add(ds);
+          }
+        }
+      }
+    }
+
+    // Các ngày nghỉ Lễ hưởng nguyên lương rơi vào tháng này (trừ Chủ Nhật)
+    const monthPaidHolidays = (policy.holidays || [])
+      .filter((h) => h.paid !== false && h.date.startsWith(`${month}-`))
+      .filter((h) => {
+        const [y, m, d] = h.date.split('-').map(Number);
+        return new Date(y, m - 1, d, 12, 0, 0).getDay() !== 0;
+      })
+      .map((h) => h.date);
+
+    // 4. Lấy chi tiết đơn tăng ca (da_duyet) trong tháng (Ngày thường x1.5, Chủ Nhật x2.0, Ngày Lễ x3.0 theo Điều 98 BLLĐ 2019)
+    const monthFilterOt = pool.isPostgres ? "TO_CHAR(ngay, 'YYYY-MM') = ?" : "DATE_FORMAT(ngay, '%Y-%m') = ?";
+    const otDateFmt = pool.isPostgres ? "TO_CHAR(ngay, 'YYYY-MM-DD')" : "DATE_FORMAT(ngay, '%Y-%m-%d')";
     const [otRows] = await pool.query(
       `
-      SELECT ma_nhan_vien,
-             SUM(so_gio) AS totalOtHours,
-             SUM(CASE WHEN ${isSundaySql} THEN so_gio * 2.0 ELSE so_gio * 1.5 END) AS weightedOtHours
+      SELECT ma_nhan_vien, ${otDateFmt} AS otDate, so_gio AS hours
       FROM don_tang_ca
-      WHERE trang_thai = 'da_duyet' AND ${monthFilterNgay}
-      GROUP BY ma_nhan_vien
+      WHERE trang_thai = 'da_duyet' AND ${monthFilterOt}
     `,
       [month]
     );
     const otMap = new Map();
     const weightedOtMap = new Map();
-    otRows.forEach((r) => {
-      otMap.set(r.ma_nhan_vien, Number(r.totalOtHours || 0));
-      weightedOtMap.set(r.ma_nhan_vien, Number(r.weightedOtHours || 0));
-    });
+    for (const r of otRows) {
+      const hrs = Number(r.hours || 0);
+      const isHoliday = holidaySet.has(r.otDate);
+      const [y, m, d] = String(r.otDate || '').split('-').map(Number);
+      const isSunday = y && m && d ? new Date(y, m - 1, d, 12, 0, 0).getDay() === 0 : false;
+      const mul = isHoliday ? holidayMul : isSunday ? weekendMul : weekdayMul;
+      otMap.set(r.ma_nhan_vien, (otMap.get(r.ma_nhan_vien) || 0) + hrs);
+      weightedOtMap.set(r.ma_nhan_vien, (weightedOtMap.get(r.ma_nhan_vien) || 0) + hrs * mul);
+    }
 
     // 5. Tính toán chi tiết cho từng nhân viên
     const upsertPayrollSql = pool.isPostgres
@@ -145,19 +231,53 @@ const Payroll = {
       const empStandardDays = Number(emp.so_cong_chuan) || standardDays;
       const baseSalary = Number(emp.luong_co_ban) || (emp.chuc_vu === 'Trưởng phòng' ? 25000000 : 16000000);
       const salaryPercentage = emp.phan_tram_luong !== null && emp.phan_tram_luong !== undefined ? Number(emp.phan_tram_luong) : 100;
-      const unpaidDays = unpaidLeaveMap.get(emp.ma_nhan_vien) || 0;
-      const insuranceSalary =
-        emp.loai_hop_dong === 'thoi_vu' || unpaidDays >= 14
-          ? 0
-          : emp.luong_dong_bao_hiem !== null && emp.luong_dong_bao_hiem !== undefined
-            ? Number(emp.luong_dong_bao_hiem)
-            : null;
-      const rawDays = attMap.get(emp.ma_nhan_vien) || 0;
-      const leaveDays = leaveMap.get(emp.ma_nhan_vien) || 0;
-      const actualWorkDays = Math.min(empStandardDays, rawDays + leaveDays);
 
-      const otHours = otMap.get(emp.ma_nhan_vien) || 0;
-      const weightedOtHours = weightedOtMap.get(emp.ma_nhan_vien) || 0;
+      const dayMap = attDatesByEmp.get(emp.ma_nhan_vien) || new Map();
+      const paidLeaveSet = paidLeaveDatesByEmp.get(emp.ma_nhan_vien) || new Set();
+      const unpaidSet = unpaidDatesByEmp.get(emp.ma_nhan_vien) || new Set();
+      const maternitySet = maternityDatesByEmp.get(emp.ma_nhan_vien) || new Set();
+
+      // 1) Công đi làm thực tế (Ca Hành chính = 1.0, Ca gãy 4h = 0.5)
+      let workedDays = 0;
+      let holidayWorkedBonusHours = 0;
+      for (const [dateStr, unit] of dayMap.entries()) {
+        workedDays += unit;
+        // Nếu nhân viên đi làm đúng ngày Lễ -> hưởng lương x3 (100% đã tính trong công + 200% cộng vào OT)
+        if (holidaySet.has(dateStr)) {
+          holidayWorkedBonusHours += unit * 8 * Math.max(0, holidayMul - 1);
+        }
+      }
+
+      // 2) Công nghỉ phép năm & việc riêng hưởng lương (KHÔNG cộng trùng ngày đã đi làm)
+      let paidLeaveDays = 0;
+      for (const ds of paidLeaveSet) {
+        if (!dayMap.has(ds)) paidLeaveDays += 1;
+      }
+
+      // 3) Công nghỉ Lễ hưởng nguyên lương (chỉ cộng nếu nhân viên có chấm công/hoạt động trong tháng và chưa tính trùng ngày đi làm)
+      let paidHolidayDays = 0;
+      if (workedDays > 0 || paidLeaveDays > 0) {
+        for (const hDate of monthPaidHolidays) {
+          if (!dayMap.has(hDate) && !paidLeaveSet.has(hDate) && !unpaidSet.has(hDate)) {
+            paidHolidayDays += 1;
+          }
+        }
+      }
+
+      const actualWorkDays = Math.min(empStandardDays, Math.round((workedDays + paidLeaveDays + paidHolidayDays) * 10) / 10);
+
+      // Quy tắc Bảo hiểm (Luật BHXH 2024): nghỉ không lương / BHXH >= 14 ngày làm việc/tháng -> chỉ miễn 8% BHXH & 1% BHTN (giữ BHYT 1.5%, trừ thai sản/thời vụ/thử việc)
+      const unpaidDays = unpaidSet.size;
+      const isNoInsuranceContract = emp.loai_hop_dong === 'thoi_vu' || emp.loai_hop_dong === 'thu_viec';
+      const exemptSocialUnemployment = unpaidDays >= unpaidThreshold;
+      const exemptBhyt = isNoInsuranceContract || maternitySet.size >= unpaidThreshold || (exemptSocialUnemployment && Boolean(policy.insurance?.exemptBhytOnUnpaidThreshold));
+      const insuranceSalary =
+        emp.luong_dong_bao_hiem !== null && emp.luong_dong_bao_hiem !== undefined
+          ? Number(emp.luong_dong_bao_hiem)
+          : null;
+
+      const otHours = (otMap.get(emp.ma_nhan_vien) || 0) + (holidayWorkedBonusHours > 0 ? Math.round((holidayWorkedBonusHours / Math.max(1, holidayMul - 1)) * 10) / 10 : 0);
+      const weightedOtHours = (weightedOtMap.get(emp.ma_nhan_vien) || 0) + holidayWorkedBonusHours;
 
       const { effectiveBaseSalary, otPay, insuranceDeduction, allowance, netSalary } = calculateEmployeePayroll({
         baseSalary,
@@ -167,6 +287,9 @@ const Payroll = {
         position: emp.chuc_vu,
         insuranceSalary,
         salaryPercentage,
+        insuranceRates: policy.insurance,
+        exemptSocialUnemployment,
+        exemptBhyt,
       });
 
       await pool.query(

@@ -23,12 +23,43 @@ import Table, { Column } from '../../components/Table/Table';
 import Button from '../../components/Button/Button';
 import Modal from '../../components/Modal/Modal';
 import { useAuthStore } from '../../store/authStore';
-import { LeaveRequest, LeaveStatus } from '../../types';
+import { LeaveRequest, LeaveStatus, Employee } from '../../types';
 import { emitSystemNotification } from '../../utils/notificationService';
+import { getLaborPolicy, LaborPolicyConfig } from '../../services/policyApi';
+import { getEmployees } from '../../services/employeeApi';
 
-const LEAVE_TYPES = ['Nghỉ phép năm', 'Nghỉ không lương / Chế độ khác'];
+const LEAVE_TYPES = [
+  'Nghỉ phép năm',
+  'Nghỉ việc riêng hưởng lương (Cưới hỏi, Tang chế)',
+  'Nghỉ không hưởng lương',
+  'Nghỉ chế độ BHXH (Ốm đau, Thai sản)',
+];
 
-const emptyForm = { type: 'Nghỉ phép năm', fromDate: '', toDate: '', reason: '' };
+const emptyForm = { employeeId: '', type: 'Nghỉ phép năm', fromDate: '', toDate: '', reason: '' };
+
+function classifyLeaveUi(rawType: string): 'annual_paid' | 'special_paid' | 'social_insurance' | 'unpaid' {
+  const t = String(rawType || '').toLowerCase();
+  if (t.includes('việc riêng') || t.includes('điều 115') || t.includes('cưới') || t.includes('tang')) return 'special_paid';
+  if (t.includes('bhxh') || t.includes('ốm') || t.includes('thai sản') || t.includes('chế độ')) return 'social_insurance';
+  if (t.includes('không lương') || t.includes('không hưởng lương')) return 'unpaid';
+  return 'annual_paid';
+}
+
+function countWorkingDaysClient(fromStr: string, toStr: string, holidaySet: Set<string>): number {
+  if (!fromStr || !toStr || toStr < fromStr) return 0;
+  const [sy, sm, sd] = fromStr.split('-').map(Number);
+  const [ey, em, ed] = toStr.split('-').map(Number);
+  const start = new Date(sy, (sm || 1) - 1, sd || 1, 12, 0, 0);
+  const end = new Date(ey, (em || 1) - 1, ed || 1, 12, 0, 0);
+  let count = 0;
+  for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+    if (d.getDay() === 0) continue; // Chủ Nhật
+    const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (holidaySet.has(ds)) continue; // Ngày nghỉ Lễ
+    count++;
+  }
+  return count;
+}
 
 function addDaysToDateStr(dateStr: string, daysToAdd: number): string {
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -39,11 +70,14 @@ function addDaysToDateStr(dateStr: string, daysToAdd: number): string {
 export default function Leave() {
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
   const [quota, setQuota] = useState<LeaveQuotaSummary | null>(null);
+  const [policy, setPolicy] = useState<LaborPolicyConfig | null>(null);
+  const [employees, setEmployees] = useState<Employee[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const user = useAuthStore((s) => s.user);
   const role = user?.role;
+  const isHrOrAdmin = role === 'admin' || role === 'hr';
   const canApprove = role === 'admin' || role === 'hr' || role === 'manager';
 
   const load = () => {
@@ -53,8 +87,13 @@ export default function Leave() {
 
   useEffect(() => {
     load();
-  }, []);
+    getLaborPolicy().then(setPolicy).catch(() => {});
+    if (isHrOrAdmin) {
+      getEmployees().then(setEmployees).catch(() => setEmployees([]));
+    }
+  }, [isHrOrAdmin]);
 
+  const holidaySet = new Set((policy?.holidays || []).map((h) => h.date));
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const tomorrowStr = addDaysToDateStr(todayStr, 1);
@@ -64,21 +103,30 @@ export default function Leave() {
   const remainingAnnualDays = quota ? quota.remainingAnnualDays : 12;
   const usedUnpaidDays = quota ? quota.usedUnpaidDays : 0;
 
-  // Tổng số đơn chờ duyệt
-  const pendingRequestsCount = requests.filter((r) => r.status === 'cho_duyet').length;
+  // Tổng số đơn chờ duyệt & các đơn sắp tới ngày nghỉ trong vòng 5 ngày (nhắc duyệt trước 3-5 ngày)
+  const pendingRequests = requests.filter((r) => r.status === 'cho_duyet');
+  const pendingRequestsCount = pendingRequests.length;
+  const urgentPendingRequests = pendingRequests.filter((r) => {
+    const fStr = String(r.fromDate || '').slice(0, 10);
+    if (!fStr) return false;
+    const diff = Math.round((new Date(fStr + 'T12:00:00').getTime() - new Date(todayStr + 'T12:00:00').getTime()) / (1000 * 3600 * 24));
+    return diff <= 5;
+  });
 
-  // Tính số ngày của form đang tạo
-  const formLeaveDays =
+  // Tính số ngày làm việc thực tế của form đang tạo (loại Chủ Nhật & Ngày lễ)
+  const formCalendarDays =
     form.fromDate && form.toDate && new Date(form.toDate) >= new Date(form.fromDate)
-      ? Math.round(
-          (new Date(form.toDate).getTime() - new Date(form.fromDate).getTime()) /
-            (1000 * 3600 * 24)
-        ) + 1
+      ? Math.round((new Date(form.toDate).getTime() - new Date(form.fromDate).getTime()) / (1000 * 3600 * 24)) + 1
       : 0;
+  const formLeaveDays = countWorkingDaysClient(form.fromDate, form.toDate, holidaySet);
+  const excludedOffDays = Math.max(0, formCalendarDays - formLeaveDays);
 
-  const isAnnualPaidType = form.type === 'Nghỉ phép năm';
-  const requiredNoticeDays = isAnnualPaidType ? (formLeaveDays >= 3 ? 3 : 1) : 0;
-  const minAllowedFromDate = isAnnualPaidType ? tomorrowStr : todayStr;
+  const formCategory = classifyLeaveUi(form.type);
+  const isAnnualPaidType = formCategory === 'annual_paid';
+  const shortNotice = policy?.internalRules?.noticeShortLeaveDays ?? 1;
+  const longNotice = policy?.internalRules?.noticeLongLeaveDays ?? 3;
+  const requiredNoticeDays = isAnnualPaidType && !isHrOrAdmin ? (formLeaveDays >= 3 ? longNotice : shortNotice) : 0;
+  const minAllowedFromDate = isHrOrAdmin ? '' : isAnnualPaidType ? tomorrowStr : todayStr;
   const advanceDaysGiven =
     form.fromDate
       ? Math.round(
@@ -86,8 +134,9 @@ export default function Leave() {
             (1000 * 3600 * 24)
         )
       : 0;
-  const isNoticeTooShort = isAnnualPaidType && Boolean(form.fromDate) && advanceDaysGiven < requiredNoticeDays;
-  const isExceedingQuota = isAnnualPaidType && (remainingAnnualDays <= 0 || (formLeaveDays > 0 && formLeaveDays > remainingAnnualDays));
+  const isNoticeTooShort = !isHrOrAdmin && isAnnualPaidType && Boolean(form.fromDate) && advanceDaysGiven < requiredNoticeDays;
+  const isExceedingQuota =
+    !isHrOrAdmin && isAnnualPaidType && (remainingAnnualDays <= 0 || (formLeaveDays > 0 && formLeaveDays > remainingAnnualDays));
 
   const handleApprove = async (id: number) => {
     try {
@@ -106,11 +155,15 @@ export default function Leave() {
   };
 
   const handleReject = async (id: number) => {
-    const reason = window.prompt('Lý do từ chối (tùy chọn):');
+    const reason = window.prompt('Nhập lý do từ chối đơn nghỉ phép (bắt buộc):');
     if (reason === null) return;
+    if (!reason.trim()) {
+      alert('Vui lòng nhập lý do từ chối cụ thể để nhân viên nắm rõ!');
+      return;
+    }
     try {
       const targetReq = requests.find((r) => r.id === id);
-      await rejectLeaveRequest(id, reason);
+      await rejectLeaveRequest(id, reason.trim());
       emitSystemNotification({
         title: 'Đã TỪ CHỐI đơn nghỉ phép',
         message: `Đơn xin nghỉ của ${targetReq?.employeeName || 'nhân viên'} đã bị từ chối.${reason ? ' Lý do: ' + reason : ''}`,
@@ -153,7 +206,7 @@ export default function Leave() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (form.fromDate < todayStr) {
+    if (!isHrOrAdmin && form.fromDate < todayStr) {
       alert('Không thể chọn ngày bắt đầu nghỉ trong quá khứ. Vui lòng chọn từ hôm nay trở đi.');
       return;
     }
@@ -161,18 +214,31 @@ export default function Leave() {
       alert('Ngày bắt đầu phải trước ngày kết thúc.');
       return;
     }
+    if (formLeaveDays <= 0) {
+      alert('Khoảng ngày bạn chọn chỉ rơi vào Chủ Nhật hoặc Ngày nghỉ Lễ (đã được nghỉ hưởng nguyên lương), không cần tạo đơn.');
+      return;
+    }
     if (isNoticeTooShort) {
-      alert(`Đơn "Nghỉ phép năm" ${formLeaveDays || 1} ngày phải gửi trước tối thiểu ${requiredNoticeDays} ngày so với ngày bắt đầu nghỉ!`);
+      alert(`Theo Quy chế nội bộ công ty, đơn "Nghỉ phép năm" ${formLeaveDays} ngày làm việc phải gửi trước tối thiểu ${requiredNoticeDays} ngày so với ngày bắt đầu nghỉ!`);
       return;
     }
     if (isExceedingQuota) {
-      alert(`Quỹ phép năm theo hợp đồng chỉ còn ${remainingAnnualDays}/${annualQuota} ngày. Vui lòng giảm số ngày hoặc chọn "Nghỉ không lương / Chế độ khác"!`);
+      alert(`Quỹ phép năm theo hợp đồng chỉ còn ${remainingAnnualDays}/${annualQuota} ngày. Vui lòng giảm số ngày hoặc chọn "Nghỉ không hưởng lương"!`);
       return;
     }
 
     setSaving(true);
     try {
-      await createLeaveRequest({ ...form });
+      const payload: any = {
+        type: form.type,
+        fromDate: form.fromDate,
+        toDate: form.toDate,
+        reason: form.reason,
+      };
+      if (isHrOrAdmin && form.employeeId) {
+        payload.employeeId = Number(form.employeeId);
+      }
+      await createLeaveRequest(payload);
       emitSystemNotification({
         title: 'Đã tạo đơn xin nghỉ phép mới',
         message: `Đơn xin ${form.type} (${form.fromDate} đến ${form.toDate}, ${formLeaveDays} ngày) đã được gửi và đang chờ duyệt.`,
@@ -210,17 +276,20 @@ export default function Leave() {
       key: 'type',
       label: 'Loại nghỉ',
       render: (row) => {
-        const lower = (row.type || '').toLowerCase();
-        const isPaid =
-          lower.includes('phép năm') ||
-          (!lower.includes('không lương') && !lower.includes('thai sản') && !lower.includes('chế độ') && !lower.includes('việc riêng') && !lower.includes('bệnh'));
+        const cat = classifyLeaveUi(row.type || '');
+        const styleMap = {
+          annual_paid: { bg: '#eff6ff', color: '#1e40af', border: '#bfdbfe', sub: '✓ Hưởng lương • Trừ phép năm', subColor: '#15803d' },
+          special_paid: { bg: '#ecfdf5', color: '#065f46', border: '#a7f3d0', sub: '✓ Hưởng lương (Đ115) • Không trừ phép', subColor: '#047857' },
+          social_insurance: { bg: '#f5f3ff', color: '#5b21b6', border: '#ddd6fe', sub: '• Chế độ BHXH chi trả • Không trừ phép', subColor: '#6d28d9' },
+          unpaid: { bg: '#fef3c7', color: '#92400e', border: '#fde68a', sub: '• Nghỉ không hưởng lương', subColor: '#b45309' },
+        }[cat];
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
             <span
               style={{
-                background: isPaid ? '#eff6ff' : '#fef3c7',
-                color: isPaid ? '#1e40af' : '#92400e',
-                border: `1px solid ${isPaid ? '#bfdbfe' : '#fde68a'}`,
+                background: styleMap.bg,
+                color: styleMap.color,
+                border: `1px solid ${styleMap.border}`,
                 padding: '2px 8px',
                 borderRadius: 6,
                 fontSize: 12,
@@ -229,14 +298,8 @@ export default function Leave() {
             >
               {row.type}
             </span>
-            <span
-              style={{
-                fontSize: 11,
-                fontWeight: 700,
-                color: isPaid ? '#15803d' : '#b45309',
-              }}
-            >
-              {isPaid ? '✓ Nghỉ có lương' : '• Nghỉ không lương'}
+            <span style={{ fontSize: 11, fontWeight: 700, color: styleMap.subColor }}>
+              {styleMap.sub}
             </span>
           </div>
         );
@@ -365,6 +428,42 @@ export default function Leave() {
         >
           + Tạo đơn nghỉ phép
         </Button>
+      </div>
+
+      {/* BANNER THÔNG BÁO DUYỆT PHÉP TRƯỚC 3-5 NGÀY */}
+      <div
+        style={{
+          padding: '12px 16px',
+          borderRadius: 10,
+          marginBottom: 16,
+          background: canApprove && urgentPendingRequests.length > 0 ? '#fffbeb' : '#f0f9ff',
+          border: `1px solid ${canApprove && urgentPendingRequests.length > 0 ? '#fcd34d' : '#bae6fd'}`,
+          color: canApprove && urgentPendingRequests.length > 0 ? '#92400e' : '#0c4a6e',
+          fontSize: 13,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+        }}
+      >
+        <Clock size={18} style={{ flexShrink: 0 }} />
+        <div>
+          <strong>Thông báo quy trình duyệt phép (Trước 3–5 ngày):</strong>{' '}
+          {canApprove ? (
+            urgentPendingRequests.length > 0 ? (
+              <span>
+                Hiện có <strong>{urgentPendingRequests.length} đơn đang chờ duyệt</strong> sắp tới ngày nghỉ trong vòng 5 ngày tới — Quản lý / HR vui lòng xét duyệt sớm trước 3–5 ngày để nhân viên chủ động sắp xếp công việc!
+              </span>
+            ) : (
+              <span>
+                Mọi đơn xin nghỉ cần được Quản lý / HR xem xét phê duyệt <strong>trước ngày bắt đầu nghỉ từ 3–5 ngày</strong> (bắt buộc nêu rõ lý do nếu Từ chối).
+              </span>
+            )
+          ) : (
+            <span>
+              Đơn xin nghỉ phép sẽ được Quản lý / HR xét duyệt <strong>trước ngày nghỉ 3–5 ngày</strong>. Theo <em>Quy chế nội bộ công ty</em>, nghỉ phép năm 1–2 ngày cần gửi trước ≥ {shortNotice} ngày, từ 3 ngày trở lên gửi trước ≥ {longNotice} ngày (tự động loại trừ Chủ Nhật & Ngày nghỉ Lễ).
+            </span>
+          )}
+        </div>
       </div>
 
       {/* KPI STATS: QUỸ 12 NGÀY PHÉP NĂM THEO HỢP ĐỒNG & NGHỈ KHÔNG LƯƠNG */}
@@ -560,36 +659,74 @@ export default function Leave() {
               {isAnnualPaidType ? (
                 <>
                   <div style={{ fontWeight: 700, marginBottom: 2 }}>
-                    Quỹ phép năm theo Hợp đồng: {remainingAnnualDays}/{annualQuota} ngày còn lại
+                    Quỹ phép năm {quota?.year || now.getFullYear()}: {remainingAnnualDays}/{annualQuota} ngày còn lại
+                    {quota?.seniorityBonus ? ` (gồm +${quota.seniorityBonus} ngày thâm niên)` : ''}
+                    {quota?.proratedMonths && quota.proratedMonths < 12 ? ` (tính tỷ lệ ${quota.proratedMonths}/12 tháng)` : ''}
                   </div>
                   <div>
-                    Nghỉ <strong>1–2 ngày</strong> cần báo trước tối thiểu <strong>1 ngày</strong>; nghỉ từ{' '}
-                    <strong>3 ngày trở lên</strong> cần báo trước tối thiểu <strong>3 ngày</strong>.
+                    <em>Quy chế nội bộ:</em> Nghỉ <strong>1–2 ngày</strong> báo trước ≥ <strong>{shortNotice} ngày</strong>; từ{' '}
+                    <strong>3 ngày</strong> báo trước ≥ <strong>{longNotice} ngày</strong>. Quản lý duyệt trước <strong>3–5 ngày</strong>. Tự động loại trừ Chủ Nhật & Ngày nghỉ Lễ.
                   </div>
                   {isNoticeTooShort && (
                     <span style={{ display: 'block', marginTop: 4, color: '#dc2626', fontWeight: 600 }}>
-                      ⚠️ Ngày nghỉ bắt đầu quá gần — đơn {formLeaveDays || 1} ngày cần gửi trước ít nhất {requiredNoticeDays} ngày!
+                      ⚠️ Ngày nghỉ bắt đầu quá gần — đơn {formLeaveDays || 1} ngày làm việc cần gửi trước ít nhất {requiredNoticeDays} ngày!
                     </span>
                   )}
                   {isExceedingQuota && (
                     <span style={{ display: 'block', marginTop: 4, color: '#dc2626', fontWeight: 600 }}>
-                      ⚠️ Số ngày vượt quỹ phép năm còn lại ({remainingAnnualDays} ngày). Vui lòng chuyển sang "Nghỉ không lương / Chế độ khác"!
+                      ⚠️ Số ngày vượt quỹ phép năm còn lại ({remainingAnnualDays} ngày). Vui lòng chọn "Nghỉ không hưởng lương"!
                     </span>
                   )}
+                </>
+              ) : formCategory === 'special_paid' ? (
+                <>
+                  <div style={{ fontWeight: 700, marginBottom: 2 }}>
+                    Nghỉ việc riêng hưởng nguyên lương (Điều 115 BLLĐ 2019)
+                  </div>
+                  <div>
+                    Áp dụng cho kết hôn (3 ngày), con kết hôn (1 ngày), tang chế tứ thân phụ mẫu/vợ/chồng/con (3 ngày) hoặc tai nạn lao động điều trị theo quy định. <strong>Hưởng 100% lương và KHÔNG trừ vào quỹ phép năm.</strong>
+                  </div>
+                </>
+              ) : formCategory === 'social_insurance' ? (
+                <>
+                  <div style={{ fontWeight: 700, marginBottom: 2 }}>
+                    Nghỉ chế độ BHXH (Ốm đau, Thai sản...)
+                  </div>
+                  <div>
+                    <strong>KHÔNG trừ vào quỹ phép năm.</strong> Trợ cấp do Cơ quan BHXH chi trả trực tiếp (không cộng công vào quỹ lương công ty). Nghỉ ≥ 14 ngày làm việc/tháng được miễn khấu trừ BHXH (8%) & BHTN (1%).
+                  </div>
                 </>
               ) : (
                 <>
                   <div style={{ fontWeight: 700, marginBottom: 2 }}>
-                    Nghỉ không lương / Chế độ khác (Việc riêng, Ốm, Thai sản...)
+                    Nghỉ không hưởng lương
                   </div>
                   <div>
-                    Không trừ vào quỹ {annualQuota} ngày phép năm và không tính lương từ công ty. Lưu ý: nghỉ không lương từ{' '}
-                    <strong>14 ngày làm việc/tháng</strong> trở lên sẽ không trích đóng BHXH tháng đó.
+                    Không trừ quỹ phép năm và không tính lương cho ngày nghỉ. Theo Luật BHXH 2024, nghỉ không lương từ{' '}
+                    <strong>14 ngày làm việc/tháng</strong> trở lên sẽ miễn đóng BHXH (8%) & BHTN (1%) tháng đó.
                   </div>
                 </>
               )}
             </div>
           </div>
+
+          {isHrOrAdmin && (
+            <div>
+              <label style={labelStyle}>Tạo đơn cho nhân viên (HR/Admin bổ sung đột xuất — để trống nếu tạo cho chính bạn)</label>
+              <select
+                style={inputStyle}
+                value={form.employeeId}
+                onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
+              >
+                <option value="">-- Tạo cho bản thân ({user?.name}) --</option>
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.code} — {emp.name} ({emp.department || 'Chưa phân phòng'})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label style={labelStyle}>Loại nghỉ phép *</label>
@@ -639,19 +776,24 @@ export default function Leave() {
             </div>
           </div>
 
-          {formLeaveDays > 0 && (
+          {formCalendarDays > 0 && (
             <div
               style={{
                 fontSize: 12.5,
                 fontWeight: 600,
-                color: '#2563eb',
+                color: formLeaveDays > 0 ? '#2563eb' : '#dc2626',
                 background: '#f8fafc',
-                padding: '6px 12px',
+                padding: '7px 12px',
                 borderRadius: 6,
                 border: '1px solid #e2e8f0',
               }}
             >
-              📅 Thời gian xin nghỉ: <strong>{formLeaveDays} ngày</strong>
+              📅 Số ngày làm việc tính nghỉ: <strong>{formLeaveDays} ngày</strong>
+              {excludedOffDays > 0 && (
+                <span style={{ color: '#047857', marginLeft: 6 }}>
+                  (đã tự động loại trừ {excludedOffDays} ngày Chủ Nhật / Ngày nghỉ Lễ)
+                </span>
+              )}
             </div>
           )}
 

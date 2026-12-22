@@ -27,6 +27,7 @@ import {
   ScheduleItem,
 } from '../../services/scheduleApi';
 import { emitSystemNotification } from '../../utils/notificationService';
+import { getLaborPolicy, PublicHoliday } from '../../services/policyApi';
 import { Department, Employee, Shift } from '../../types';
 
 const VIETNAMESE_DAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
@@ -156,7 +157,20 @@ export default function ShiftScheduling() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
+  const [holidayMap, setHolidayMap] = useState<Record<string, PublicHoliday>>({});
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    getLaborPolicy()
+      .then((pol) => {
+        const map: Record<string, PublicHoliday> = {};
+        (pol.holidays || []).forEach((h) => {
+          map[h.date] = h;
+        });
+        setHolidayMap(map);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (user?.role === 'manager' && user?.departmentId && !selectedDeptId) {
@@ -714,6 +728,7 @@ export default function ShiftScheduling() {
                 const isToday = dateKey === formatDate(new Date());
                 const isSunday = d.getDay() === 0;
                 const isSaturday = d.getDay() === 6;
+                const holiday = holidayMap[dateKey];
                 return (
                   <th
                     key={dateKey}
@@ -721,11 +736,11 @@ export default function ShiftScheduling() {
                       padding: '9px 8px',
                       fontSize: 12,
                       fontWeight: 700,
-                      color: isToday ? '#1d4ed8' : isSunday ? '#dc2626' : isSaturday ? '#0369a1' : '#334155',
+                      color: holiday ? '#b91c1c' : isToday ? '#1d4ed8' : isSunday ? '#dc2626' : isSaturday ? '#0369a1' : '#334155',
                       position: 'sticky',
                       top: 0,
                       zIndex: 20,
-                      background: isToday ? '#eff6ff' : isSunday ? '#fff5f5' : '#f8fafc',
+                      background: holiday ? '#fef2f2' : isToday ? '#eff6ff' : isSunday ? '#fff5f5' : '#f8fafc',
                       borderBottom: '2px solid #cbd5e1',
                       borderLeft: '1px solid #e2e8f0',
                       textAlign: 'center',
@@ -749,7 +764,24 @@ export default function ShiftScheduling() {
                       )}
                     </div>
                     <div style={{ fontSize: 12.5, marginTop: 2, fontWeight: 800 }}>{formatDisplayDate(d)}</div>
-                    {isSunday && (
+                    {holiday && (
+                      <div
+                        style={{
+                          fontSize: 9.5,
+                          color: '#b91c1c',
+                          background: '#fee2e2',
+                          border: '1px solid #fecaca',
+                          borderRadius: 4,
+                          padding: '1px 4px',
+                          fontWeight: 700,
+                          marginTop: 2,
+                        }}
+                        title={`${holiday.name} — Nghỉ hưởng nguyên lương (Đi làm x300%)`}
+                      >
+                        Lễ: {holiday.name}
+                      </div>
+                    )}
+                    {isSunday && !holiday && (
                       <div style={{ fontSize: 9.5, color: '#ea580c', fontWeight: 600, marginTop: 1 }}>
                         Nghỉ / OT CN
                       </div>

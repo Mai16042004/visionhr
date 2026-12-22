@@ -28,6 +28,7 @@ import WorkHistory from './pages/WorkHistory/WorkHistory';
 import MySchedule from './pages/MySchedule/MySchedule';
 import ShiftScheduling from './pages/Shifts/ShiftScheduling';
 import Contracts from './pages/Contracts/Contracts';
+import Policies from './pages/Policies/Policies';
 
 export default function App() {
   // Hiển thị hộp thoại xác nhận của trình duyệt khi người dùng tải lại hoặc đóng trang
@@ -104,6 +105,7 @@ export default function App() {
           <Route path="/attendance/:id" element={<AttendanceDetail />} />
 
           <Route path="/leave" element={<Leave />} />
+          <Route path="/policies" element={<Policies />} />
           <Route path="/overtime" element={
             <ProtectedRoute allowedRoles={['admin', 'hr', 'manager', 'employee']}><Overtime /></ProtectedRoute>
           } />

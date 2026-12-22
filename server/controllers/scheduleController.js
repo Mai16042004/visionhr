@@ -5,6 +5,7 @@ const User = require('../models/User');
 const pool = require('../config/db');
 const { getVNDateStr } = require('../utils/vnTime');
 const { notifyEmployee } = require('../services/notificationService');
+const { sendShiftChangeEmail } = require('../services/emailService');
 
 // Ngày hôm nay theo múi giờ Việt Nam (YYYY-MM-DD)
 function getTodayDateStr(refDate = new Date()) {
@@ -203,6 +204,33 @@ async function assignSchedule(req, res) {
       excludeUserId: req.user?.id,
     }).catch(() => {});
 
+    // Tự động gửi Email thông báo đổi ca (chạy ngầm để không làm chậm thao tác lưu)
+    if (emp?.email) {
+      pool
+        .query('SELECT ten_ca, gio_bat_dau, gio_ket_thuc FROM ca_lam_viec WHERE ma_ca = ? LIMIT 1', [Number(shiftId)])
+        .then(([sRows]) => {
+          const sh = sRows[0];
+          const shiftName = sh?.ten_ca || `Ca #${shiftId}`;
+          const shiftTime =
+            sh?.gio_bat_dau && sh?.gio_ket_thuc
+              ? `${String(sh.gio_bat_dau).slice(0, 5)} - ${String(sh.gio_ket_thuc).slice(0, 5)}`
+              : '';
+          return sendShiftChangeEmail({
+            to: emp.email,
+            employeeName: emp.name,
+            employeeCode: emp.code,
+            dateLabel: formatVNDate(cleanDate),
+            shiftName,
+            shiftTime,
+            note,
+            changedBy: req.user?.name || 'Quản lý / Phòng Nhân sự',
+            isSunday,
+            reqOrigin: req.headers.origin,
+          });
+        })
+        .catch(() => {});
+    }
+
     res.json({
       success: true,
       isOvertime: isSunday,
@@ -261,6 +289,37 @@ async function bulkAssignSchedule(req, res) {
         })
       )
     ).catch(() => {});
+
+    // Gửi 1 email tổng hợp duy nhất cho mỗi nhân viên trong đợt đổi ca (không spam từng ngày)
+    pool
+      .query('SELECT ten_ca, gio_bat_dau, gio_ket_thuc FROM ca_lam_viec WHERE ma_ca = ? LIMIT 1', [Number(shiftId)])
+      .then(async ([sRows]) => {
+        const sh = sRows[0];
+        const shiftName = sh?.ten_ca || `Ca #${shiftId}`;
+        const shiftTime =
+          sh?.gio_bat_dau && sh?.gio_ket_thuc
+            ? `${String(sh.gio_bat_dau).slice(0, 5)} - ${String(sh.gio_ket_thuc).slice(0, 5)}`
+            : '';
+        const dateLabel = `${formatVNDate(cleanStart)} – ${formatVNDate(cleanEnd)}`;
+        for (const empId of uniqueEmpIds) {
+          const e = await Employee.findById(empId).catch(() => null);
+          if (e?.email) {
+            await sendShiftChangeEmail({
+              to: e.email,
+              employeeName: e.name,
+              employeeCode: e.code,
+              dateLabel,
+              shiftName,
+              shiftTime,
+              note,
+              changedBy: req.user?.name || 'Quản lý / Phòng Nhân sự',
+              isSunday: false,
+              reqOrigin: req.headers.origin,
+            }).catch(() => {});
+          }
+        }
+      })
+      .catch(() => {});
 
     res.json({ success: true, message: `Đã cập nhật phân công ca theo khoảng ngày (${affected} lượt ca).` });
   } catch (err) {
