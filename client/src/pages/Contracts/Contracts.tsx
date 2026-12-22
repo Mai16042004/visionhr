@@ -737,41 +737,7 @@ export default function Contracts() {
                   const isExpired = !isTerminated && (c.status === 'het_han' || isOverdue);
                   const isExpiring = !isTerminated && !isExpired && c.daysRemaining !== null && c.daysRemaining !== undefined && Number(c.daysRemaining) >= 0 && Number(c.daysRemaining) <= 30;
 
-                  // Gộp hiển thị mỗi nhân viên 1 dòng (ưu tiên hợp đồng đang hiệu lực / mới nhất), đồng thời gom lịch sử HĐ cũ để xem lại
-  const { displayContracts, historyByEmployee } = React.useMemo(() => {
-    const byEmp = new Map<number, Contract[]>();
-    for (const c of contracts) {
-      const empId = Number(c.employeeId);
-      if (!byEmp.has(empId)) byEmp.set(empId, []);
-      byEmp.get(empId)!.push(c);
-    }
-
-    const rankStatus = (c: Contract) => {
-      if (c.status === 'hieu_luc') return 3;
-      if (c.status === 'sap_het_han') return 2;
-      if (c.status === 'het_han') return 1;
-      return 0; // da_cham_dut
-    };
-
-    const grouped: Contract[] = [];
-    const historyMap = new Map<number, Contract[]>();
-
-    for (const [empId, list] of byEmp.entries()) {
-      const sorted = [...list].sort((a, b) => {
-        const diffRank = rankStatus(b) - rankStatus(a);
-        if (diffRank !== 0) return diffRank;
-        return Number(b.id) - Number(a.id);
-      });
-      grouped.push(sorted[0]);
-      historyMap.set(empId, sorted);
-    }
-
-    // Giữ thứ tự mới nhất lên trên theo id
-    grouped.sort((a, b) => Number(b.id) - Number(a.id));
-    return { displayContracts: grouped, historyByEmployee: historyMap };
-  }, [contracts]);
-
-  return (
+                  return (
                     <tr
                       key={c.id}
                       onClick={() => {
