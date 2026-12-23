@@ -11,6 +11,7 @@ const {
   renewContract,
   terminateContract,
   syncContractSchedule,
+  requestContractRenewal,
 } = require('../controllers/contractController');
 
 const router = express.Router();
@@ -34,6 +35,9 @@ router.get('/', getContracts);
 router.get('/stats', getContractStats);
 router.get('/next-code', requireHROrAdmin, getNextContractCode);
 router.get('/:id', getContractById);
+
+// Nhân viên gửi đề xuất gia hạn hợp đồng sắp hết hạn tới HR / Quản lý
+router.post('/:id/request-renewal', requestContractRenewal);
 
 // Các hành động thay đổi chỉ dành cho HR và Admin
 router.post('/', requireHROrAdmin, createContract);

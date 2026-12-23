@@ -157,8 +157,14 @@ async function deleteNotification(userId, dbId) {
   );
 }
 
+async function createNotification({ userId, title, message, type = 'system', link = '/dashboard' }) {
+  if (!userId) return;
+  await createForUsers([Number(userId)], { title, message, type, link });
+}
+
 module.exports = {
   ensureNotificationTable,
+  createNotification,
   notifyEmployee,
   notifyManagersAndHR,
   getUserNotifications,

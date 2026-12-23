@@ -73,6 +73,7 @@ async function getMe(req, res) {
 
 const pool = require('../config/db');
 const { sendPasswordChangedEmail, sendForgotPasswordEmail } = require('../services/emailService');
+const { createNotification } = require('../services/notificationService');
 
 async function changePassword(req, res) {
   try {
@@ -115,9 +116,20 @@ async function changePassword(req, res) {
     await logAudit(userId, `Người dùng ${user.ho_ten} (${user.email}) tự đổi mật khẩu tài khoản`, 'Bảo mật tài khoản');
 
     // Gửi email cảnh báo bảo mật (chạy bất đồng bộ, có sẵn catch bên trong)
+    const vnChangeTime = new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
     sendPasswordChangedEmail({
       to: user.email,
       userName: user.ho_ten,
+      changeTime: vnChangeTime,
+    }).catch(() => {});
+
+    // Gửi thông báo xác nhận đổi mật khẩu vào chuông của chính tài khoản vừa thao tác
+    createNotification({
+      userId,
+      title: 'Đổi mật khẩu thành công',
+      message: `Mật khẩu tài khoản của bạn đã được cập nhật lúc ${vnChangeTime}.`,
+      type: 'account',
+      link: '/my-profile',
     }).catch(() => {});
 
     res.json({

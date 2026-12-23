@@ -835,6 +835,14 @@ export default function AttendanceTerminal() {
                   <>
                     ⚠ Đã nhận diện đúng nhân viên lúc {lastResult.time} — Chưa ghi nhận công ({lastResult.shiftName || 'Ngoài khung giờ ca'})
                   </>
+                ) : lastResult.action === 'already_completed' ? (
+                  <>
+                    ✓ Đã hoàn thành điểm danh {lastResult.shiftName ? `(${lastResult.shiftName})` : 'hôm nay'} — Không cần quét thêm
+                  </>
+                ) : lastResult.action === 'already_checked_in' ? (
+                  <>
+                    ✓ Đã ghi nhận giờ vào trước đó {lastResult.shiftName ? `(${lastResult.shiftName})` : ''}
+                  </>
                 ) : (
                   <>
                     ✓ {lastResult.action === 'check_out' ? 'Ghi nhận GIỜ RA' : 'Ghi nhận GIỜ VÀO'} {lastResult.shiftName ? `(${lastResult.shiftName})` : ''}:{' '}

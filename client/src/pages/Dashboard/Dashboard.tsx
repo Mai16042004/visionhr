@@ -390,14 +390,14 @@ export default function Dashboard() {
               </div>
               <div>
                 <div className="vhr-portal-tag">Làm thêm giờ</div>
-                <h4 className="vhr-portal-title">Đăng Ký Tăng Ca (OT)</h4>
+                <h4 className="vhr-portal-title">Lịch Phân Công Tăng Ca (OT)</h4>
               </div>
             </div>
             <p className="vhr-portal-desc">
-              Gửi yêu cầu hoặc xác nhận phân công làm thêm ngoài giờ để tính lương tăng ca đúng quy chuẩn.
+              Theo dõi lệnh phân công làm thêm giờ từ Quản lý, xác nhận tham gia hoặc báo bận đúng quy định.
             </p>
             <Link to="/overtime" className="vhr-portal-link">
-              <span>Đăng Ký / Tra Cứu OT</span>
+              <span>Xem Lệnh Tăng Ca</span>
               <ArrowRight size={14} />
             </Link>
           </div>

@@ -52,7 +52,7 @@ export default function Topbar({ onToggleMenu }: TopbarProps) {
         boxShadow: '0 1px 3px rgba(0, 0, 0, 0.02)',
         position: 'sticky',
         top: 0,
-        zIndex: 20,
+        zIndex: 1000,
       }}
     >
       <div className="vhr-topbar-left" style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 auto', minWidth: 0 }}>

@@ -124,3 +124,12 @@ export const terminateContract = async (id: number | string, note?: string): Pro
   const { data } = await axiosClient.patch(`/contracts/${id}/terminate`, { note });
   return data;
 };
+
+// Nhân viên gửi đề xuất gia hạn hợp đồng sắp hết hạn tới HR / Quản lý
+export const requestContractRenewal = async (
+  id: number | string,
+  note?: string
+): Promise<{ message: string }> => {
+  const { data } = await axiosClient.post(`/contracts/${id}/request-renewal`, { note });
+  return data;
+};

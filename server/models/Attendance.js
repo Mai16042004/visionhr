@@ -282,7 +282,21 @@ const Attendance = {
       if (currentTotalMin > effectiveCloseMin) {
         return buildAttendanceResult({
           action: 'rejected',
-          message: `Đã hết giờ làm việc ${shiftName} (kết thúc lúc ${formatMinToHHMM(shiftEndMin)}). Ngoài giờ chỉ được quét Ra về (nếu đã Check-in) hoặc cần có lịch Ca Tối / đơn Tăng ca được duyệt!`,
+          message: `Đã hết giờ làm việc ${shiftName} (kết thúc lúc ${formatMinToHHMM(shiftEndMin)}). Nếu bạn quên chấm công vào ca, vui lòng gửi yêu cầu chấm công bù hoặc liên hệ Quản lý bộ phận / Phòng Nhân sự (HR)!`,
+          shiftName,
+        });
+      }
+      return null;
+    };
+    // Khóa khung giờ quét Ra ca (Check-out): tối đa +3 tiếng sau giờ tan ca nếu không có OT (hoặc +số giờ OT + 1 tiếng nếu có OT duyệt)
+    const checkCheckoutTooLate = (shiftEndMin, shiftName) => {
+      const maxCheckoutMin = hasApprovedOtToday
+        ? Math.min(23 * 60 + 59, shiftEndMin + Math.max(180, approvedOtMinutes + 60))
+        : Math.min(23 * 60 + 59, shiftEndMin + 180);
+      if (currentTotalMin > maxCheckoutMin) {
+        return buildAttendanceResult({
+          action: 'rejected',
+          message: `Đã quá khung giờ quét Ra ca hợp lệ của ${shiftName} (tối đa đến ${formatMinToHHMM(maxCheckoutMin)}${hasApprovedOtToday ? ' theo lệnh OT' : ' do không có lệnh Tăng ca OT'}). Nếu bạn quên quét ra, vui lòng gửi yêu cầu chấm công bù cho Quản lý / Phòng Nhân sự (HR)!`,
           shiftName,
         });
       }
@@ -517,6 +531,8 @@ const Attendance = {
 
       // Trường hợp 1a: Nhân viên chỉ có lịch Ca Sáng (kết thúc 12:00) và quét ra sau 12:00
       if (isOnlyMorningScheduled && morningRecord && !morningRecord.gio_ra) {
+        const lateOut = checkCheckoutTooLate(morningShiftEndMin, fullDayOrMorningLabel);
+        if (lateOut) return lateOut;
         return updateCheckOut(
           morningRecord,
           fullDayOrMorningLabel,
@@ -537,6 +553,8 @@ const Attendance = {
 
       // Trường hợp 1b: Nhân viên làm Ca Hành chính (đã có lượt vào sáng morningRecord và chưa có giờ ra)
       if (morningRecord && !morningRecord.gio_ra && (actionType === 'check_out' || currentTotalMin >= Math.max(12 * 60, morningShiftEndMin - 60))) {
+        const lateOut = checkCheckoutTooLate(morningShiftEndMin, fullDayOrMorningLabel);
+        if (lateOut) return lateOut;
         const isEarly = currentTotalMin < morningShiftEndMin;
         const earlyMins = isEarly ? morningShiftEndMin - currentTotalMin : 0;
         const earlyNote = isEarly ? ` (Về sớm ${earlyMins} phút)` : ' (Đúng giờ)';
@@ -566,10 +584,16 @@ const Attendance = {
         );
       }
 
-      const shiftName = formatShiftLabel(afternoonAssignedShift) || 'Ca Chiều (13:00 - 17:00)';
-      const aftStartMin = afternoonAssignedShift ? parseTimeToMin(afternoonAssignedShift.startTime, 13 * 60) : 13 * 60;
-      const aftEndMin = afternoonAssignedShift ? parseTimeToMin(afternoonAssignedShift.endTime, 17 * 60) : 17 * 60;
-      const aftEndStr = afternoonAssignedShift?.endTime || '17:00';
+      // Ưu tiên hiển thị ĐÚNG ca đã phân trong lich_lam_viec (ví dụ Ca Hành chính 08:00 - 17:00), không đoán nhầm thành Ca Chiều
+      const activeScheduledShift = afternoonAssignedShift || morningAssignedShift;
+      const shiftName = formatShiftLabel(activeScheduledShift) || 'Ca Hành chính (08:00 - 17:00)';
+      const aftStartMin = afternoonAssignedShift
+        ? parseTimeToMin(afternoonAssignedShift.startTime, 13 * 60)
+        : morningAssignedShift
+          ? parseTimeToMin(morningAssignedShift.startTime, 8 * 60)
+          : 13 * 60;
+      const aftEndMin = activeScheduledShift ? parseTimeToMin(activeScheduledShift.endTime, 17 * 60) : 17 * 60;
+      const aftEndStr = activeScheduledShift?.endTime || '17:00';
       const statusAfternoon = currentTotalMin > aftStartMin + 15 ? 'di_muon' : 'dung_gio';
 
       // 1. Chưa có lượt vào chiều/tối

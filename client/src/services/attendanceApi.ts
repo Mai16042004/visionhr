@@ -77,6 +77,17 @@ export const getAttendanceById = async (id: string | number): Promise<Attendance
   return data;
 };
 
+export const submitAttendanceCorrectionRequest = async (payload: {
+  date: string;
+  missingType: 'check_in' | 'check_out' | 'both';
+  actualCheckIn?: string;
+  actualCheckOut?: string;
+  reason: string;
+}): Promise<{ success: boolean; message: string }> => {
+  const { data } = await axiosClient.post('/attendance/correction-request', payload);
+  return data;
+};
+
 export const checkInWithFace = async (payload: {
   imageBase64: string;
   secondImageBase64?: string;

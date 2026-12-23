@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   getOvertimeRequests,
   createOvertimeRequest,
+  respondOvertimeRequest,
   notifyOvertimeEmail,
   deleteOvertimeRequest,
 } from '../../services/overtimeApi';
@@ -26,13 +27,22 @@ import {
   Building2,
   Calendar,
   Clock,
+  XCircle,
 } from 'lucide-react';
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
+const OT_SHIFT_SLOTS = [
+  'Ngoài giờ Hành chính (17:30 - 19:30)',
+  'Ca Tối tăng cường (18:00 - 22:00)',
+  'Tăng ca Chủ Nhật (×200%)',
+  'Tăng ca Ngày Lễ / Tết (×300%)',
+];
+
 const emptyForm = {
   employeeId: '',
   date: todayStr(),
+  shiftSlot: OT_SHIFT_SLOTS[0],
   hours: '2',
   reason: '',
 };
@@ -107,6 +117,7 @@ export default function Overtime() {
       const res = await createOvertimeRequest({
         employeeId: Number(form.employeeId),
         date: form.date,
+        shiftSlot: form.shiftSlot,
         hours: hoursNum,
         reason: form.reason,
       });
@@ -174,6 +185,31 @@ export default function Overtime() {
       loadData();
     } catch (err: any) {
       alert(err?.response?.data?.message || 'Không thể hủy lệnh tăng ca.');
+    }
+  };
+
+  const handleEmployeeRespond = async (row: OvertimeRequest, action: 'confirm' | 'decline') => {
+    try {
+      if (action === 'confirm') {
+        if (!window.confirm(`Xác nhận tham gia tăng ca +${row.hours} giờ ngày ${formatVNDate(row.date)}?`)) return;
+        const res = await respondOvertimeRequest(row.id, { action: 'confirm' });
+        alert(res.message);
+        loadData();
+        return;
+      }
+      const reason = window.prompt(
+        `Nhập lý do bận / không thể tham gia tăng ca ngày ${formatVNDate(row.date)} (bắt buộc để Quản lý bố trí người thay thế):`
+      );
+      if (reason === null) return;
+      if (reason.trim().length < 5) {
+        alert('Vui lòng nhập rõ lý do (tối thiểu 5 ký tự).');
+        return;
+      }
+      const res = await respondOvertimeRequest(row.id, { action: 'decline', reason: reason.trim() });
+      alert(res.message);
+      loadData();
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Không thể gửi phản hồi lệnh tăng ca.');
     }
   };
 
@@ -297,8 +333,72 @@ export default function Overtime() {
     {
       key: 'status',
       label: 'Trạng thái Lệnh OT',
-      render: (row) => <StatusBadge status={row.status} />,
+      render: (row) => <StatusBadge status={row.status} reason={row.reason} />,
     },
+    ...(isEmployee
+      ? [
+          {
+            key: 'employeeActions',
+            label: 'Phản hồi (BLLĐ 2019)',
+            render: (row: OvertimeRequest) => {
+              const cleanDate = String(row.date || '').slice(0, 10);
+              const isPast = cleanDate && cleanDate < todayStr();
+              const isDeclined = row.status === 'tu_choi';
+              const isConfirmed = String(row.reason || '').includes('[NV đã xác nhận]');
+              if (isDeclined || isPast) {
+                return <span style={{ fontSize: 12, color: '#94a3b8' }}>—</span>;
+              }
+              return (
+                <div
+                  style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {!isConfirmed && (
+                    <button
+                      type="button"
+                      onClick={() => handleEmployeeRespond(row, 'confirm')}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '5px 9px',
+                        borderRadius: 7,
+                        border: '1px solid #86efac',
+                        background: '#f0fdf4',
+                        color: '#15803d',
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <CheckCircle2 size={13} /> Xác nhận
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleEmployeeRespond(row, 'decline')}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      padding: '5px 9px',
+                      borderRadius: 7,
+                      border: '1px solid #fecaca',
+                      background: '#fef2f2',
+                      color: '#dc2626',
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <XCircle size={13} /> Báo bận
+                  </button>
+                </div>
+              );
+            },
+          },
+        ]
+      : []),
     ...(canManageOt
       ? [
           {
@@ -575,6 +675,23 @@ export default function Overtime() {
             </div>
           </div>
 
+          {/* Ca / Khung giờ tăng ca */}
+          <div>
+            <label style={labelStyle}>🕒 Ca / Khung giờ tăng ca áp dụng *</label>
+            <select
+              style={inputStyle}
+              value={form.shiftSlot}
+              onChange={(e) => setForm({ ...form, shiftSlot: e.target.value })}
+              required
+            >
+              {OT_SHIFT_SLOTS.map((slot) => (
+                <option key={slot} value={slot}>
+                  {slot}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Hàng 2: Thời lượng giờ tăng ca với nút chọn nhanh */}
           <div
             style={{
@@ -795,11 +912,20 @@ export default function Overtime() {
   );
 }
 
-function StatusBadge({ status }: { status: OvertimeStatus }) {
+function StatusBadge({ status, reason }: { status: OvertimeStatus; reason?: string }) {
+  const isConfirmed = String(reason || '').includes('[NV đã xác nhận]');
+  const isDeclinedByEmp = String(reason || '').includes('[NV báo bận:');
   const map: Record<OvertimeStatus, { color: string; bg: string; border: string; label: string }> = {
     cho_duyet: { color: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0', label: '✓ Quản lý đã phân công' },
-    da_duyet: { color: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0', label: '✓ Quản lý đã phân công' },
-    tu_choi: { color: '#dc2626', bg: '#fef2f2', border: '#fecaca', label: 'Đã hủy lệnh' },
+    da_duyet: isConfirmed
+      ? { color: '#15803d', bg: '#dcfce7', border: '#86efac', label: '✓ NV đã xác nhận OT' }
+      : { color: '#1d4ed8', bg: '#eff6ff', border: '#bfdbfe', label: '✓ Quản lý đã phân công' },
+    tu_choi: {
+      color: '#dc2626',
+      bg: '#fef2f2',
+      border: '#fecaca',
+      label: isDeclinedByEmp ? '✗ NV báo bận / Đã hủy' : 'Đã hủy lệnh',
+    },
   };
   const item = map[status] || { color: '#16a34a', bg: '#f0fdf4', border: '#bbf7d0', label: '✓ Quản lý đã phân công' };
   return (

@@ -35,7 +35,15 @@ const LEAVE_TYPES = [
   'Nghỉ chế độ BHXH (Ốm đau, Thai sản)',
 ];
 
-const emptyForm = { employeeId: '', type: 'Nghỉ phép năm', fromDate: '', toDate: '', reason: '' };
+const emptyForm = {
+  employeeId: '',
+  type: 'Nghỉ phép năm',
+  fromDate: '',
+  toDate: '',
+  reason: '',
+  isRetroactive: false,
+  verificationProof: '',
+};
 
 function classifyLeaveUi(rawType: string): 'annual_paid' | 'special_paid' | 'social_insurance' | 'unpaid' {
   const t = String(rawType || '').toLowerCase();
@@ -123,10 +131,12 @@ export default function Leave() {
 
   const formCategory = classifyLeaveUi(form.type);
   const isAnnualPaidType = formCategory === 'annual_paid';
+  const isRetroactiveMode = Boolean(isHrOrAdmin && form.isRetroactive);
   const shortNotice = policy?.internalRules?.noticeShortLeaveDays ?? 1;
   const longNotice = policy?.internalRules?.noticeLongLeaveDays ?? 3;
-  const requiredNoticeDays = isAnnualPaidType && !isHrOrAdmin ? (formLeaveDays >= 3 ? longNotice : shortNotice) : 0;
-  const minAllowedFromDate = isHrOrAdmin ? '' : isAnnualPaidType ? tomorrowStr : todayStr;
+  const requiredNoticeDays = isAnnualPaidType && !isRetroactiveMode ? (formLeaveDays >= 3 ? longNotice : shortNotice) : 0;
+  // Mặc định khóa ngày quá khứ cho TẤT CẢ mọi người; chỉ mở khi HR/Admin chủ động bật chế độ Ghi nhận nghỉ hồi tố có căn cứ xác minh
+  const minAllowedFromDate = isRetroactiveMode ? '' : isAnnualPaidType ? tomorrowStr : todayStr;
   const advanceDaysGiven =
     form.fromDate
       ? Math.round(
@@ -134,9 +144,9 @@ export default function Leave() {
             (1000 * 3600 * 24)
         )
       : 0;
-  const isNoticeTooShort = !isHrOrAdmin && isAnnualPaidType && Boolean(form.fromDate) && advanceDaysGiven < requiredNoticeDays;
+  const isNoticeTooShort = !isRetroactiveMode && isAnnualPaidType && Boolean(form.fromDate) && advanceDaysGiven < requiredNoticeDays;
   const isExceedingQuota =
-    !isHrOrAdmin && isAnnualPaidType && (remainingAnnualDays <= 0 || (formLeaveDays > 0 && formLeaveDays > remainingAnnualDays));
+    !isRetroactiveMode && isAnnualPaidType && (remainingAnnualDays <= 0 || (formLeaveDays > 0 && formLeaveDays > remainingAnnualDays));
 
   const handleApprove = async (id: number) => {
     try {
@@ -206,8 +216,16 @@ export default function Leave() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isHrOrAdmin && form.fromDate < todayStr) {
+    if (!form.fromDate || !form.toDate) {
+      alert('Vui lòng chọn đầy đủ Từ ngày và Đến ngày nghỉ thực tế.');
+      return;
+    }
+    if (!isRetroactiveMode && form.fromDate < todayStr) {
       alert('Không thể chọn ngày bắt đầu nghỉ trong quá khứ. Vui lòng chọn từ hôm nay trở đi.');
+      return;
+    }
+    if (isRetroactiveMode && form.fromDate < todayStr && !form.verificationProof.trim()) {
+      alert('Vui lòng nhập Căn cứ xác minh (VD: Giấy khám bệnh, xác nhận của Trưởng phòng...) cho đơn nghỉ hồi tố!');
       return;
     }
     if (new Date(form.fromDate) > new Date(form.toDate)) {
@@ -237,6 +255,10 @@ export default function Leave() {
       };
       if (isHrOrAdmin && form.employeeId) {
         payload.employeeId = Number(form.employeeId);
+      }
+      if (isRetroactiveMode) {
+        payload.isRetroactive = true;
+        payload.verificationProof = form.verificationProof.trim();
       }
       await createLeaveRequest(payload);
       emitSystemNotification({
@@ -344,24 +366,51 @@ export default function Leave() {
     {
       key: 'status',
       label: 'Trạng thái',
-      render: (row) => <StatusBadge status={row.status} />,
+      render: (row) => {
+        const isOverduePending = row.status === 'cho_duyet' && String(row.toDate || '').slice(0, 10) < todayStr;
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+            <StatusBadge status={row.status} />
+            {isOverduePending && (
+              <span
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  color: '#b91c1c',
+                  background: '#fee2e2',
+                  border: '1px solid #fecaca',
+                  padding: '1px 6px',
+                  borderRadius: 4,
+                }}
+              >
+                Quá hạn duyệt
+              </span>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'actions',
       label: 'Thao tác',
-      render: (row: LeaveRequest) => (
+      render: (row: LeaveRequest) => {
+        const isOverduePending = row.status === 'cho_duyet' && String(row.toDate || '').slice(0, 10) < todayStr;
+        const canApproveThisRow = canApprove && (!isOverduePending || isHrOrAdmin);
+        return (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {canApprove && row.status === 'cho_duyet' && (
             <>
-              <Button
-                variant="secondary"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleApprove(row.id);
-                }}
-              >
-                ✓ Duyệt
-              </Button>
+              {canApproveThisRow && (
+                <Button
+                  variant="secondary"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleApprove(row.id);
+                  }}
+                >
+                  {isOverduePending ? '✓ Duyệt bù (HR)' : '✓ Duyệt'}
+                </Button>
+              )}
               <Button
                 variant="danger"
                 onClick={(e) => {
@@ -373,7 +422,7 @@ export default function Leave() {
               </Button>
             </>
           )}
-          {row.status === 'cho_duyet' && (role === 'employee' || canApprove) && (
+          {row.status === 'cho_duyet' && (role === 'employee' || canApprove) && !isOverduePending && (
             <Button
               variant="secondary"
               onClick={(e) => {
@@ -398,7 +447,8 @@ export default function Leave() {
             </Button>
           )}
         </div>
-      ),
+        );
+      },
     },
   ];
 
@@ -521,7 +571,10 @@ export default function Leave() {
           </div>
           <div style={{ fontSize: 22, fontWeight: 700, color: '#d97706' }}>
             {usedAnnualDays} / {annualQuota}{' '}
-            <span style={{ fontSize: 13, fontWeight: 500, color: '#64748b' }}>ngày</span>
+            <span style={{ fontSize: 13, fontWeight: 500, color: '#64748b' }}>ngày (đã duyệt)</span>
+          </div>
+          <div style={{ fontSize: 11, color: '#64748b', marginTop: 3 }}>
+            Đang chờ duyệt: <strong>{quota?.pendingAnnualDays || 0} ngày</strong> (chưa trừ vào phép đã dùng)
           </div>
           <div
             style={{
@@ -711,20 +764,42 @@ export default function Leave() {
           </div>
 
           {isHrOrAdmin && (
-            <div>
-              <label style={labelStyle}>Tạo đơn cho nhân viên (HR/Admin bổ sung đột xuất — để trống nếu tạo cho chính bạn)</label>
-              <select
-                style={inputStyle}
-                value={form.employeeId}
-                onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
-              >
-                <option value="">-- Tạo cho bản thân ({user?.name}) --</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.code} — {emp.name} ({emp.department || 'Chưa phân phòng'})
-                  </option>
-                ))}
-              </select>
+            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div>
+                <label style={labelStyle}>Tạo đơn cho nhân viên (để trống nếu tạo cho bản thân)</label>
+                <select
+                  style={inputStyle}
+                  value={form.employeeId}
+                  onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
+                >
+                  <option value="">-- Tạo cho bản thân ({user?.name}) --</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.code} — {emp.name} ({emp.department || 'Chưa phân phòng'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 600, color: '#1e3a8a', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={form.isRetroactive}
+                  onChange={(e) => setForm({ ...form, isRetroactive: e.target.checked })}
+                />
+                <span>Ghi nhận nghỉ hồi tố (cho phép chọn ngày quá khứ khi có căn cứ xác minh)</span>
+              </label>
+              {form.isRetroactive && (
+                <div>
+                  <label style={labelStyle}>Căn cứ xác minh nghỉ hồi tố *</label>
+                  <input
+                    style={inputStyle}
+                    placeholder="VD: Giấy khám bệnh số..., Giấy ra viện, Xác nhận của Trưởng phòng..."
+                    value={form.verificationProof}
+                    onChange={(e) => setForm({ ...form, verificationProof: e.target.value })}
+                    required
+                  />
+                </div>
+              )}
             </div>
           )}
 

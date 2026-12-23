@@ -3,7 +3,7 @@ const Employee = require('../models/Employee');
 const User = require('../models/User');
 const Schedule = require('../models/Schedule');
 const { logAudit } = require('../utils/auditLogger');
-const { notifyEmployee } = require('../services/notificationService');
+const { notifyEmployee, notifyManagersAndHR } = require('../services/notificationService');
 const pool = require('../config/db');
 const { getVNDateStr, formatVNDateDisplay } = require('../utils/vnTime');
 
@@ -582,6 +582,60 @@ async function syncContractSchedule(req, res) {
   }
 }
 
+// Nhân viên gửi đề xuất gia hạn hợp đồng sắp hết hạn tới Phòng Nhân sự / Quản lý
+async function requestContractRenewal(req, res) {
+  try {
+    const { id } = req.params;
+    const contract = await Contract.findById(id);
+    if (!contract) {
+      return res.status(404).json({ message: 'Không tìm thấy hợp đồng lao động.' });
+    }
+
+    const myEmpId = await resolveUserEmployeeId(req.user);
+    if (!myEmpId || Number(contract.employeeId) !== Number(myEmpId)) {
+      return res.status(403).json({ message: 'Bạn chỉ có thể gửi đề xuất gia hạn cho hợp đồng của chính mình.' });
+    }
+
+    if (contract.status === 'da_cham_dut') {
+      return res.status(400).json({ message: 'Hợp đồng này đã chấm dứt / thanh lý.' });
+    }
+    if (contract.status === 'het_han' && String(contract.note || '').includes('Đã gia hạn sang HĐ')) {
+      return res.status(400).json({ message: 'Hợp đồng này đã được gia hạn sang hợp đồng mới.' });
+    }
+
+    const note = String(req.body?.note || '').trim();
+    const noteText = note ? ` Ghi chú: ${note}` : '';
+
+    await logAudit(
+      req.user?.id,
+      `Nhân viên ${contract.employeeName} (${contract.employeeCode}) gửi đề xuất gia hạn HĐ ${contract.contractCode}`,
+      'Hợp đồng'
+    );
+
+    await notifyManagersAndHR(contract.departmentId, {
+      title: 'Nhân viên đề xuất gia hạn hợp đồng',
+      message: `${contract.employeeName} (${contract.employeeCode}) đề xuất xem xét gia hạn hợp đồng ${contract.contractCode} (hết hạn ${contract.expireDate ? String(contract.expireDate).slice(0, 10) : '--'}).${noteText}`,
+      type: 'contract',
+      link: '/contracts',
+      excludeUserId: req.user?.id,
+    });
+
+    notifyEmployee(Number(contract.employeeId), {
+      title: 'Đã gửi đề xuất gia hạn hợp đồng',
+      message: `Đề xuất gia hạn hợp đồng ${contract.contractCode} của bạn đã được chuyển tới Phòng Nhân sự & Quản lý xem xét.`,
+      type: 'contract',
+      link: '/contracts',
+    }).catch(() => {});
+
+    res.json({
+      message: `Đã gửi đề xuất gia hạn hợp đồng ${contract.contractCode} tới Phòng Nhân sự (HR) và Quản lý bộ phận!`,
+    });
+  } catch (err) {
+    console.error('[ContractController] requestContractRenewal error:', err);
+    res.status(500).json({ message: 'Lỗi khi gửi đề xuất gia hạn hợp đồng.', error: err.message });
+  }
+}
+
 module.exports = {
   getContracts,
   getContractStats,
@@ -592,4 +646,5 @@ module.exports = {
   renewContract,
   terminateContract,
   syncContractSchedule,
+  requestContractRenewal,
 };

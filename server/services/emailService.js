@@ -583,8 +583,12 @@ async function sendOnboardingEmail({
   };
 }
 
-// Gửi Email Cảnh báo Bảo mật khi Đổi Mật khẩu
-async function sendPasswordChangedEmail({ to, userName, changeTime = new Date().toLocaleString('vi-VN') }) {
+// Gửi Email Cảnh báo Bảo mật khi Đổi Mật khẩu (luôn chuẩn múi giờ Việt Nam UTC+7)
+async function sendPasswordChangedEmail({
+  to,
+  userName,
+  changeTime = new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }),
+}) {
   if (!to || !to.includes('@')) return { success: false, message: 'Email không hợp lệ.' };
 
   const htmlContent = `

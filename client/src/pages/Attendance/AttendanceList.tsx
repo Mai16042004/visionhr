@@ -18,9 +18,10 @@ import {
   Filter,
   PlusCircle,
 } from 'lucide-react';
-import { getAttendanceRecords } from '../../services/attendanceApi';
+import { getAttendanceRecords, submitAttendanceCorrectionRequest } from '../../services/attendanceApi';
 import Table, { Column } from '../../components/Table/Table';
 import Button from '../../components/Button/Button';
+import Modal from '../../components/Modal/Modal';
 import { useAuthStore } from '../../store/authStore';
 import { resolveAssetUrl } from '../../utils/axiosClient';
 import { AttendanceRecord, AttendanceStatus, AttendanceMethod } from '../../types';
@@ -35,6 +36,21 @@ export default function AttendanceList() {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [correctionModalOpen, setCorrectionModalOpen] = useState(false);
+  const [correctionSaving, setCorrectionSaving] = useState(false);
+  const [correctionForm, setCorrectionForm] = useState<{
+    date: string;
+    missingType: 'check_in' | 'check_out' | 'both';
+    actualCheckIn: string;
+    actualCheckOut: string;
+    reason: string;
+  }>({
+    date: '',
+    missingType: 'check_out',
+    actualCheckIn: '',
+    actualCheckOut: '',
+    reason: '',
+  });
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [selectedDept, setSelectedDept] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
@@ -448,8 +464,12 @@ export default function AttendanceList() {
     {
       key: 'actions',
       label: 'Thao tác',
-      render: (r) => (
-        <div style={{ display: 'flex', gap: 6 }}>
+      render: (r) => {
+        const missingIn = !r.checkIn;
+        const missingOut = !r.checkOut;
+        const isMissingTime = missingIn || missingOut;
+        return (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <Button
             variant="secondary"
             onClick={(e) => {
@@ -470,8 +490,39 @@ export default function AttendanceList() {
           >
             Chi tiết
           </Button>
+          {isEmployeeRole && isMissingTime && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                const dateStr = r.date ? (r.date.includes('T') ? r.date.split('T')[0] : r.date.slice(0, 10)) : '';
+                setCorrectionForm({
+                  date: dateStr,
+                  missingType: missingIn && missingOut ? 'both' : missingIn ? 'check_in' : 'check_out',
+                  actualCheckIn: r.checkIn ? r.checkIn.slice(0, 5) : '08:00',
+                  actualCheckOut: r.checkOut ? r.checkOut.slice(0, 5) : '17:00',
+                  reason: '',
+                });
+                setCorrectionModalOpen(true);
+              }}
+              style={{
+                padding: '5px 9px',
+                borderRadius: 6,
+                border: '1px solid #fdba74',
+                background: '#fff7ed',
+                color: '#c2410c',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+              title="Gửi yêu cầu giải trình chấm công bù tới Quản lý & HR"
+            >
+              Yêu cầu bù công
+            </button>
+          )}
         </div>
-      ),
+        );
+      },
     },
   ];
 
@@ -862,7 +913,25 @@ export default function AttendanceList() {
           </div>
         </div>
 
-        {/* View Mode Toggle */}
+        {/* View Mode Toggle + Nút Yêu cầu bù công cho Nhân viên */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        {isEmployeeRole && (
+          <Button
+            onClick={() => {
+              setCorrectionForm({
+                date: '',
+                missingType: 'both',
+                actualCheckIn: '08:00',
+                actualCheckOut: '17:00',
+                reason: '',
+              });
+              setCorrectionModalOpen(true);
+            }}
+          >
+            <PlusCircle size={14} style={{ marginRight: 5 }} />
+            Yêu cầu bù công
+          </Button>
+        )}
         <div style={{ display: 'flex', gap: 4, background: '#f1f5f9', padding: 3, borderRadius: 8 }}>
           <button
             type="button"
@@ -924,6 +993,7 @@ export default function AttendanceList() {
             <ImageIcon size={14} />
             Ảnh chấm công ({filteredRecords.filter(r => r.snapshotImage || r.inImage || (r as any).avatar).length})
           </button>
+        </div>
         </div>
       </div>
 
@@ -1125,6 +1195,113 @@ export default function AttendanceList() {
           loadAttendance();
         }}
       />
+
+      {/* MODAL 4: NHÂN VIÊN GỬI YÊU CẦU CHẤM CÔNG BÙ / GIẢI TRÌNH */}
+      <Modal
+        open={correctionModalOpen}
+        title="Gửi yêu cầu chấm công bù / giải trình"
+        onClose={() => setCorrectionModalOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCorrectionModalOpen(false)}>
+              Hủy
+            </Button>
+            <Button type="submit" form="att-correction-form" disabled={correctionSaving}>
+              {correctionSaving ? 'Đang gửi...' : 'Gửi Quản lý & HR'}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="att-correction-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!correctionForm.date || !correctionForm.reason.trim()) {
+              alert('Vui lòng chọn ngày và nhập lý do / căn cứ xác minh.');
+              return;
+            }
+            setCorrectionSaving(true);
+            try {
+              const res = await submitAttendanceCorrectionRequest({
+                date: correctionForm.date,
+                missingType: correctionForm.missingType,
+                actualCheckIn: correctionForm.missingType !== 'check_out' ? correctionForm.actualCheckIn : undefined,
+                actualCheckOut: correctionForm.missingType !== 'check_in' ? correctionForm.actualCheckOut : undefined,
+                reason: correctionForm.reason.trim(),
+              });
+              alert(res.message);
+              setCorrectionModalOpen(false);
+            } catch (err: any) {
+              alert(err?.response?.data?.message || 'Không thể gửi yêu cầu chấm công bù.');
+            } finally {
+              setCorrectionSaving(false);
+            }
+          }}
+          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+        >
+          <div style={{ fontSize: 12.5, color: '#475569', background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: 8, padding: '8px 12px' }}>
+            Yêu cầu sẽ gửi trực tiếp tới <strong>Quản lý bộ phận & Phòng Nhân sự (HR)</strong> để đối chiếu camera / xác nhận ca làm và cập nhật giờ công bù cho bạn.
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <div>
+              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Ngày quên chấm *</label>
+              <input
+                type="date"
+                style={{ ...selectStyle, width: '100%' }}
+                value={correctionForm.date}
+                onChange={(e) => setCorrectionForm({ ...correctionForm, date: e.target.value })}
+                required
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Loại thiếu *</label>
+              <select
+                style={{ ...selectStyle, width: '100%' }}
+                value={correctionForm.missingType}
+                onChange={(e) => setCorrectionForm({ ...correctionForm, missingType: e.target.value as any })}
+              >
+                <option value="check_in">Quên chấm vào (Check-in)</option>
+                <option value="check_out">Quên chấm ra (Check-out)</option>
+                <option value="both">Quên cả Vào & Ra</option>
+              </select>
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            {correctionForm.missingType !== 'check_out' && (
+              <div>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Giờ vào thực tế</label>
+                <input
+                  type="time"
+                  style={{ ...selectStyle, width: '100%' }}
+                  value={correctionForm.actualCheckIn}
+                  onChange={(e) => setCorrectionForm({ ...correctionForm, actualCheckIn: e.target.value })}
+                />
+              </div>
+            )}
+            {correctionForm.missingType !== 'check_in' && (
+              <div>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Giờ ra thực tế</label>
+                <input
+                  type="time"
+                  style={{ ...selectStyle, width: '100%' }}
+                  value={correctionForm.actualCheckOut}
+                  onChange={(e) => setCorrectionForm({ ...correctionForm, actualCheckOut: e.target.value })}
+                />
+              </div>
+            )}
+          </div>
+          <div>
+            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>Lý do & Căn cứ xác minh *</label>
+            <textarea
+              style={{ ...selectStyle, width: '100%', minHeight: 74, resize: 'vertical' }}
+              placeholder="Ví dụ: Quên quét khi tan ca lúc 17:05, có Trưởng phòng và camera văn phòng xác nhận..."
+              value={correctionForm.reason}
+              onChange={(e) => setCorrectionForm({ ...correctionForm, reason: e.target.value })}
+              required
+            />
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

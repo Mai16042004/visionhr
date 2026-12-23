@@ -3,7 +3,8 @@ const Employee = require('../models/Employee');
 const User = require('../models/User');
 const pool = require('../config/db');
 const { sendOvertimeAssignmentEmail } = require('../services/emailService');
-const { notifyEmployee } = require('../services/notificationService');
+const { notifyEmployee, notifyManagersAndHR } = require('../services/notificationService');
+const { getVNDateStr } = require('../utils/vnTime');
 
 async function getOvertimeRequests(req, res) {
   try {
@@ -42,7 +43,7 @@ async function createOvertimeRequest(req, res) {
       });
     }
 
-    const { employeeId, date, hours, reason } = req.body;
+    const { employeeId, date, hours, reason, shiftSlot } = req.body;
     if (!employeeId) {
       return res.status(400).json({ message: 'Vui lòng chọn nhân viên nhận phân công tăng ca.' });
     }
@@ -84,7 +85,9 @@ async function createOvertimeRequest(req, res) {
       });
     }
 
-    const cleanReason = reason || 'Thực hiện công việc tăng ca theo phân công của Quản lý bộ phận';
+    const baseReason = (reason || '').trim() || 'Thực hiện công việc tăng ca theo phân công của Quản lý bộ phận';
+    const cleanSlot = String(shiftSlot || '').trim();
+    const cleanReason = cleanSlot ? `[Ca OT: ${cleanSlot}] ${baseReason}` : baseReason;
 
     // Do Quản lý trực tiếp giao việc tăng ca nên trạng thái mặc định là 'da_duyet' (Đã phân công)
     const id = await Overtime.create({
@@ -197,9 +200,85 @@ async function deleteOvertimeRequest(req, res) {
   }
 }
 
+async function respondOvertimeRequest(req, res) {
+  try {
+    const record = await Overtime.findById(req.params.id);
+    if (!record) {
+      return res.status(404).json({ message: 'Không tìm thấy lệnh phân công tăng ca.' });
+    }
+
+    let empId = req.user?.employeeId ? Number(req.user.employeeId) : null;
+    if (!empId && req.user?.id) {
+      const emp = await Employee.findByAccountId(req.user.id);
+      empId = emp?.id ? Number(emp.id) : null;
+    }
+    if (!empId || Number(record.employeeId) !== empId) {
+      return res.status(403).json({ message: 'Bạn chỉ có thể phản hồi lệnh tăng ca được phân công cho chính mình.' });
+    }
+
+    if (record.status === 'tu_choi') {
+      return res.status(400).json({ message: 'Lệnh tăng ca này đã được báo bận / hủy trước đó.' });
+    }
+
+    const todayStr = getVNDateStr();
+    const recordDate = String(record.date || '').slice(0, 10);
+    if (recordDate && recordDate < todayStr) {
+      return res.status(400).json({ message: 'Không thể thay đổi phản hồi cho lệnh tăng ca đã qua ngày thực hiện.' });
+    }
+
+    const action = String(req.body?.action || '').trim().toLowerCase();
+    const note = String(req.body?.reason || '').trim();
+
+    if (action === 'confirm') {
+      const currentReason = String(record.reason || '');
+      const updatedReason = currentReason.includes('[NV đã xác nhận]')
+        ? currentReason
+        : `${currentReason} [NV đã xác nhận]`;
+      await pool.query('UPDATE don_tang_ca SET ly_do = ? WHERE ma_don = ?', [updatedReason, Number(record.id)]);
+
+      notifyManagersAndHR(record.departmentId, {
+        title: `NV xác nhận tham gia tăng ca (${recordDate})`,
+        message: `${record.employeeName} (${record.employeeCode || ''}) đã xác nhận tham gia lệnh OT +${record.hours}h ngày ${recordDate}.`,
+        type: 'attendance',
+        link: '/overtime',
+        excludeUserId: req.user?.id,
+      }).catch(() => {});
+
+      return res.json({ message: 'Đã xác nhận tham gia lệnh tăng ca thành công!' });
+    }
+
+    if (action === 'decline') {
+      if (note.length < 5) {
+        return res.status(400).json({ message: 'Vui lòng nhập rõ lý do bận / không thể tăng ca (tối thiểu 5 ký tự) để Quản lý bố trí người thay thế.' });
+      }
+      const updatedReason = `${String(record.reason || '')} [NV báo bận: ${note}]`;
+      await pool.query(
+        "UPDATE don_tang_ca SET trang_thai = 'tu_choi', ly_do = ? WHERE ma_don = ?",
+        [updatedReason, Number(record.id)]
+      );
+
+      notifyManagersAndHR(record.departmentId, {
+        title: `NV báo bận / từ chối tăng ca (${recordDate})`,
+        message: `${record.employeeName} (${record.employeeCode || ''}) báo bận không thể tham gia lệnh OT +${record.hours}h ngày ${recordDate}. Lý do: ${note}. Vui lòng sắp xếp nhân sự thay thế nếu cần.`,
+        type: 'attendance',
+        link: '/overtime',
+        excludeUserId: req.user?.id,
+      }).catch(() => {});
+
+      return res.json({ message: 'Đã gửi phản hồi báo bận tới Quản lý & HR theo đúng quy định đồng thuận tăng ca (Điều 107 BLLĐ 2019).' });
+    }
+
+    return res.status(400).json({ message: 'Hành động không hợp lệ (chỉ hỗ trợ confirm hoặc decline).' });
+  } catch (err) {
+    console.error('[OvertimeController] respondOvertimeRequest error:', err);
+    res.status(500).json({ message: 'Lỗi khi phản hồi lệnh tăng ca: ' + err.message });
+  }
+}
+
 module.exports = {
   getOvertimeRequests,
   createOvertimeRequest,
   notifyOvertimeByEmail,
   deleteOvertimeRequest,
+  respondOvertimeRequest,
 };

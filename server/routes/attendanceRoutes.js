@@ -7,6 +7,7 @@ const {
   getAttendanceById,
   faceCheckIn,
   createManualAttendance,
+  submitAttendanceCorrectionRequest,
   seedDemoAttendanceData,
 } = require('../controllers/attendanceController');
 
@@ -34,6 +35,7 @@ router.get('/kiosk-employees', requireKioskKey, getKioskEmployees);
 router.post('/face-checkin', requireKioskKey, faceCheckIn);
 
 router.use(auth);
+router.post('/correction-request', submitAttendanceCorrectionRequest);
 router.post('/manual', role(['admin', 'hr', 'manager']), createManualAttendance);
 router.post('/seed-demo', role(['admin']), seedDemoAttendanceData);
 router.get('/', getAttendanceRecords);

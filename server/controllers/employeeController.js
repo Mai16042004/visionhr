@@ -712,6 +712,14 @@ async function updateMyProfile(req, res) {
       excludeUserId: req.user?.id,
     }).catch(() => {});
 
+    // Gửi thêm thông báo xác nhận ngay trên chuông của chính nhân viên vừa cập nhật
+    notifyEmployee(employee.id, {
+      title: 'Đã cập nhật hồ sơ cá nhân',
+      message: `Bạn vừa cập nhật thành công: ${detailText}. Thông tin đã được gửi báo về Quản lý & Phòng Nhân sự.`,
+      type: 'account',
+      link: '/my-profile',
+    }).catch(() => {});
+
     const updated = await Employee.findById(employee.id);
     res.json(updated);
   } catch (err) {

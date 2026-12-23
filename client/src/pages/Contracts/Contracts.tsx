@@ -13,6 +13,7 @@ import {
   Printer,
   Info,
   Award,
+  Send,
 } from 'lucide-react';
 import {
   Contract,
@@ -25,6 +26,7 @@ import {
   renewContract,
   terminateContract,
   getNextContractCode,
+  requestContractRenewal,
 } from '../../services/contractApi';
 import { getEmployees, getDepartments } from '../../services/employeeApi';
 import { getShifts } from '../../services/attendanceApi';
@@ -932,6 +934,43 @@ export default function Contracts() {
                       {/* Thao tác */}
                       <td style={{ padding: '14px 16px', textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                         <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
+                          {/* Nhân viên gửi đề xuất gia hạn khi hợp đồng sắp hết hạn (≤ 30 ngày) hoặc đã hết hạn */}
+                          {isEmployeeRole && (isExpiring || isExpired) && !isTerminated && !isAlreadyRenewed && (
+                            <button
+                              title="Gửi đề xuất gia hạn hợp đồng tới Phòng Nhân sự & Quản lý"
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                const note = window.prompt(
+                                  `Gửi đề xuất gia hạn hợp đồng ${c.contractCode} tới Phòng Nhân sự (HR)?\n(Bạn có thể nhập thêm ghi chú ngắn hoặc để trống):`,
+                                  ''
+                                );
+                                if (note === null) return;
+                                try {
+                                  const res = await requestContractRenewal(c.id, note.trim());
+                                  alert(res.message);
+                                } catch (err: any) {
+                                  alert(err?.response?.data?.message || 'Không thể gửi đề xuất gia hạn hợp đồng.');
+                                }
+                              }}
+                              style={{
+                                border: '1px solid #93c5fd',
+                                background: '#eff6ff',
+                                borderRadius: 6,
+                                padding: '5px 9px',
+                                cursor: 'pointer',
+                                color: '#1d4ed8',
+                                fontSize: 11.5,
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                            >
+                              <Send size={13} />
+                              <span>Đề xuất gia hạn</span>
+                            </button>
+                          )}
+
                           {/* Nút Xét lên chính thức cho HĐ Thử việc (ẩn nếu đã gia hạn/lên chính thức) */}
                           {isHRorAdmin && c.contractType === 'thu_viec' && !isTerminated && !isAlreadyRenewed && (
                             <button

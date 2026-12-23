@@ -6,6 +6,7 @@ const User = require('../models/User');
 const { processFaceCheckIn } = require('../services/attendanceService');
 const { seedAndSyncDemoData } = require('../services/demoDataSeeder');
 const { logAudit } = require('../utils/auditLogger');
+const { notifyManagersAndHR, notifyEmployee } = require('../services/notificationService');
 
 // Lấy danh sách bản ghi chấm công theo quyền (Nhân viên chỉ xem của mình, Quản lý xem theo phòng ban)
 async function getAttendanceRecords(req, res) {
@@ -209,11 +210,72 @@ async function getKioskEmployees(req, res) {
   }
 }
 
+// Nhân viên gửi yêu cầu chấm công bù / giải trình khi quên quét Kiosk (bắn thông báo về Quản lý phòng ban & HR)
+async function submitAttendanceCorrectionRequest(req, res) {
+  try {
+    const { date, missingType, actualCheckIn, actualCheckOut, reason } = req.body || {};
+    if (!date || !reason || !String(reason).trim()) {
+      return res.status(400).json({ message: 'Vui lòng nhập đầy đủ Ngày quên chấm và Lý do / Căn cứ xác minh.' });
+    }
+    let emp = null;
+    if (req.user?.employeeId) {
+      emp = await Employee.findById(req.user.employeeId);
+    }
+    if (!emp && req.user?.id) {
+      emp = await Employee.findByAccountId(req.user.id);
+    }
+    if (!emp) {
+      return res.status(400).json({ message: 'Tài khoản chưa liên kết với hồ sơ nhân viên.' });
+    }
+
+    const typeLabel =
+      missingType === 'check_in'
+        ? 'Quên chấm vào'
+        : missingType === 'check_out'
+          ? 'Quên chấm ra'
+          : 'Quên chấm cả Vào & Ra';
+    const timeDetail = [
+      actualCheckIn ? `Vào thực tế: ${actualCheckIn}` : '',
+      actualCheckOut ? `Ra thực tế: ${actualCheckOut}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const msg = `${emp.name} (${emp.code}) gửi yêu cầu chấm công bù ngày ${String(date).slice(0, 10)} (${typeLabel}${timeDetail ? ` — ${timeDetail}` : ''}). Lý do/Xác minh: ${String(reason).trim()}`;
+
+    await logAudit(req.user?.id || null, msg, 'Chấm công bù');
+
+    notifyManagersAndHR(emp.department_id, {
+      title: 'Yêu cầu chấm công bù / giải trình mới',
+      message: msg,
+      type: 'attendance',
+      link: '/attendance',
+      excludeUserId: req.user?.id,
+    }).catch(() => {});
+
+    notifyEmployee(emp.id, {
+      title: 'Đã gửi yêu cầu chấm công bù',
+      message: `Yêu cầu bù công ngày ${String(date).slice(0, 10)} (${typeLabel}) đã được gửi tới Quản lý bộ phận & Phòng Nhân sự để xác minh.`,
+      type: 'attendance',
+      link: '/attendance',
+    }).catch(() => {});
+
+    res.status(201).json({
+      success: true,
+      message: 'Đã gửi yêu cầu chấm công bù thành công tới Quản lý bộ phận & Phòng Nhân sự (HR)!',
+    });
+  } catch (err) {
+    console.error('[AttendanceController] submitAttendanceCorrectionRequest error:', err);
+    res.status(500).json({ message: 'Lỗi khi gửi yêu cầu chấm công bù: ' + err.message });
+  }
+}
+
 module.exports = {
   getKioskEmployees,
   getAttendanceRecords,
   getAttendanceById,
   faceCheckIn,
   createManualAttendance,
+  submitAttendanceCorrectionRequest,
   seedDemoAttendanceData,
 };
