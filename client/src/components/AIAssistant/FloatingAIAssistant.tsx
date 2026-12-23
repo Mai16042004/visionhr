@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Bot,
   X,
@@ -8,8 +8,10 @@ import {
   Maximize2,
   RotateCcw,
   User,
-  ShieldCheck,
-  ChevronDown,
+  History,
+  Trash2,
+  MessageSquarePlus,
+  ChevronLeft,
 } from 'lucide-react';
 import { askAIAgent } from '../../services/aiApi';
 import { useAuthStore } from '../../store/authStore';
@@ -21,15 +23,42 @@ interface ChatMessage {
   time: string;
 }
 
+interface ChatSession {
+  id: string;
+  title: string;
+  updatedAt: string;
+  messages: ChatMessage[];
+}
+
+// Chuyển định dạng **in đậm** sang chữ đậm và loại bỏ toàn bộ ký tự ** thừa để hiển thị gọn đẹp
+function renderCleanMessageText(text: string): React.ReactNode {
+  if (!text) return null;
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    return <React.Fragment key={idx}>{part.replace(/\*\*/g, '')}</React.Fragment>;
+  });
+}
+
+function getStorageKey(userKey: string) {
+  return `visionhr_ai_chat_sessions_${userKey}`;
+}
+
 export default function FloatingAIAssistant() {
   const { user } = useAuthStore();
   const [isOpen, setIsOpen] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const role = user?.role || 'employee';
+  const userKey = String(user?.id || user?.email || 'guest');
+  const storageKey = getStorageKey(userKey);
+
   const roleLabel =
     role === 'admin'
       ? 'Quản trị viên'
@@ -39,24 +68,68 @@ export default function FloatingAIAssistant() {
           ? 'Trưởng phòng / Quản lý'
           : 'Nhân viên';
 
-  // Lời chào mở đầu cá nhân hóa theo chức vụ
-  const initialGreeting = `Xin chào ${user?.name || 'bạn'}! Tôi là **Trợ lý Chat AI**, luôn sẵn sàng hỗ trợ giải đáp thắc mắc về chấm công, nghỉ phép, hợp đồng và chế độ của bạn.`;
-
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'init-1',
+  const makeInitialMessage = useCallback(
+    (): ChatMessage => ({
+      id: 'init-' + Date.now(),
       role: 'assistant',
-      text: initialGreeting,
+      text: `Xin chào ${user?.name || 'bạn'}! Tôi là Trợ lý Chat AI, luôn sẵn sàng hỗ trợ giải đáp thắc mắc về chấm công, nghỉ phép, hợp đồng và chế độ của bạn.`,
       time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-    },
-  ]);
+    }),
+    [user?.name]
+  );
+
+  const makeEmptySession = useCallback(
+    (): ChatSession => ({
+      id: 's-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+      title: 'Cuộc trò chuyện mới',
+      updatedAt: new Date().toISOString(),
+      messages: [makeInitialMessage()],
+    }),
+    [makeInitialMessage]
+  );
+
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string>('');
+
+  // Tải lịch sử trò chuyện từ localStorage theo từng tài khoản
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setSessions(parsed);
+          setActiveSessionId(parsed[0].id);
+          return;
+        }
+      }
+    } catch {
+      // Bỏ qua nếu dữ liệu lưu bị hỏng
+    }
+    const fresh = makeEmptySession();
+    setSessions([fresh]);
+    setActiveSessionId(fresh.id);
+  }, [storageKey, makeEmptySession]);
+
+  // Tự động lưu lịch sử mỗi khi có thay đổi tin nhắn
+  useEffect(() => {
+    if (!activeSessionId || sessions.length === 0) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(sessions.slice(0, 30)));
+    } catch {
+      // Bỏ qua nếu bộ nhớ đầy
+    }
+  }, [sessions, activeSessionId, storageKey]);
+
+  const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0] || null;
+  const messages = activeSession?.messages || [];
 
   // Cuộn xuống tin nhắn mới nhất
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !showHistory) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, isOpen]);
+  }, [messages, isOpen, showHistory]);
 
   // Danh sách gợi ý câu hỏi nhanh theo chức vụ
   const getSuggestions = () => {
@@ -85,9 +158,37 @@ export default function FloatingAIAssistant() {
     ];
   };
 
+  const updateActiveSession = (updater: (msgs: ChatMessage[]) => ChatMessage[], titleCandidate?: string) => {
+    const targetId = activeSession?.id;
+    if (!targetId) return;
+    setSessions((prev) => {
+      const updated = prev.map((s) => {
+        if (s.id !== targetId) return s;
+        const nextMsgs = updater(s.messages);
+        const hasUserAlready = s.messages.some((m) => m.role === 'user');
+        const nextTitle =
+          !hasUserAlready && titleCandidate
+            ? titleCandidate.length > 42
+              ? titleCandidate.slice(0, 42) + '...'
+              : titleCandidate
+            : s.title;
+        return {
+          ...s,
+          title: nextTitle,
+          updatedAt: new Date().toISOString(),
+          messages: nextMsgs,
+        };
+      });
+      // Đưa cuộc trò chuyện vừa cập nhật lên đầu danh sách lịch sử
+      const curr = updated.find((s) => s.id === targetId);
+      if (!curr) return updated;
+      return [curr, ...updated.filter((s) => s.id !== targetId)];
+    });
+  };
+
   const handleSend = async (questionText?: string) => {
     const q = (questionText || input).trim();
-    if (!q || loading) return;
+    if (!q || loading || !activeSession) return;
 
     const userMsg: ChatMessage = {
       id: 'u-' + Date.now(),
@@ -96,7 +197,8 @@ export default function FloatingAIAssistant() {
       time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
     };
 
-    setMessages((prev) => [...prev, userMsg]);
+    updateActiveSession((prev) => [...prev, userMsg], q);
+    setShowHistory(false);
     setInput('');
     setLoading(true);
 
@@ -108,9 +210,9 @@ export default function FloatingAIAssistant() {
         text: res.answer || 'Xin lỗi, tôi chưa tìm thấy thông tin phù hợp.',
         time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
       };
-      setMessages((prev) => [...prev, botMsg]);
-    } catch (err: any) {
-      setMessages((prev) => [
+      updateActiveSession((prev) => [...prev, botMsg]);
+    } catch {
+      updateActiveSession((prev) => [
         ...prev,
         {
           id: 'err-' + Date.now(),
@@ -124,16 +226,50 @@ export default function FloatingAIAssistant() {
     }
   };
 
-  const handleResetChat = () => {
-    setMessages([
-      {
-        id: 'init-' + Date.now(),
-        role: 'assistant',
-        text: initialGreeting,
-        time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
+  // Tạo cuộc trò chuyện mới (lưu lại cuộc cũ trong lịch sử)
+  const handleNewChat = () => {
+    if (activeSession && activeSession.messages.some((m) => m.role === 'user')) {
+      const fresh = makeEmptySession();
+      setSessions((prev) => [fresh, ...prev]);
+      setActiveSessionId(fresh.id);
+    } else if (activeSession) {
+      updateActiveSession(() => [makeInitialMessage()]);
+    }
+    setShowHistory(false);
   };
+
+  // Xóa một cuộc trò chuyện cụ thể
+  const handleDeleteSession = (sessionId: string) => {
+    if (!window.confirm('Bạn có chắc muốn xóa cuộc trò chuyện này khỏi lịch sử?')) return;
+    setSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== sessionId);
+      if (remaining.length === 0) {
+        const fresh = makeEmptySession();
+        setActiveSessionId(fresh.id);
+        return [fresh];
+      }
+      if (activeSessionId === sessionId) {
+        setActiveSessionId(remaining[0].id);
+      }
+      return remaining;
+    });
+  };
+
+  // Xóa toàn bộ lịch sử trò chuyện của tài khoản hiện tại
+  const handleClearAllHistory = () => {
+    if (!window.confirm('Bạn có chắc muốn xóa TOÀN BỘ lịch sử trò chuyện với Trợ lý AI?')) return;
+    const fresh = makeEmptySession();
+    setSessions([fresh]);
+    setActiveSessionId(fresh.id);
+    setShowHistory(false);
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      // ignore
+    }
+  };
+
+  const savedHistorySessions = sessions.filter((s) => s.messages.some((m) => m.role === 'user'));
 
   return (
     <>
@@ -266,13 +402,35 @@ export default function FloatingAIAssistant() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               <button
                 type="button"
-                onClick={handleResetChat}
-                title="Làm mới đoạn chat"
+                onClick={() => setShowHistory((v) => !v)}
+                title="Lịch sử trò chuyện"
+                style={{
+                  background: showHistory ? 'rgba(255, 255, 255, 0.22)' : 'none',
+                  border: 'none',
+                  color: '#ffffff',
+                  opacity: 0.9,
+                  cursor: 'pointer',
+                  padding: '4px 6px',
+                  borderRadius: 6,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 3,
+                  fontSize: 11,
+                  fontWeight: 600,
+                }}
+              >
+                <History size={15} />
+                {savedHistorySessions.length > 0 && <span>{savedHistorySessions.length}</span>}
+              </button>
+              <button
+                type="button"
+                onClick={handleNewChat}
+                title="Cuộc trò chuyện mới"
                 style={{
                   background: 'none',
                   border: 'none',
                   color: '#ffffff',
-                  opacity: 0.8,
+                  opacity: 0.85,
                   cursor: 'pointer',
                   padding: 4,
                   borderRadius: 4,
@@ -280,6 +438,24 @@ export default function FloatingAIAssistant() {
               >
                 <RotateCcw size={15} />
               </button>
+              {activeSession && activeSession.messages.some((m) => m.role === 'user') && !showHistory && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteSession(activeSession.id)}
+                  title="Xóa đoạn chat hiện tại"
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#fecaca',
+                    opacity: 0.9,
+                    cursor: 'pointer',
+                    padding: 4,
+                    borderRadius: 4,
+                  }}
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setIsExpanded(!isExpanded)}
@@ -363,157 +539,325 @@ export default function FloatingAIAssistant() {
             ))}
           </div>
 
-          {/* Nội dung hội thoại */}
-          <div
-            style={{
-              flex: 1,
-              padding: '14px 16px',
-              overflowY: 'auto',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-              background: '#fdfdfd',
-            }}
-          >
-            {messages.map((m) => {
-              const isUser = m.role === 'user';
-              return (
-                <div
-                  key={m.id}
+          {/* Khu vực Lịch sử trò chuyện */}
+          {showHistory ? (
+            <div
+              style={{
+                flex: 1,
+                padding: '12px 14px',
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                background: '#f8fafc',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => setShowHistory(false)}
                   style={{
-                    display: 'flex',
-                    flexDirection: isUser ? 'row-reverse' : 'row',
-                    alignItems: 'flex-start',
-                    gap: 8,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    background: '#ffffff',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: 8,
+                    padding: '5px 10px',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: '#334155',
+                    cursor: 'pointer',
                   }}
                 >
-                  <div
+                  <ChevronLeft size={14} /> Quay lại chat
+                </button>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    onClick={handleNewChat}
                     style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: '50%',
-                      backgroundColor: isUser ? '#2563eb' : '#eff6ff',
-                      border: `1px solid ${isUser ? '#1d4ed8' : '#bfdbfe'}`,
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                      marginTop: 2,
+                      gap: 4,
+                      background: '#eff6ff',
+                      border: '1px solid #bfdbfe',
+                      borderRadius: 8,
+                      padding: '5px 10px',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: '#1d4ed8',
+                      cursor: 'pointer',
                     }}
                   >
-                    {isUser ? <User size={15} color="#ffffff" /> : <Bot size={15} color="#2563eb" />}
-                  </div>
-
-                  <div
-                    style={{
-                      maxWidth: '82%',
-                      padding: '10px 14px',
-                      borderRadius: 12,
-                      fontSize: 13,
-                      lineHeight: 1.5,
-                      background: isUser ? '#2563eb' : '#f1f5f9',
-                      color: isUser ? '#ffffff' : '#0f172a',
-                      boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                      whiteSpace: 'pre-wrap',
-                    }}
-                  >
-                    {m.text}
-                    <div
+                    <MessageSquarePlus size={14} /> Mới
+                  </button>
+                  {savedHistorySessions.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearAllHistory}
                       style={{
-                        fontSize: 10,
-                        opacity: 0.7,
-                        textAlign: isUser ? 'right' : 'left',
-                        marginTop: 4,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        background: '#fef2f2',
+                        border: '1px solid #fecaca',
+                        borderRadius: 8,
+                        padding: '5px 10px',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        color: '#dc2626',
+                        cursor: 'pointer',
                       }}
                     >
-                      {m.time}
-                    </div>
-                  </div>
+                      <Trash2 size={13} /> Xóa tất cả
+                    </button>
+                  )}
                 </div>
-              );
-            })}
+              </div>
 
-            {loading && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#475569', marginTop: 2 }}>
+                Lịch sử trò chuyện ({savedHistorySessions.length})
+              </div>
+
+              {savedHistorySessions.length === 0 ? (
                 <div
                   style={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: '50%',
-                    backgroundColor: '#eff6ff',
-                    border: '1px solid #bfdbfe',
+                    background: '#ffffff',
+                    border: '1px dashed #cbd5e1',
+                    borderRadius: 10,
+                    padding: '28px 16px',
+                    textAlign: 'center',
+                    color: '#64748b',
+                    fontSize: 12.5,
+                  }}
+                >
+                  Chưa có cuộc trò chuyện nào được lưu.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {savedHistorySessions.map((sess) => {
+                    const isActive = sess.id === activeSessionId;
+                    const msgCount = sess.messages.filter((m) => m.role === 'user').length;
+                    return (
+                      <div
+                        key={sess.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          background: isActive ? '#eff6ff' : '#ffffff',
+                          border: `1px solid ${isActive ? '#93c5fd' : '#e2e8f0'}`,
+                          cursor: 'pointer',
+                        }}
+                        onClick={() => {
+                          setActiveSessionId(sess.id);
+                          setShowHistory(false);
+                        }}
+                      >
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontSize: 13,
+                              fontWeight: 600,
+                              color: isActive ? '#1d4ed8' : '#0f172a',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {sess.title}
+                          </div>
+                          <div style={{ fontSize: 11, color: '#64748b', marginTop: 2 }}>
+                            {msgCount} câu hỏi · {new Date(sess.updatedAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          title="Xóa cuộc trò chuyện này"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteSession(sess.id);
+                          }}
+                          style={{
+                            background: '#fef2f2',
+                            border: '1px solid #fecaca',
+                            color: '#dc2626',
+                            borderRadius: 6,
+                            padding: '5px 7px',
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* Nội dung hội thoại */}
+              <div
+                style={{
+                  flex: 1,
+                  padding: '14px 16px',
+                  overflowY: 'auto',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                  background: '#fdfdfd',
+                }}
+              >
+                {messages.map((m) => {
+                  const isUser = m.role === 'user';
+                  return (
+                    <div
+                      key={m.id}
+                      style={{
+                        display: 'flex',
+                        flexDirection: isUser ? 'row-reverse' : 'row',
+                        alignItems: 'flex-start',
+                        gap: 8,
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: 28,
+                          height: 28,
+                          borderRadius: '50%',
+                          backgroundColor: isUser ? '#2563eb' : '#eff6ff',
+                          border: `1px solid ${isUser ? '#1d4ed8' : '#bfdbfe'}`,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                          marginTop: 2,
+                        }}
+                      >
+                        {isUser ? <User size={15} color="#ffffff" /> : <Bot size={15} color="#2563eb" />}
+                      </div>
+
+                      <div
+                        style={{
+                          maxWidth: '82%',
+                          padding: '10px 14px',
+                          borderRadius: 12,
+                          fontSize: 13,
+                          lineHeight: 1.5,
+                          background: isUser ? '#2563eb' : '#f1f5f9',
+                          color: isUser ? '#ffffff' : '#0f172a',
+                          boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
+                          whiteSpace: 'pre-wrap',
+                        }}
+                      >
+                        {isUser ? m.text : renderCleanMessageText(m.text)}
+                        <div
+                          style={{
+                            fontSize: 10,
+                            opacity: 0.7,
+                            textAlign: isUser ? 'right' : 'left',
+                            marginTop: 4,
+                          }}
+                        >
+                          {m.time}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {loading && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div
+                      style={{
+                        width: 28,
+                        height: 28,
+                        borderRadius: '50%',
+                        backgroundColor: '#eff6ff',
+                        border: '1px solid #bfdbfe',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Bot size={15} color="#2563eb" />
+                    </div>
+                    <div
+                      style={{
+                        padding: '8px 12px',
+                        borderRadius: 12,
+                        background: '#f1f5f9',
+                        fontSize: 12.5,
+                        color: '#64748b',
+                        fontStyle: 'italic',
+                      }}
+                    >
+                      AI đang tra cứu dữ liệu nhân sự của bạn...
+                    </div>
+                  </div>
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+
+              {/* Khung nhập câu hỏi */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSend();
+                }}
+                style={{
+                  padding: '10px 12px',
+                  borderTop: '1px solid #e2e8f0',
+                  background: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <input
+                  type="text"
+                  placeholder={`Hỏi AI theo quyền hạn ${roleLabel}...`}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  style={{
+                    flex: 1,
+                    padding: '9px 12px',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: 8,
+                    fontSize: 13,
+                    outline: 'none',
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={loading || !input.trim()}
+                  style={{
+                    backgroundColor: input.trim() && !loading ? '#2563eb' : '#94a3b8',
+                    border: 'none',
+                    color: '#ffffff',
+                    borderRadius: 8,
+                    padding: '9px 14px',
+                    cursor: input.trim() && !loading ? 'pointer' : 'not-allowed',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
+                    transition: 'background-color 0.15s ease',
                   }}
                 >
-                  <Bot size={15} color="#2563eb" />
-                </div>
-                <div
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: 12,
-                    background: '#f1f5f9',
-                    fontSize: 12.5,
-                    color: '#64748b',
-                    fontStyle: 'italic',
-                  }}
-                >
-                  AI đang tra cứu dữ liệu nhân sự của bạn...
-                </div>
-              </div>
-            )}
-            <div ref={messagesEndRef} />
-          </div>
-
-          {/* Khung nhập câu hỏi */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleSend();
-            }}
-            style={{
-              padding: '10px 12px',
-              borderTop: '1px solid #e2e8f0',
-              background: '#ffffff',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}
-          >
-            <input
-              type="text"
-              placeholder={`Hỏi AI theo quyền hạn ${roleLabel}...`}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              style={{
-                flex: 1,
-                padding: '9px 12px',
-                border: '1px solid #cbd5e1',
-                borderRadius: 8,
-                fontSize: 13,
-                outline: 'none',
-              }}
-            />
-            <button
-              type="submit"
-              disabled={loading || !input.trim()}
-              style={{
-                backgroundColor: input.trim() && !loading ? '#2563eb' : '#94a3b8',
-                border: 'none',
-                color: '#ffffff',
-                borderRadius: 8,
-                padding: '9px 14px',
-                cursor: input.trim() && !loading ? 'pointer' : 'not-allowed',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'background-color 0.15s ease',
-              }}
-            >
-              <Send size={15} />
-            </button>
-          </form>
+                  <Send size={15} />
+                </button>
+              </form>
+            </>
+          )}
         </div>
       )}
     </>
