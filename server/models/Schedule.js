@@ -26,7 +26,7 @@ function isSundayDateStr(dateStr) {
 
 const Schedule = {
   // Đồng bộ các ca làm việc xếp vào Chủ Nhật sang bảng Tăng ca (don_tang_ca) để tính lương OT 200%
-  async syncSundayOvertime(employeeId = null, dateStr = null) {
+  async syncSundayOvertime(employeeId = null, dateStr = null, customOtHours = null) {
     try {
       const dateFmt = pool.isPostgres ? "TO_CHAR(l.ngay_lam_viec, 'YYYY-MM-DD')" : "DATE_FORMAT(l.ngay_lam_viec, '%Y-%m-%d')";
       const startFmt = pool.isPostgres ? "TO_CHAR(c.gio_bat_dau, 'HH24:MI')" : "TIME_FORMAT(c.gio_bat_dau, '%H:%i')";
@@ -86,29 +86,61 @@ const Schedule = {
         return;
       }
 
+      const parsedCustomHours =
+        customOtHours !== null && customOtHours !== undefined && Number(customOtHours) >= 0.5
+          ? Math.min(12, Math.round(Number(customOtHours) * 2) / 2)
+          : null;
+
       for (const item of grouped.values()) {
         const autoReason = `[Lịch ca CN] Phân công tăng ca Chủ Nhật (${item.shiftLabels.join(' + ')})${
           item.note ? ' - ' + item.note : ''
         }`;
+        const hasNewCustom = parsedCustomHours !== null && employeeId && dateStr;
+        const effectiveHours = hasNewCustom ? parsedCustomHours : item.hours;
 
         const [existingOt] = await pool.query(
-          `SELECT ma_don, ly_do, so_gio FROM don_tang_ca WHERE ma_nhan_vien = ? AND ngay = ? ORDER BY ma_don DESC`,
+          `SELECT ma_don, ly_do, so_gio, trang_thai FROM don_tang_ca WHERE ma_nhan_vien = ? AND ngay = ? ORDER BY ma_don DESC`,
           [item.employeeId, item.date]
         );
 
         if (existingOt.length === 0) {
+          const initReason = hasNewCustom ? `${autoReason} [OT tùy chỉnh]` : autoReason;
           await pool.query(
             `INSERT INTO don_tang_ca (ma_nhan_vien, ngay, so_gio, ly_do, trang_thai)
              VALUES (?, ?, ?, ?, 'da_duyet')`,
-            [item.employeeId, item.date, item.hours, autoReason]
+            [item.employeeId, item.date, effectiveHours, initReason]
           );
         } else {
           const autoRecord = existingOt.find((r) => String(r.ly_do || '').startsWith('[Lịch ca CN]'));
           if (autoRecord) {
-            await pool.query(
-              `UPDATE don_tang_ca SET so_gio = ?, ly_do = ?, trang_thai = 'da_duyet' WHERE ma_don = ?`,
-              [item.hours, autoReason, autoRecord.ma_don]
-            );
+            const oldReason = String(autoRecord.ly_do || '');
+            // Giữ nguyên phản hồi đã xác nhận / báo bận của nhân viên, KHÔNG ghi đè mất trạng thái
+            const hasConfirmed = oldReason.includes('[NV đã xác nhận]');
+            const declineMatch = oldReason.match(/\[NV báo bận:[^\]]*\]/);
+            const isCustomHours = hasNewCustom || oldReason.includes('[OT tùy chỉnh]');
+
+            let nextReason = autoReason;
+            if (isCustomHours) nextReason += ' [OT tùy chỉnh]';
+            if (hasConfirmed) nextReason += ' [NV đã xác nhận]';
+            if (declineMatch) nextReason += ` ${declineMatch[0]}`;
+
+            const nextHours = hasNewCustom
+              ? parsedCustomHours
+              : oldReason.includes('[OT tùy chỉnh]')
+              ? Number(autoRecord.so_gio || item.hours)
+              : item.hours;
+            const nextStatus = autoRecord.trang_thai === 'tu_choi' ? 'tu_choi' : 'da_duyet';
+
+            if (
+              nextReason !== oldReason ||
+              Number(nextHours) !== Number(autoRecord.so_gio) ||
+              nextStatus !== autoRecord.trang_thai
+            ) {
+              await pool.query(
+                `UPDATE don_tang_ca SET so_gio = ?, ly_do = ?, trang_thai = ? WHERE ma_don = ?`,
+                [nextHours, nextReason, nextStatus, autoRecord.ma_don]
+              );
+            }
           }
         }
       }
@@ -244,7 +276,7 @@ const Schedule = {
   },
 
   // Gán ca làm việc cho một ngày (thay thế ca cũ trong ngày đó để tránh trùng nhiều ca chồng chéo)
-  async assign({ employeeId, shiftId, date, note, assignedBy }) {
+  async assign({ employeeId, shiftId, date, note, assignedBy, customOtHours = null }) {
     await pool.query('DELETE FROM lich_lam_viec WHERE ma_nhan_vien = ? AND ngay_lam_viec = ?', [employeeId, date]);
     const sql = `
       INSERT INTO lich_lam_viec (ma_nhan_vien, ma_ca, ngay_lam_viec, ghi_chu, nguoi_phan_cong, trang_thai)
@@ -252,7 +284,7 @@ const Schedule = {
     `;
     const [result] = await pool.query(sql, [employeeId, shiftId, date, note || null, assignedBy || null]);
     if (isSundayDateStr(date)) {
-      await this.syncSundayOvertime(employeeId, date);
+      await this.syncSundayOvertime(employeeId, date, customOtHours);
     }
     return result.insertId || result.affectedRows;
   },

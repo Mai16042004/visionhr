@@ -160,7 +160,7 @@ async function getSchedules(req, res) {
 // Phân ca cho một ngày cụ thể (chỉ cho phép xếp lịch / thêm ca từ tuần kế tiếp trở đi)
 async function assignSchedule(req, res) {
   try {
-    const { employeeId, shiftId, date, note } = req.body;
+    const { employeeId, shiftId, date, note, customOtHours } = req.body;
     if (!employeeId || !shiftId || !date) {
       return res.status(400).json({ message: 'Vui lòng cung cấp đầy đủ Nhân viên, Ca làm việc và Ngày làm việc.' });
     }
@@ -190,6 +190,7 @@ async function assignSchedule(req, res) {
       shiftId: Number(shiftId),
       date: cleanDate,
       note,
+      customOtHours,
       assignedBy: req.user ? req.user.id : null,
     });
 

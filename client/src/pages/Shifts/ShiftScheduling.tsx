@@ -187,6 +187,7 @@ export default function ShiftScheduling() {
     existing?: ScheduleItem;
   } | null>(null);
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
+  const [customOtHours, setCustomOtHours] = useState<string>('4');
   const [cellNote, setCellNote] = useState('');
   const [savingCell, setSavingCell] = useState(false);
 
@@ -281,7 +282,10 @@ export default function ShiftScheduling() {
       isSunday: dateObj.getDay() === 0,
       existing,
     });
-    setSelectedShiftId(existing ? String(existing.shiftId) : shifts[0] ? String(shifts[0].id) : '');
+    const initialShiftId = existing ? String(existing.shiftId) : shifts[0] ? String(shifts[0].id) : '';
+    const initShift = shifts.find((s) => String(s.id) === initialShiftId);
+    setSelectedShiftId(initialShiftId);
+    setCustomOtHours(String(initShift ? calcShiftHours(initShift.startTime, initShift.endTime) : 4));
     setCellNote(existing?.note || '');
     setCellModalOpen(true);
   };
@@ -291,11 +295,16 @@ export default function ShiftScheduling() {
     if (!selectedCell || !selectedShiftId) return;
     setSavingCell(true);
     try {
+      const parsedOt =
+        selectedCell.isSunday && Number(customOtHours) >= 0.5
+          ? Math.min(12, Math.round(Number(customOtHours) * 2) / 2)
+          : undefined;
       await assignSchedule({
         employeeId: selectedCell.emp.id,
         shiftId: Number(selectedShiftId),
         date: selectedCell.date,
         note: cellNote,
+        customOtHours: parsedOt,
       });
 
       const assignedShift = shifts.find((s) => String(s.id) === String(selectedShiftId));
@@ -852,6 +861,7 @@ export default function ShiftScheduling() {
                     const dateStr = formatDate(d);
                     const isToday = dateStr === formatDate(new Date());
                     const isSunday = d.getDay() === 0;
+                    const holiday = holidayMap[dateStr];
                     const isLockedCell = dateStr < todayStr;
                     const cellShifts = scheduleListMap.get(`${emp.id}_${dateStr}`) || [];
 
@@ -862,6 +872,8 @@ export default function ShiftScheduling() {
                         title={
                           isLockedCell
                             ? 'Lịch ngày đã qua (Đã chốt dữ liệu lịch sử)'
+                            : holiday
+                            ? `Nghỉ Lễ / Tết: ${holiday.name} (100% lương)`
                             : isSunday
                             ? 'Bấm để xếp thêm ca làm việc Chủ Nhật (tự động tính Tăng ca OT)'
                             : cellShifts[0]?.note?.includes('[Tự động từ HĐ')
@@ -872,7 +884,9 @@ export default function ShiftScheduling() {
                           padding: 6,
                           borderLeft: '1px solid #f1f5f9',
                           borderBottom: '1px solid #f1f5f9',
-                          background: isToday
+                          background: holiday
+                            ? 'rgba(254, 242, 242, 0.7)'
+                            : isToday
                             ? 'rgba(239, 246, 255, 0.45)'
                             : isSunday
                             ? 'rgba(255, 250, 245, 0.45)'
@@ -887,14 +901,40 @@ export default function ShiftScheduling() {
                           }
                         }}
                         onMouseLeave={(e) => {
-                          e.currentTarget.style.backgroundColor = isToday
+                          e.currentTarget.style.backgroundColor = holiday
+                            ? 'rgba(254, 242, 242, 0.7)'
+                            : isToday
                             ? 'rgba(239, 246, 255, 0.45)'
                             : isSunday
                             ? 'rgba(255, 250, 245, 0.45)'
                             : '#ffffff';
                         }}
                       >
-                        {cellShifts.length > 0 ? (
+                        {holiday && !cellShifts.some((s) => Boolean(s.checkInTime)) ? (
+                          <div
+                            style={{
+                              background: '#fef2f2',
+                              border: '1px solid #fecaca',
+                              borderRadius: 7,
+                              padding: '5px 7px',
+                              minHeight: 44,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'center',
+                              gap: 2,
+                            }}
+                          >
+                            <div style={{ fontSize: 10.5, fontWeight: 800, color: '#b91c1c' }}>
+                              🎉 Nghỉ Lễ / Tết
+                            </div>
+                            <div style={{ fontSize: 9.5, fontWeight: 600, color: '#991b1b', lineHeight: 1.2 }}>
+                              {holiday.name}
+                            </div>
+                            <div style={{ fontSize: 9, fontWeight: 700, color: '#15803d' }}>
+                              100% lương
+                            </div>
+                          </div>
+                        ) : cellShifts.length > 0 ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                             {cellShifts.map((shiftItem) => {
                               const hasLeave = Boolean(shiftItem.leaveType);
@@ -1078,7 +1118,7 @@ export default function ShiftScheduling() {
                   <Flame size={14} /> Tự động ghi nhận Tăng ca (OT 200% lương)
                 </strong>
                 Chủ Nhật là ngày nghỉ hàng tuần theo quy chế công ty. Khi xếp ca này, hệ thống sẽ tự động cộng{' '}
-                <strong>+{previewOtHours} giờ OT</strong> vào mục <em>Quản lý Tăng ca</em> và tính hệ số{' '}
+                <strong>+{Number(customOtHours) >= 0.5 ? Number(customOtHours) : previewOtHours} giờ OT</strong> vào mục <em>Quản lý Tăng ca</em> và tính hệ số{' '}
                 <strong>200%</strong> trong Bảng lương của nhân viên.
               </div>
             )}
@@ -1089,7 +1129,14 @@ export default function ShiftScheduling() {
               </label>
               <select
                 value={selectedShiftId}
-                onChange={(e) => setSelectedShiftId(e.target.value)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setSelectedShiftId(nextId);
+                  const found = shifts.find((s) => String(s.id) === nextId);
+                  if (found) {
+                    setCustomOtHours(String(calcShiftHours(found.startTime, found.endTime)));
+                  }
+                }}
                 required
                 style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
               >
@@ -1100,6 +1147,29 @@ export default function ShiftScheduling() {
                 ))}
               </select>
             </div>
+
+            {selectedCell.isSunday && (
+              <div>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#9a3412', marginBottom: 6 }}>
+                  Số giờ Tăng ca OT linh hoạt (tùy chỉnh 0.5 – 12 giờ):
+                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={12}
+                    step={0.5}
+                    value={customOtHours}
+                    onChange={(e) => setCustomOtHours(e.target.value)}
+                    required
+                    style={{ width: 130, padding: '8px 12px', borderRadius: 8, border: '1px solid #fdba74', fontSize: 13, fontWeight: 700, color: '#c2410c' }}
+                  />
+                  <span style={{ fontSize: 12, color: '#64748b' }}>
+                    Mặc định theo ca: <strong>{previewOtHours} giờ</strong> (có thể chỉnh theo số giờ thực tế)
+                  </span>
+                </div>
+              </div>
+            )}
 
             <div>
               <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 6 }}>

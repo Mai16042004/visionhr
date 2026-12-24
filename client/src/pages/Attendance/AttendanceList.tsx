@@ -468,6 +468,15 @@ export default function AttendanceList() {
         const missingIn = !r.checkIn;
         const missingOut = !r.checkOut;
         const isMissingTime = missingIn || missingOut;
+        const recordDateStr = r.date ? (r.date.includes('T') ? r.date.split('T')[0] : r.date.slice(0, 10)) : '';
+        const nowVN = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));
+        const todayVNStr = `${nowVN.getFullYear()}-${String(nowVN.getMonth() + 1).padStart(2, '0')}-${String(nowVN.getDate()).padStart(2, '0')}`;
+        const currentMinVN = nowVN.getHours() * 60 + nowVN.getMinutes();
+        const shiftNameLower = String((r as any).shiftName || '').toLowerCase();
+        const shiftEndMin = shiftNameLower.includes('sáng') ? 12 * 60 : 17 * 60;
+        const checkoutDeadlineMin = shiftEndMin + 180; // quá hạn quét ra (20:00 với ca hành chính/chiều)
+        const isPastCorrectionDeadline =
+          recordDateStr < todayVNStr || (recordDateStr === todayVNStr && currentMinVN > checkoutDeadlineMin);
         return (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <Button
@@ -490,14 +499,13 @@ export default function AttendanceList() {
           >
             Chi tiết
           </Button>
-          {isEmployeeRole && isMissingTime && (
+          {isEmployeeRole && isMissingTime && isPastCorrectionDeadline && (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                const dateStr = r.date ? (r.date.includes('T') ? r.date.split('T')[0] : r.date.slice(0, 10)) : '';
                 setCorrectionForm({
-                  date: dateStr,
+                  date: recordDateStr,
                   missingType: missingIn && missingOut ? 'both' : missingIn ? 'check_in' : 'check_out',
                   actualCheckIn: r.checkIn ? r.checkIn.slice(0, 5) : '08:00',
                   actualCheckOut: r.checkOut ? r.checkOut.slice(0, 5) : '17:00',

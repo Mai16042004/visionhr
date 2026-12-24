@@ -81,6 +81,7 @@ export default function Leave() {
   const [policy, setPolicy] = useState<LaborPolicyConfig | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
+  const [detailLeave, setDetailLeave] = useState<LeaveRequest | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const user = useAuthStore((s) => s.user);
@@ -300,30 +301,33 @@ export default function Leave() {
       render: (row) => {
         const cat = classifyLeaveUi(row.type || '');
         const styleMap = {
-          annual_paid: { bg: '#eff6ff', color: '#1e40af', border: '#bfdbfe', sub: '✓ Hưởng lương • Trừ phép năm', subColor: '#15803d' },
-          special_paid: { bg: '#ecfdf5', color: '#065f46', border: '#a7f3d0', sub: '✓ Hưởng lương (Đ115) • Không trừ phép', subColor: '#047857' },
-          social_insurance: { bg: '#f5f3ff', color: '#5b21b6', border: '#ddd6fe', sub: '• Chế độ BHXH chi trả • Không trừ phép', subColor: '#6d28d9' },
-          unpaid: { bg: '#fef3c7', color: '#92400e', border: '#fde68a', sub: '• Nghỉ không hưởng lương', subColor: '#b45309' },
+          annual_paid: { bg: '#eff6ff', color: '#1e40af', border: '#bfdbfe' },
+          special_paid: { bg: '#ecfdf5', color: '#065f46', border: '#a7f3d0' },
+          social_insurance: { bg: '#f5f3ff', color: '#5b21b6', border: '#ddd6fe' },
+          unpaid: { bg: '#fef3c7', color: '#92400e', border: '#fde68a' },
         }[cat];
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-            <span
-              style={{
-                background: styleMap.bg,
-                color: styleMap.color,
-                border: `1px solid ${styleMap.border}`,
-                padding: '2px 8px',
-                borderRadius: 6,
-                fontSize: 12,
-                fontWeight: 600,
-              }}
-            >
-              {row.type}
-            </span>
-            <span style={{ fontSize: 11, fontWeight: 700, color: styleMap.subColor }}>
-              {styleMap.sub}
-            </span>
-          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setDetailLeave(row);
+            }}
+            title="Bấm để xem chi tiết chế độ nghỉ"
+            style={{
+              background: styleMap.bg,
+              color: styleMap.color,
+              border: `1px solid ${styleMap.border}`,
+              padding: '3px 9px',
+              borderRadius: 6,
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer',
+              textAlign: 'left',
+            }}
+          >
+            {row.type}
+          </button>
         );
       },
     },
@@ -367,11 +371,14 @@ export default function Leave() {
       key: 'status',
       label: 'Trạng thái',
       render: (row) => {
-        const isOverduePending = row.status === 'cho_duyet' && String(row.toDate || '').slice(0, 10) < todayStr;
+        const fromStr = String(row.fromDate || '').slice(0, 10);
+        const toStr = String(row.toDate || '').slice(0, 10);
+        const isOverduePending = row.status === 'cho_duyet' && toStr < todayStr;
+        const isOngoingPending = row.status === 'cho_duyet' && fromStr <= todayStr && toStr >= todayStr;
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
             <StatusBadge status={row.status} />
-            {isOverduePending && (
+            {isOverduePending ? (
               <span
                 style={{
                   fontSize: 10.5,
@@ -385,7 +392,21 @@ export default function Leave() {
               >
                 Quá hạn duyệt
               </span>
-            )}
+            ) : isOngoingPending ? (
+              <span
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  color: '#b45309',
+                  background: '#ffedd5',
+                  border: '1px solid #fdba74',
+                  padding: '1px 6px',
+                  borderRadius: 4,
+                }}
+              >
+                Đang diễn ra (chờ duyệt)
+              </span>
+            ) : null}
           </div>
         );
       },
@@ -883,6 +904,45 @@ export default function Leave() {
             />
           </div>
         </form>
+      </Modal>
+
+      {/* Modal Chi tiết đơn nghỉ */}
+      <Modal
+        open={Boolean(detailLeave)}
+        title="Chi tiết đơn xin nghỉ"
+        onClose={() => setDetailLeave(null)}
+        footer={
+          <Button type="button" variant="secondary" onClick={() => setDetailLeave(null)}>
+            Đóng
+          </Button>
+        }
+      >
+        {detailLeave && (() => {
+          const cat = classifyLeaveUi(detailLeave.type || '');
+          const policyText = {
+            annual_paid: '✓ Hưởng 100% lương • Trừ vào quỹ phép năm (không trừ nếu chưa duyệt)',
+            special_paid: '✓ Hưởng 100% lương (Điều 115 BLLĐ 2019) • Không trừ phép năm',
+            social_insurance: '• Chế độ BHXH chi trả • Không trừ phép năm',
+            unpaid: '• Nghỉ không hưởng lương • Không trừ phép năm',
+          }[cat];
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13.5, color: '#334155' }}>
+              <div><strong>Nhân viên:</strong> {detailLeave.employeeName || 'Nhân viên'}</div>
+              <div><strong>Loại nghỉ:</strong> {detailLeave.type}</div>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 12px', fontSize: 12.5, fontWeight: 600, color: '#1e40af' }}>
+                {policyText}
+              </div>
+              <div><strong>Thời gian:</strong> {detailLeave.fromDate} → {detailLeave.toDate}</div>
+              <div><strong>Trạng thái:</strong> <StatusBadge status={detailLeave.status} /></div>
+              <div><strong>Lý do / Ghi chú:</strong> {detailLeave.reason || '--'}</div>
+              {detailLeave.status === 'tu_choi' && (detailLeave as any).reject_reason && (
+                <div style={{ color: '#b91c1c', fontWeight: 600 }}>
+                  <strong>Lý do từ chối / thu hồi:</strong> {(detailLeave as any).reject_reason}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );

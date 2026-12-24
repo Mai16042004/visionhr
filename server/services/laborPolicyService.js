@@ -3,6 +3,7 @@ const pool = require('../config/db');
 const POLICY_CONFIG_KEY = 'labor_policy_config';
 
 const DEFAULT_PUBLIC_HOLIDAYS = [
+  // Năm 2026
   { date: '2026-01-01', name: 'Tết Dương lịch', paid: true },
   { date: '2026-02-16', name: 'Nghỉ Tết Nguyên Đán (29 Tết)', paid: true },
   { date: '2026-02-17', name: 'Mùng 1 Tết Nguyên Đán', paid: true },
@@ -15,6 +16,21 @@ const DEFAULT_PUBLIC_HOLIDAYS = [
   { date: '2026-05-01', name: 'Ngày Quốc tế Lao động', paid: true },
   { date: '2026-09-01', name: 'Nghỉ lễ Quốc khánh (liền kề)', paid: true },
   { date: '2026-09-02', name: 'Ngày Quốc khánh nước CHXHCN Việt Nam', paid: true },
+  // Năm 2027 (Tết Đinh Mùi: Mùng 1 = 06/02/2027)
+  { date: '2027-01-01', name: 'Tết Dương lịch', paid: true },
+  { date: '2027-02-04', name: 'Nghỉ Tết Nguyên Đán (28 Tết)', paid: true },
+  { date: '2027-02-05', name: 'Nghỉ Tết Nguyên Đán (29 Tết)', paid: true },
+  { date: '2027-02-06', name: 'Mùng 1 Tết Nguyên Đán (Đinh Mùi)', paid: true },
+  { date: '2027-02-07', name: 'Mùng 2 Tết Nguyên Đán', paid: true },
+  { date: '2027-02-08', name: 'Mùng 3 Tết Nguyên Đán', paid: true },
+  { date: '2027-02-09', name: 'Nghỉ bù Tết Nguyên Đán', paid: true },
+  { date: '2027-02-10', name: 'Nghỉ bù Tết Nguyên Đán', paid: true },
+  { date: '2027-04-16', name: 'Giỗ Tổ Hùng Vương (10/3 ÂL)', paid: true },
+  { date: '2027-04-30', name: 'Ngày Giải phóng miền Nam', paid: true },
+  { date: '2027-05-01', name: 'Ngày Quốc tế Lao động', paid: true },
+  { date: '2027-05-03', name: 'Nghỉ bù Ngày Quốc tế Lao động', paid: true },
+  { date: '2027-09-02', name: 'Ngày Quốc khánh nước CHXHCN Việt Nam', paid: true },
+  { date: '2027-09-03', name: 'Nghỉ lễ Quốc khánh (liền kề)', paid: true },
 ];
 
 const DEFAULT_POLICY_CONFIG = {
@@ -98,16 +114,28 @@ async function ensureConfigTable() {
 }
 
 function mergePolicy(raw = {}) {
-  const holidays = Array.isArray(raw.holidays)
-    ? raw.holidays
-        .filter((h) => h && /^\d{4}-\d{2}-\d{2}$/.test(String(h.date || '').slice(0, 10)) && h.name)
-        .map((h) => ({
-          date: String(h.date).slice(0, 10),
-          name: String(h.name).trim(),
-          paid: h.paid !== false,
-        }))
-        .sort((a, b) => a.date.localeCompare(b.date))
-    : DEFAULT_PUBLIC_HOLIDAYS;
+  let holidays;
+  if (Array.isArray(raw.holidays)) {
+    const cleaned = raw.holidays
+      .filter((h) => h && /^\d{4}-\d{2}-\d{2}$/.test(String(h.date || '').slice(0, 10)) && h.name)
+      .map((h) => ({
+        date: String(h.date).slice(0, 10),
+        name: String(h.name).trim(),
+        paid: h.paid !== false,
+      }));
+    const existingDates = new Set(cleaned.map((h) => h.date));
+    // Tự động bổ sung ngày nghỉ Lễ/Tết mặc định của các năm mới (vd: 2027) nếu cấu hình cũ trong DB chưa có
+    const existingYears = new Set(cleaned.map((h) => h.date.slice(0, 4)));
+    for (const defH of DEFAULT_PUBLIC_HOLIDAYS) {
+      const defYear = defH.date.slice(0, 4);
+      if (!existingYears.has(defYear) && !existingDates.has(defH.date)) {
+        cleaned.push({ ...defH });
+      }
+    }
+    holidays = cleaned.sort((a, b) => a.date.localeCompare(b.date));
+  } else {
+    holidays = DEFAULT_PUBLIC_HOLIDAYS;
+  }
 
   return {
     annualLeave: { ...DEFAULT_POLICY_CONFIG.annualLeave, ...(raw.annualLeave || {}) },

@@ -695,8 +695,50 @@ export default function MySchedule() {
                   )}
                 </div>
 
-                {/* Nội dung ca làm việc (Ưu tiên hiển thị ca thực tế kể cả ngày Chủ Nhật tăng ca) */}
-                {shiftsInDay.length > 0 ? (
+                {/* Nội dung ca làm việc (Ưu tiên nghỉ Lễ/Tết -> ca thực tế -> nghỉ CN) */}
+                {holiday && !shiftsInDay.some((s) => Boolean(s.checkInTime)) ? (
+                  <div
+                    style={{
+                      flex: 1,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: '#b91c1c',
+                      textAlign: 'center',
+                      padding: '14px 8px',
+                      background: '#fef2f2',
+                      border: '1px solid #fecaca',
+                      borderRadius: 10,
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 40,
+                        height: 40,
+                        borderRadius: '50%',
+                        background: '#fee2e2',
+                        color: '#dc2626',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        marginBottom: 8,
+                        fontSize: 18,
+                      }}
+                    >
+                      🎉
+                    </div>
+                    <span style={{ fontSize: 12.5, fontWeight: 800, color: '#991b1b' }}>
+                      Nghỉ Lễ / Tết
+                    </span>
+                    <span style={{ fontSize: 11, color: '#b91c1c', marginTop: 3, fontWeight: 600 }}>
+                      {holiday.name}
+                    </span>
+                    <span style={{ fontSize: 10.5, color: '#15803d', marginTop: 4, fontWeight: 700, background: '#dcfce7', padding: '2px 7px', borderRadius: 999 }}>
+                      100% lương (Đ112)
+                    </span>
+                  </div>
+                ) : shiftsInDay.length > 0 ? (
                   <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {shiftsInDay.map((s) =>
                       renderActualShiftBox({

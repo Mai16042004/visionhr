@@ -53,6 +53,7 @@ export const assignSchedule = async (payload: {
   shiftId: number;
   date: string;
   note?: string;
+  customOtHours?: number;
 }): Promise<{ success: boolean; message: string }> => {
   const { data } = await axiosClient.post('/schedules/assign', payload);
   return data;

@@ -268,7 +268,7 @@ const Attendance = {
       if (currentTotalMin < openMin) {
         return buildAttendanceResult({
           action: 'rejected',
-          message: `Chưa đến giờ mở điểm danh ${shiftName} (chỉ mở từ ${formatMinToHHMM(openMin)}, tức trước giờ vào ca tối đa 1 tiếng)!`,
+          message: `Chưa đến giờ ${shiftName} (mở từ ${formatMinToHHMM(openMin)}).`,
           shiftName,
         });
       }
@@ -282,7 +282,7 @@ const Attendance = {
       if (currentTotalMin > effectiveCloseMin) {
         return buildAttendanceResult({
           action: 'rejected',
-          message: `Đã hết giờ làm việc ${shiftName} (kết thúc lúc ${formatMinToHHMM(shiftEndMin)}). Nếu bạn quên chấm công vào ca, vui lòng gửi yêu cầu chấm công bù hoặc liên hệ Quản lý bộ phận / Phòng Nhân sự (HR)!`,
+          message: `Đã hết giờ vào ${shiftName} (kết thúc ${formatMinToHHMM(shiftEndMin)}). Vui lòng gửi Yêu cầu bù công nếu quên chấm.`,
           shiftName,
         });
       }
@@ -296,7 +296,7 @@ const Attendance = {
       if (currentTotalMin > maxCheckoutMin) {
         return buildAttendanceResult({
           action: 'rejected',
-          message: `Đã quá khung giờ quét Ra ca hợp lệ của ${shiftName} (tối đa đến ${formatMinToHHMM(maxCheckoutMin)}${hasApprovedOtToday ? ' theo lệnh OT' : ' do không có lệnh Tăng ca OT'}). Nếu bạn quên quét ra, vui lòng gửi yêu cầu chấm công bù cho Quản lý / Phòng Nhân sự (HR)!`,
+          message: `Đã quá giờ quét ra (tối đa ${formatMinToHHMM(maxCheckoutMin)}). Vui lòng gửi Yêu cầu bù công nếu quên chấm ra.`,
           shiftName,
         });
       }
@@ -385,6 +385,20 @@ const Attendance = {
     // XỬ LÝ 1: CA SÁNG - VÀO (morning_in) [08:00 - 12:00, ân hạn 15 phút: <= 08:15 đúng giờ]
     // =========================================================================
     if (shiftMode === 'morning_in') {
+      const isFullDayScheduled = Boolean(
+        morningAssignedShift &&
+          (String(morningAssignedShift.shiftName || '').toLowerCase().includes('hành chính') ||
+            parseTimeToMin(morningAssignedShift.endTime, 1020) > 13 * 60)
+      );
+      if (isFullDayScheduled) {
+        const assignedLabel = formatShiftLabel(morningAssignedShift) || 'Ca Hành chính (08:00 - 17:00)';
+        return buildAttendanceResult({
+          action: 'rejected',
+          message: `Hôm nay bạn có lịch ${assignedLabel}, vui lòng chuyển sang chế độ Tự động để chấm công!`,
+          shiftName: assignedLabel,
+        });
+      }
+
       const shiftName = 'Ca Sáng (08:00 - 12:00)';
 
       const earlyMorning = checkTooEarly(8 * 60, shiftName);
@@ -452,6 +466,21 @@ const Attendance = {
     // XỬ LÝ 3: CA CHIỀU - VÀO (afternoon_in) [13:00 - 17:00, ân hạn 15 phút: <= 13:15 đúng giờ]
     // =========================================================================
     if (shiftMode === 'afternoon_in') {
+      const isFullDayScheduled = Boolean(
+        morningAssignedShift &&
+          !afternoonAssignedShift &&
+          (String(morningAssignedShift.shiftName || '').toLowerCase().includes('hành chính') ||
+            parseTimeToMin(morningAssignedShift.endTime, 1020) > 13 * 60)
+      );
+      if (isFullDayScheduled) {
+        const assignedLabel = formatShiftLabel(morningAssignedShift) || 'Ca Hành chính (08:00 - 17:00)';
+        return buildAttendanceResult({
+          action: 'rejected',
+          message: `Hôm nay bạn có lịch ${assignedLabel}, vui lòng chuyển sang chế độ Tự động để chấm công!`,
+          shiftName: assignedLabel,
+        });
+      }
+
       const shiftName = 'Ca Chiều (13:00 - 17:00)';
 
       if (currentTotalMin < 12 * 60) {

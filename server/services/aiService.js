@@ -204,7 +204,16 @@ async function askAgent({ question, user }) {
          LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
          WHERE e.trang_thai = 'dang_lam_viec' LIMIT 30`
       );
-      const [deptList] = await pool.query(`SELECT ten_phong_ban FROM phong_ban`);
+      const [deptList] = await pool.query(
+        `SELECT p.ten_phong_ban,
+                mgr.ho_ten AS managerName,
+                mgr.ma_so AS managerCode,
+                mgr.email AS managerEmail,
+                mgr.so_dien_thoai AS managerPhone
+         FROM phong_ban p
+         LEFT JOIN nhan_vien mgr ON mgr.ma_nhan_vien = p.ma_truong_phong
+         ORDER BY p.ma_phong_ban`
+      );
 
       // Bổ sung số liệu cá nhân thực tế (phép năm, ngày công, OT) cho người đang hỏi để đồng bộ 100% với Dashboard & trang Nghỉ phép
       let personalStatsBlock = '';
@@ -269,9 +278,21 @@ async function askAgent({ question, user }) {
 - Quy chế nội bộ duyệt phép & đổi ca: Phép 1-2 ngày báo trước >= ${policy?.internalRules?.noticeShortLeaveDays ?? 1} ngày, >= 3 ngày báo trước >= ${policy?.internalRules?.noticeLongLeaveDays ?? 3} ngày; Quản lý xét duyệt trước 3–5 ngày và bắt buộc nêu lý do nếu Từ chối. Khi đổi ca làm việc, hệ thống tự động gửi Email thông báo cho nhân viên.
 - Danh sách Ngày nghỉ Lễ/Tết hưởng 100% lương: ${holidaySummary || 'Theo quy định Nhà nước'}.
 - Bảo mật lương: Nhân viên KHÔNG xem lương trên Web. Phiếu lương được Phòng Nhân sự gửi riêng qua Email cá nhân hàng tháng. Tuyệt đối không tiết lộ mức lương của bất kỳ ai cho người dùng có vai trò EMPLOYEE.
+- QUY TẮC TRẢ LỜI CHÍNH XÁC VỀ TRƯỞNG PHÒNG / HR:
+  + CHỈ dùng cột "Trưởng phòng chính thức" ở mục 3 (lấy trực tiếp từ khóa ngoại phong_ban.ma_truong_phong). TUYỆT ĐỐI KHÔNG tự suy đoán chức danh Trưởng phòng từ email nhân viên (ví dụ không được gọi nhân viên khác là Trưởng phòng).
+  + Khi người dùng hỏi "ai là trưởng phòng..." hoặc "thông tin liên hệ HR / quản lý nhân sự", CHỈ trả lời gọn đúng thông tin của Trưởng phòng chính thức (Họ tên, Mã NV, Phòng ban, Email, SĐT). KHÔNG liệt kê toàn bộ nhân viên trong phòng ban trừ khi người dùng hỏi rõ "danh sách nhân viên phòng...".
 
-3. Danh sách phòng ban:
-${deptList.map((d) => `- ${d.ten_phong_ban}`).join('\n')}
+3. Danh sách phòng ban & Trưởng phòng chính thức (nguồn chuẩn duy nhất):
+${deptList
+  .map(
+    (d) =>
+      `- ${d.ten_phong_ban} | Trưởng phòng chính thức: ${
+        d.managerName
+          ? `${d.managerName} (Mã: ${d.managerCode}, Email: ${d.managerEmail || 'Chưa cập nhật'}, SĐT: ${d.managerPhone || 'Chưa cập nhật'})`
+          : 'Chưa phân công'
+      }`
+  )
+  .join('\n')}
 
 4. Dữ liệu nhân viên mẫu:
 ${empSummary
