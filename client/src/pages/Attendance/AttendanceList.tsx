@@ -31,13 +31,14 @@ import { formatDisplayDate, getDayOfWeek, calculateWorkDuration } from '../../ut
 import { AttendanceBadge, MethodBadge, EmployeeAvatar } from './AttendanceBadges';
 import AttendancePhotoModal, { PhotoModalData } from './AttendancePhotoModal';
 import AttendanceDetailModal from './AttendanceDetailModal';
-import ManualAttendanceModal from './ManualAttendanceModal';
+import ManualAttendanceModal, { ManualAttendancePrefill } from './ManualAttendanceModal';
 import { canAccessKiosk } from '../../config/featureFlags';
 
 export default function AttendanceList() {
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [manualPrefill, setManualPrefill] = useState<ManualAttendancePrefill | null>(null);
   const [correctionModalOpen, setCorrectionModalOpen] = useState(false);
   const [correctionSaving, setCorrectionSaving] = useState(false);
   const [correctionAlerts, setCorrectionAlerts] = useState<{ id?: number; action: string; timestamp?: string }[]>([]);
@@ -1101,11 +1102,26 @@ export default function AttendanceList() {
             {
               key: 'actions',
               label: 'Thao tác',
-              render: () => (
+              render: (row: any) => (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    const existingRec = records.find(
+                      (r) =>
+                        String(r.date || '').slice(0, 10) === row.rawDate &&
+                        ((row.employeeCode && (r as any).employeeCode?.toLowerCase() === row.employeeCode.toLowerCase()) ||
+                          (row.employeeName && r.employeeName?.toLowerCase() === row.employeeName.toLowerCase()))
+                    );
+                    setManualPrefill({
+                      employeeCode: row.employeeCode,
+                      employeeName: row.employeeName,
+                      date: row.rawDate,
+                      checkIn: row.reqCheckIn || (existingRec?.checkIn ? existingRec.checkIn.slice(0, 5) : '08:00'),
+                      checkOut: row.reqCheckOut || (existingRec?.checkOut ? existingRec.checkOut.slice(0, 5) : '17:00'),
+                      reason: `Duyệt yêu cầu bù công ngày ${row.date}: ${row.reason}`,
+                      lockEmployeeAndDate: true,
+                    });
                     setManualModalOpen(true);
                   }}
                   style={{
@@ -1128,11 +1144,24 @@ export default function AttendanceList() {
           data={correctionAlerts.map((item, idx) => {
             const raw = String(item.action || '');
             const m = raw.match(/^(.*?)\s+gửi yêu cầu chấm công bù ngày\s+(\d{4}-\d{2}-\d{2})\s*\(([^)]*)\)\.\s*Lý do\/Xác minh:\s*(.*)$/i);
+            const empStr = m ? m[1].trim() : 'Nhân viên';
+            const empCodeMatch = empStr.match(/\(([^)]+)\)\s*$/);
+            const employeeCode = empCodeMatch ? empCodeMatch[1].trim() : '';
+            const employeeName = empCodeMatch ? empStr.replace(/\s*\([^)]+\)\s*$/, '').trim() : empStr;
+            const rawDate = m ? m[2] : new Date().toISOString().slice(0, 10);
+            const detailStr = m ? m[3] : raw;
+            const inMatch = detailStr.match(/Vào thực tế:\s*(\d{2}:\d{2})/i);
+            const outMatch = detailStr.match(/Ra thực tế:\s*(\d{2}:\d{2})/i);
             return {
               id: item.id ?? idx,
-              employee: m ? m[1] : 'Nhân viên',
+              employee: empStr,
+              employeeCode,
+              employeeName,
+              rawDate,
               date: m ? formatDisplayDate(m[2]) : '--',
-              detail: m ? m[3] : raw,
+              detail: detailStr,
+              reqCheckIn: inMatch ? inMatch[1] : '',
+              reqCheckOut: outMatch ? outMatch[1] : '',
               reason: m ? m[4] : '--',
               sentAt: item.timestamp ? new Date(item.timestamp).toLocaleString('vi-VN') : '--',
             };
@@ -1313,8 +1342,13 @@ export default function AttendanceList() {
       {/* MODAL 3: CHẤM CÔNG BÙ / ĐIỀU CHỈNH THỦ CÔNG */}
       <ManualAttendanceModal
         isOpen={manualModalOpen}
-        onClose={() => setManualModalOpen(false)}
+        prefill={manualPrefill}
+        onClose={() => {
+          setManualModalOpen(false);
+          setManualPrefill(null);
+        }}
         onSuccess={() => {
+          setManualPrefill(null);
           loadAttendance();
         }}
       />

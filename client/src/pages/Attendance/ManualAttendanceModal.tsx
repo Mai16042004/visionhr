@@ -3,10 +3,21 @@ import { X, User, Users, AlertCircle, CheckCircle } from 'lucide-react';
 import { createManualAttendance } from '../../services/attendanceApi';
 import axiosClient from '../../utils/axiosClient';
 
+export interface ManualAttendancePrefill {
+  employeeCode?: string;
+  employeeName?: string;
+  date: string;
+  checkIn?: string;
+  checkOut?: string;
+  reason?: string;
+  lockEmployeeAndDate?: boolean;
+}
+
 interface ManualAttendanceModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  prefill?: ManualAttendancePrefill | null;
 }
 
 interface EmployeeOption {
@@ -16,7 +27,7 @@ interface EmployeeOption {
   department: string;
 }
 
-export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: ManualAttendanceModalProps) {
+export default function ManualAttendanceModal({ isOpen, onClose, onSuccess, prefill = null }: ManualAttendanceModalProps) {
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
   const [mode, setMode] = useState<'single' | 'department'>('single');
   const [selectedEmpId, setSelectedEmpId] = useState<number | ''>('');
@@ -31,9 +42,28 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const isLocked = Boolean(prefill?.lockEmployeeAndDate);
+
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
+    if (prefill) {
+      setMode('single');
+      if (prefill.date) setDate(prefill.date);
+      setCheckIn(prefill.checkIn || '08:00');
+      setCheckOut(prefill.checkOut || '17:00');
+      setStatus('dung_gio');
+      if (prefill.reason) {
+        setReason('other');
+        setCustomReason(prefill.reason);
+      }
+    } else {
+      setDate(new Date().toISOString().slice(0, 10));
+      setCheckIn('08:00');
+      setCheckOut('17:00');
+      setReason('Sự cố mất điện toàn công ty - chấm công bù thủ công');
+      setCustomReason('');
+    }
     axiosClient
       .get('/employees')
       .then((res) => {
@@ -45,7 +75,18 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
           department: e.department || e.ten_phong_ban || 'Công ty',
         }));
         setEmployees(mapped);
-        if (mapped.length > 0 && !selectedEmpId) {
+        if (prefill) {
+          const matched = mapped.find(
+            (m) =>
+              (prefill.employeeCode && m.code?.toLowerCase() === prefill.employeeCode.toLowerCase()) ||
+              (prefill.employeeName && m.name?.toLowerCase() === prefill.employeeName.toLowerCase())
+          );
+          if (matched) {
+            setSelectedEmpId(matched.id);
+          } else if (mapped.length > 0) {
+            setSelectedEmpId(mapped[0].id);
+          }
+        } else if (mapped.length > 0 && !selectedEmpId) {
           setSelectedEmpId(mapped[0].id);
         }
         const initialFiltered = selectedDept === 'ALL'
@@ -54,7 +95,7 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
         setSelectedEmpIds(initialFiltered.map((m) => m.id));
       })
       .catch(() => {});
-  }, [isOpen]);
+  }, [isOpen, prefill]);
 
   if (!isOpen) return null;
 
@@ -202,7 +243,8 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
             </div>
           )}
 
-          {/* Chế độ chọn: Từng nhân viên / Hàng loạt theo bộ phận */}
+          {/* Chế độ chọn: Từng nhân viên / Hàng loạt theo bộ phận (ẩn khi duyệt từ đơn yêu cầu bù công) */}
+          {!isLocked && (
           <div style={{ display: 'flex', gap: 8, background: '#f1f5f9', padding: 4, borderRadius: 10 }}>
             <button
               type="button"
@@ -254,14 +296,32 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
               Hàng loạt theo Bộ phận
             </button>
           </div>
+          )}
+
+          {isLocked && (
+            <div
+              style={{
+                padding: '9px 12px',
+                borderRadius: 8,
+                background: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                color: '#1e40af',
+                fontSize: 12.5,
+                fontWeight: 600,
+              }}
+            >
+              Đang xử lý đúng theo yêu cầu bù công của nhân viên — đã khóa Nhân viên & Ngày làm việc để tránh chấm nhầm ngày khác.
+            </div>
+          )}
 
           {mode === 'single' ? (
             <div>
               <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                👤 Chọn nhân viên <span style={{ color: '#ef4444' }}>*</span>
+                Chọn nhân viên <span style={{ color: '#ef4444' }}>*</span>
               </label>
               <select
                 value={selectedEmpId}
+                disabled={isLocked}
                 onChange={(e) => setSelectedEmpId(Number(e.target.value))}
                 style={{
                   width: '100%',
@@ -270,7 +330,9 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
                   border: '1px solid #cbd5e1',
                   fontSize: 14,
                   outline: 'none',
-                  background: '#ffffff',
+                  background: isLocked ? '#f1f5f9' : '#ffffff',
+                  color: '#0f172a',
+                  cursor: isLocked ? 'not-allowed' : 'pointer',
                 }}
                 required
               >
@@ -371,12 +433,21 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
           {/* Ngày chấm công */}
           <div>
             <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-              📅 Ngày làm việc <span style={{ color: '#ef4444' }}>*</span>
+              Ngày làm việc <span style={{ color: '#ef4444' }}>*</span>
+              {isLocked && (
+                <span style={{ marginLeft: 8, fontSize: 11.5, color: '#1d4ed8', fontWeight: 700 }}>
+                  (Cố định đúng ngày yêu cầu bù công)
+                </span>
+              )}
             </label>
             <input
               type="date"
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              disabled={isLocked}
+              readOnly={isLocked}
+              onChange={(e) => {
+                if (!isLocked) setDate(e.target.value);
+              }}
               style={{
                 width: '100%',
                 padding: '9px 12px',
@@ -385,6 +456,9 @@ export default function ManualAttendanceModal({ isOpen, onClose, onSuccess }: Ma
                 fontSize: 14,
                 outline: 'none',
                 boxSizing: 'border-box',
+                background: isLocked ? '#f1f5f9' : '#ffffff',
+                color: '#0f172a',
+                cursor: isLocked ? 'not-allowed' : 'pointer',
               }}
               required
             />
