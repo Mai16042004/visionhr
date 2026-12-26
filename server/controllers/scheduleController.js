@@ -205,15 +205,23 @@ async function assignSchedule(req, res) {
       excludeUserId: req.user?.id,
     }).catch(() => {});
 
-    // Tự động gửi Email thông báo đổi ca (chạy ngầm để không làm chậm thao tác lưu)
+    // Tự động gửi Email thông báo đổi ca / tăng ca Chủ Nhật (chạy ngầm để không làm chậm thao tác lưu)
     if (emp?.email) {
       pool
         .query('SELECT ten_ca, gio_bat_dau, gio_ket_thuc FROM ca_lam_viec WHERE ma_ca = ? LIMIT 1', [Number(shiftId)])
         .then(([sRows]) => {
           const sh = sRows[0];
-          const shiftName = sh?.ten_ca || `Ca #${shiftId}`;
-          const shiftTime =
-            sh?.gio_bat_dau && sh?.gio_ket_thuc
+          const otHoursNum = Number(customOtHours) === 2 ? 2 : 4;
+          const rangeMatch = String(note || '').match(/(\d{2}:\d{2}\s*-\s*\d{2}:\d{2})/);
+          const otRange = rangeMatch
+            ? rangeMatch[1].replace(/\s+/g, ' ')
+            : otHoursNum === 2
+              ? '08:00 - 10:00'
+              : '08:00 - 12:00';
+          const shiftName = isSunday ? `Tăng ca Chủ Nhật (+${otHoursNum} giờ)` : sh?.ten_ca || `Ca #${shiftId}`;
+          const shiftTime = isSunday
+            ? otRange
+            : sh?.gio_bat_dau && sh?.gio_ket_thuc
               ? `${String(sh.gio_bat_dau).slice(0, 5)} - ${String(sh.gio_ket_thuc).slice(0, 5)}`
               : '';
           return sendShiftChangeEmail({

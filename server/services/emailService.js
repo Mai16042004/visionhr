@@ -622,7 +622,7 @@ async function sendPasswordChangedEmail({
           </div>
           <p style="font-size: 13px; color: #475569;">Nếu bạn chính là người vừa thực hiện thao tác này, bạn hoàn toàn có thể an tâm bỏ qua thông báo này.</p>
           <div class="alert-box">
-            <strong>⚠️ Bạn không thực hiện thay đổi này?</strong><br/>
+            <strong>Cảnh báo: Bạn không thực hiện thay đổi này?</strong><br/>
             Nếu bạn không hề yêu cầu đổi mật khẩu, tài khoản của bạn có thể đã bị truy cập trái phép. Vui lòng liên hệ ngay với <strong>Quản trị viên hệ thống (Admin)</strong> hoặc <strong>Phòng Nhân sự</strong> để tiến hành khóa tài khoản khẩn cấp!
           </div>
         </div>
@@ -718,6 +718,7 @@ async function sendOvertimeAssignmentEmail({
   department = 'Phòng ban',
   date,
   hours,
+  timeRange = '',
   reason = 'Thực hiện công việc tăng ca theo phân công của Quản lý bộ phận',
   assignedBy = 'Ban Quản lý / Trưởng bộ phận',
   reqOrigin = null,
@@ -731,6 +732,15 @@ async function sendOvertimeAssignmentEmail({
   const cleanDate = String(date || '').slice(0, 10);
   const [y, m, d] = cleanDate.split('-');
   const displayDate = d && m && y ? `${d}/${m}/${y}` : cleanDate;
+  const isSunday = y && m && d ? new Date(Number(y), Number(m) - 1, Number(d), 12, 0, 0).getDay() === 0 : false;
+  const rateLabel = isSunday ? '200% Chủ Nhật' : '150% Ngày thường';
+
+  let resolvedTimeRange = String(timeRange || '').trim();
+  if (!resolvedTimeRange) {
+    const mRange = String(reason || '').match(/(\d{2}:\d{2}\s*-\s*\d{2}:\d{2})/);
+    if (mRange) resolvedTimeRange = mRange[1].replace(/\s+/g, ' ');
+    else resolvedTimeRange = isSunday ? (Number(hours) === 2 ? '08:00 - 10:00' : '08:00 - 12:00') : (Number(hours) === 2 ? '17:30 - 19:30' : '17:30 - 21:30');
+  }
 
   const htmlContent = `
     <!DOCTYPE html>
@@ -770,11 +780,12 @@ async function sendOvertimeAssignmentEmail({
             <div class="row"><span class="label">Người giao việc / Quản lý:</span> <span class="value">${assignedBy}</span></div>
             <div class="row"><span class="label">Bộ phận trực thuộc:</span> <span class="value">${department}</span></div>
             <div class="row"><span class="label">Ngày thực hiện tăng ca:</span> <span class="value" style="color: #2563eb;">${displayDate}</span></div>
-            <div class="row"><span class="label">Thời lượng được phép OT:</span> <span class="value" style="color: #d97706;">+${hours} giờ (Hệ số lương 150%)</span></div>
-            <div class="task-box"><strong>📋 Nội dung công việc được giao:</strong><br/>${reason}</div>
+            <div class="row"><span class="label">Khung giờ tăng ca:</span> <span class="value" style="color: #1d4ed8;">${resolvedTimeRange}</span></div>
+            <div class="row"><span class="label">Thời lượng được phép OT:</span> <span class="value" style="color: #d97706;">+${hours} giờ (Hệ số lương ${rateLabel})</span></div>
+            <div class="task-box"><strong>Nội dung công việc được giao:</strong><br/>${reason}</div>
           </div>
           <p style="font-size: 13.5px; color: #475569; line-height: 1.6;">
-            Vui lòng thực hiện công việc đúng tiến độ và quét khuôn mặt tại <strong>Kiosk Chấm công AI</strong> khi kết thúc giờ làm thêm để hệ thống tự động cộng giờ OT vào bảng lương tháng.
+            Vui lòng thực hiện công việc đúng khung giờ <strong>${resolvedTimeRange}</strong> và quét khuôn mặt tại <strong>Kiosk Chấm công AI</strong> khi kết thúc giờ làm thêm để hệ thống tự động cộng giờ OT vào bảng lương tháng.
           </p>
           <div style="text-align: center;"><a href="${portalUrl}" target="_blank" class="btn">Xem chi tiết trên Cổng thông tin Web VisionHR</a></div>
         </div>
@@ -787,12 +798,12 @@ async function sendOvertimeAssignmentEmail({
   try {
     const result = await dispatchMail({
       to,
-      subject: `[VisionHR] Lệnh Phân công Tăng ca (+${hours}h ngày ${displayDate}) - ${employeeName} (${employeeCode})`,
-      text: `Thông báo phân công tăng ca cho ${employeeName} (${employeeCode}): Ngày ${displayDate}, Thời lượng +${hours} giờ. Công việc: ${reason}. Người giao: ${assignedBy}. Xem tại: ${portalUrl}`,
+      subject: `[VisionHR] Lệnh Phân công Tăng ca (+${hours}h, ${resolvedTimeRange} ngày ${displayDate}) - ${employeeName} (${employeeCode})`,
+      text: `Thông báo phân công tăng ca cho ${employeeName} (${employeeCode}): Ngày ${displayDate}, Khung giờ ${resolvedTimeRange}, Thời lượng +${hours} giờ (${rateLabel}). Công việc: ${reason}. Người giao: ${assignedBy}. Xem tại: ${portalUrl}`,
       html: htmlContent,
       fromName: 'Ban Quản Lý VisionHR',
       type: 'phan_cong_ot',
-      logContent: `Phân công OT +${hours}h ngày ${displayDate} cho ${employeeName} (${employeeCode})`,
+      logContent: `Phân công OT +${hours}h (${resolvedTimeRange}) ngày ${displayDate} cho ${employeeName} (${employeeCode})`,
     });
     return {
       ...result,

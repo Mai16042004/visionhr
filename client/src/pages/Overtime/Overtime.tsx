@@ -32,10 +32,26 @@ import {
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
+function calcOtEndTime(startHHMM: string, hours: number): string {
+  const [h, m] = String(startHHMM || '17:30').split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return '';
+  const totalMin = (h * 60 + m + Math.round(hours * 60)) % (24 * 60);
+  const eh = Math.floor(totalMin / 60);
+  const em = totalMin % 60;
+  return `${String(eh).padStart(2, '0')}:${String(em).padStart(2, '0')}`;
+}
+
+function isSundayStr(dateStr: string): boolean {
+  const clean = String(dateStr || '').slice(0, 10);
+  const [y, m, d] = clean.split('-').map(Number);
+  return Boolean(y && m && d && new Date(y, m - 1, d, 12, 0, 0).getDay() === 0);
+}
+
 const emptyForm = {
   employeeId: '',
   date: todayStr(),
   hours: '2',
+  startTime: '17:30',
   reason: '',
 };
 
@@ -104,12 +120,16 @@ export default function Overtime() {
       return;
     }
 
+    const endTime = calcOtEndTime(form.startTime, hoursNum);
+    const otTimeRange = `${form.startTime} - ${endTime}`;
+
     setSaving(true);
     try {
       const res = await createOvertimeRequest({
         employeeId: Number(form.employeeId),
         date: form.date,
         hours: hoursNum,
+        otTimeRange,
         reason: form.reason,
       });
 
@@ -139,7 +159,7 @@ export default function Overtime() {
           department: selectedEmp.department || user?.departmentName || 'Phòng ban',
           date: form.date,
           hours: hoursNum,
-          reason: form.reason,
+          reason: `[Khung giờ OT: ${otTimeRange}] ${form.reason}`,
           previewUrl: res?.emailDelivery?.previewUrl || null,
         });
       }
@@ -660,13 +680,21 @@ export default function Overtime() {
                 type="date"
                 style={inputStyle}
                 value={form.date}
-                onChange={(e) => setForm({ ...form, date: e.target.value })}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  const nextIsSun = isSundayStr(nextDate);
+                  setForm((prev) => ({
+                    ...prev,
+                    date: nextDate,
+                    startTime: nextIsSun ? '08:00' : '17:30',
+                  }));
+                }}
                 required
               />
             </div>
           </div>
 
-          {/* Hàng 2: Chọn số giờ tăng ca cố định 2 giờ hoặc 4 giờ (tính theo giờ, không theo ca) */}
+          {/* Hàng 2: Chọn số giờ tăng ca cố định 2 giờ hoặc 4 giờ & Giờ bắt đầu -> tự tính khung giờ */}
           <div
             style={{
               background: '#f8fafc',
@@ -674,44 +702,99 @@ export default function Overtime() {
               borderRadius: 12,
               padding: '14px 16px',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
+              flexDirection: 'column',
               gap: 12,
             }}
           >
-            <div>
-              <label style={{ ...labelStyle, marginBottom: 2 }}>⏱️ Thời lượng tăng ca (tính theo giờ) *</label>
-              <div style={{ fontSize: 12, color: '#64748b' }}>
-                Quy chế áp dụng cố định mức <strong>2 giờ</strong> hoặc <strong>4 giờ</strong> làm thêm (không xếp theo ca)
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+              <div>
+                <label style={{ ...labelStyle, marginBottom: 2 }}>Thời lượng tăng ca (tính theo giờ) *</label>
+                <div style={{ fontSize: 12, color: '#64748b' }}>
+                  Áp dụng cố định mức <strong>2 giờ</strong> hoặc <strong>4 giờ</strong> làm thêm (không xếp theo ca)
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 10 }}>
+                {['2', '4'].map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => setForm((prev) => ({ ...prev, hours: h }))}
+                    style={{
+                      padding: '9px 20px',
+                      borderRadius: 9,
+                      border: form.hours === h ? '2px solid #d97706' : '1px solid #cbd5e1',
+                      background: form.hours === h ? '#fef3c7' : '#ffffff',
+                      color: form.hours === h ? '#92400e' : '#334155',
+                      fontWeight: 800,
+                      fontSize: 14,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    +{h} giờ
+                  </button>
+                ))}
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 10 }}>
-              {['2', '4'].map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  onClick={() => setForm((prev) => ({ ...prev, hours: h }))}
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, paddingTop: 10, borderTop: '1px dashed #cbd5e1' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <label style={{ fontSize: 12.5, fontWeight: 700, color: '#334155' }}>Giờ bắt đầu:</label>
+                <input
+                  type="time"
+                  value={form.startTime}
+                  onChange={(e) => setForm((prev) => ({ ...prev, startTime: e.target.value || '17:30' }))}
+                  required
                   style={{
-                    padding: '9px 20px',
-                    borderRadius: 9,
-                    border: form.hours === h ? '2px solid #d97706' : '1px solid #cbd5e1',
-                    background: form.hours === h ? '#fef3c7' : '#ffffff',
-                    color: form.hours === h ? '#92400e' : '#334155',
-                    fontWeight: 800,
-                    fontSize: 14,
-                    cursor: 'pointer',
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    border: '1px solid #cbd5e1',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                    color: '#1e3a8a',
+                    background: '#ffffff',
                   }}
-                >
-                  +{h} giờ
-                </button>
-              ))}
+                />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {(isSundayStr(form.date) ? ['08:00', '13:00', '18:00'] : ['17:30', '18:00']).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, startTime: t }))}
+                      style={{
+                        padding: '5px 9px',
+                        borderRadius: 6,
+                        border: form.startTime === t ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                        background: form.startTime === t ? '#eff6ff' : '#ffffff',
+                        color: form.startTime === t ? '#1d4ed8' : '#475569',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div
+                style={{
+                  fontSize: 13,
+                  fontWeight: 800,
+                  color: '#1d4ed8',
+                  background: '#eff6ff',
+                  border: '1px solid #bfdbfe',
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                }}
+              >
+                Khung giờ: {form.startTime} - {calcOtEndTime(form.startTime, Number(form.hours) || 2)}
+              </div>
             </div>
           </div>
 
           {/* Nội dung công việc giao */}
           <div>
-            <label style={labelStyle}>📋 Nội dung công việc giao cho nhân viên trong ca làm thêm *</label>
+            <label style={labelStyle}>Nội dung công việc giao cho nhân viên trong giờ làm thêm *</label>
             <textarea
               style={{ ...inputStyle, minHeight: 86, resize: 'vertical' }}
               placeholder="Ghi rõ nhiệm vụ cần hoàn thành để gửi qua Email và Cổng thông tin cho nhân viên..."
@@ -748,7 +831,7 @@ export default function Overtime() {
       <Modal
         open={Boolean(emailPreviewItem)}
         width={680}
-        title="📧 Thông báo Lệnh Phân công Tăng ca gửi cho Nhân viên"
+        title="Thông báo Lệnh Phân công Tăng ca gửi cho Nhân viên"
         onClose={() => setEmailPreviewItem(null)}
         footer={
           <>
@@ -848,18 +931,28 @@ export default function Overtime() {
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Clock size={15} color="#2563eb" />
+                    <span>
+                      <strong>Khung giờ tăng ca:</strong>{' '}
+                      <strong style={{ color: '#1d4ed8' }}>
+                        {(() => {
+                          const mRange = String(emailPreviewItem.reason || '').match(/(\d{2}:\d{2}\s*-\s*\d{2}:\d{2})/);
+                          if (mRange) return mRange[1].replace(/\s+/g, ' ');
+                          const isSun = isSundayStr(emailPreviewItem.date);
+                          return isSun
+                            ? Number(emailPreviewItem.hours) === 2 ? '08:00 - 10:00' : '08:00 - 12:00'
+                            : Number(emailPreviewItem.hours) === 2 ? '17:30 - 19:30' : '17:30 - 21:30';
+                        })()}
+                      </strong>
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <Clock size={15} color="#d97706" />
                     <span>
                       <strong>Thời lượng được phép tăng ca:</strong>{' '}
                       <strong style={{ color: '#b45309' }}>
                         +{emailPreviewItem.hours} giờ (Hệ số lương{' '}
-                        {(() => {
-                          const raw = String(emailPreviewItem.date || '').slice(0, 10);
-                          const [y, m, d] = raw.split('-').map(Number);
-                          const isSun = y && m && d ? new Date(y, m - 1, d, 12, 0, 0).getDay() === 0 : false;
-                          return isSun ? '200% Chủ Nhật' : '150% Ngày thường';
-                        })()}
-                        )
+                        {isSundayStr(emailPreviewItem.date) ? '200% Chủ Nhật' : '150% Ngày thường'})
                       </strong>
                     </span>
                   </div>
@@ -873,7 +966,7 @@ export default function Overtime() {
                       color: '#92400e',
                     }}
                   >
-                    <strong>📋 Công việc được giao:</strong> {emailPreviewItem.reason}
+                    <strong>Nội dung công việc được giao:</strong> {emailPreviewItem.reason}
                   </div>
                 </div>
               </div>

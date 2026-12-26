@@ -7,7 +7,7 @@ export const getOvertimeRequests = async (): Promise<OvertimeRequest[]> => {
 };
 
 export const createOvertimeRequest = async (
-  payload: Partial<OvertimeRequest> & { shiftSlot?: string }
+  payload: Partial<OvertimeRequest> & { shiftSlot?: string; otTimeRange?: string }
 ): Promise<any> => {
   const { data } = await axiosClient.post('/overtime', payload);
   return data;

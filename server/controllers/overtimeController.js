@@ -43,7 +43,7 @@ async function createOvertimeRequest(req, res) {
       });
     }
 
-    const { employeeId, date, hours, reason } = req.body;
+    const { employeeId, date, hours, reason, otTimeRange } = req.body;
     if (!employeeId) {
       return res.status(400).json({ message: 'Vui lòng chọn nhân viên nhận phân công tăng ca.' });
     }
@@ -85,7 +85,11 @@ async function createOvertimeRequest(req, res) {
       });
     }
 
-    const cleanReason = (reason || '').trim() || 'Thực hiện công việc tăng ca theo phân công của Quản lý bộ phận';
+    const baseReason = (reason || '').trim() || 'Thực hiện công việc tăng ca theo phân công của Quản lý bộ phận';
+    const cleanRange = String(otTimeRange || '').trim();
+    const cleanReason = cleanRange && !baseReason.includes(cleanRange)
+      ? `[Khung giờ OT: ${cleanRange}] ${baseReason}`
+      : baseReason;
 
     // Do Quản lý trực tiếp giao việc tăng ca nên trạng thái mặc định là 'da_duyet' (Đã phân công)
     const id = await Overtime.create({
@@ -119,6 +123,7 @@ async function createOvertimeRequest(req, res) {
         department: emp.department || 'Phòng ban',
         date,
         hours: Number(hours),
+        timeRange: cleanRange,
         reason: cleanReason,
         assignedBy,
         reqOrigin: req.headers.origin,

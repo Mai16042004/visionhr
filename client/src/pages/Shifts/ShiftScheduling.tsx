@@ -135,6 +135,26 @@ function getShiftPalette(shiftName: string, isSunday: boolean) {
   };
 }
 
+function calcOtEndTime(startHHMM: string, hours: number): string {
+  const [h, m] = String(startHHMM || '08:00').split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return '12:00';
+  const totalMin = (h * 60 + m + Math.round(hours * 60)) % (24 * 60);
+  return `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
+}
+
+function parseSundayOtInfo(note?: string | null): { hours: number; range: string } {
+  const raw = String(note || '');
+  const hrsMatch = raw.match(/\+(\d+)\s*(?:h|giờ)/i);
+  const hours = hrsMatch && Number(hrsMatch[1]) === 2 ? 2 : 4;
+  const rangeMatch = raw.match(/(\d{2}:\d{2}\s*-\s*\d{2}:\d{2})/);
+  const range = rangeMatch
+    ? rangeMatch[1].replace(/\s+/g, ' ')
+    : hours === 2
+      ? '08:00 - 10:00'
+      : '08:00 - 12:00';
+  return { hours, range };
+}
+
 export default function ShiftScheduling() {
   const user = useAuthStore((s) => s.user);
   const isManager = user?.role === 'manager';
@@ -188,6 +208,7 @@ export default function ShiftScheduling() {
   } | null>(null);
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
   const [customOtHours, setCustomOtHours] = useState<string>('4');
+  const [otStartTime, setOtStartTime] = useState<string>('08:00');
   const [cellNote, setCellNote] = useState('');
   const [savingCell, setSavingCell] = useState(false);
 
@@ -284,8 +305,10 @@ export default function ShiftScheduling() {
     });
     const initialShiftId = existing ? String(existing.shiftId) : shifts[0] ? String(shifts[0].id) : '';
     setSelectedShiftId(initialShiftId);
-    setCustomOtHours('4');
-    setCellNote(existing?.note || '');
+    const parsedSun = parseSundayOtInfo(existing?.note);
+    setCustomOtHours(String(parsedSun.hours));
+    setOtStartTime(parsedSun.range.split('-')[0].trim() || '08:00');
+    setCellNote(String(existing?.note || '').replace(/\[Khung giờ OT:[^\]]*\]\s*/g, '').trim());
     setCellModalOpen(true);
   };
 
@@ -295,11 +318,17 @@ export default function ShiftScheduling() {
     setSavingCell(true);
     try {
       const parsedOt = selectedCell.isSunday ? (Number(customOtHours) === 2 ? 2 : 4) : undefined;
+      const otRange = selectedCell.isSunday
+        ? `${otStartTime} - ${calcOtEndTime(otStartTime, parsedOt || 4)}`
+        : '';
+      const finalNote = selectedCell.isSunday
+        ? `[Khung giờ OT: ${otRange} (+${parsedOt}h)]${cellNote.trim() ? ' ' + cellNote.trim() : ''}`
+        : cellNote;
       await assignSchedule({
         employeeId: selectedCell.emp.id,
         shiftId: Number(selectedShiftId),
         date: selectedCell.date,
-        note: cellNote,
+        note: finalNote,
         customOtHours: parsedOt,
       });
 
@@ -967,7 +996,10 @@ export default function ShiftScheduling() {
                                   }
                                 : getShiftPalette(shiftItem.shiftName, isSunday);
                               const shortTitle = cleanShiftTitle(shiftItem.shiftName);
-                              const otHrs = Math.min(4, calcShiftHours(shiftItem.startTime, shiftItem.endTime));
+                              const sundayOt = isSunday ? parseSundayOtInfo(shiftItem.note) : null;
+                              const otHrs = sundayOt ? sundayOt.hours : Math.min(4, calcShiftHours(shiftItem.startTime, shiftItem.endTime));
+                              const displayTitle = isSunday ? 'Tăng ca theo giờ' : shortTitle;
+                              const displayTimeRange = isSunday && sundayOt ? sundayOt.range : `${shiftItem.startTime} - ${shiftItem.endTime}`;
 
                               return (
                                 <div
@@ -1034,10 +1066,10 @@ export default function ShiftScheduling() {
                                         flexShrink: 0,
                                       }}
                                     />
-                                    <span>{shortTitle}</span>
+                                    <span>{displayTitle}</span>
                                   </div>
                                   <div style={{ fontSize: 10.5, fontWeight: 600, color: palette.timeColor, paddingLeft: 10 }}>
-                                    {shiftItem.startTime} - {shiftItem.endTime}
+                                    {displayTimeRange}
                                   </div>
                                 </div>
                               );
@@ -1163,30 +1195,88 @@ export default function ShiftScheduling() {
             )}
 
             {selectedCell.isSunday && (
-              <div>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#9a3412', marginBottom: 6 }}>
-                  Chọn số giờ Tăng ca Chủ Nhật (chỉ áp dụng 2 giờ hoặc 4 giờ):
-                </label>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  {['2', '4'].map((h) => (
-                    <button
-                      key={h}
-                      type="button"
-                      onClick={() => setCustomOtHours(h)}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#9a3412', marginBottom: 6 }}>
+                    Chọn số giờ Tăng ca Chủ Nhật (chỉ áp dụng 2 giờ hoặc 4 giờ):
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    {['2', '4'].map((h) => (
+                      <button
+                        key={h}
+                        type="button"
+                        onClick={() => setCustomOtHours(h)}
+                        style={{
+                          padding: '8px 20px',
+                          borderRadius: 8,
+                          border: customOtHours === h ? '2px solid #ea580c' : '1px solid #fdba74',
+                          background: customOtHours === h ? '#ffedd5' : '#ffffff',
+                          color: customOtHours === h ? '#9a3412' : '#475569',
+                          fontWeight: 800,
+                          fontSize: 13.5,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        +{h} giờ OT
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#9a3412', marginBottom: 6 }}>
+                    Chọn giờ bắt đầu (hệ thống tự tính giờ kết thúc theo số giờ OT):
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <input
+                      type="time"
+                      value={otStartTime}
+                      onChange={(e) => setOtStartTime(e.target.value || '08:00')}
+                      required
                       style={{
-                        padding: '8px 20px',
+                        padding: '7px 10px',
                         borderRadius: 8,
-                        border: customOtHours === h ? '2px solid #ea580c' : '1px solid #fdba74',
-                        background: customOtHours === h ? '#ffedd5' : '#ffffff',
-                        color: customOtHours === h ? '#9a3412' : '#475569',
-                        fontWeight: 800,
+                        border: '1px solid #fdba74',
                         fontSize: 13.5,
-                        cursor: 'pointer',
+                        fontWeight: 700,
+                        color: '#9a3412',
+                        background: '#ffffff',
+                      }}
+                    />
+                    {['08:00', '13:00', '18:00'].map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setOtStartTime(t)}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: 7,
+                          border: otStartTime === t ? '1.5px solid #ea580c' : '1px solid #fdba74',
+                          background: otStartTime === t ? '#ffedd5' : '#ffffff',
+                          color: '#9a3412',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                    <span
+                      style={{
+                        marginLeft: 'auto',
+                        fontSize: 13,
+                        fontWeight: 800,
+                        color: '#c2410c',
+                        background: '#ffedd5',
+                        border: '1px solid #fdba74',
+                        padding: '6px 12px',
+                        borderRadius: 8,
                       }}
                     >
-                      +{h} giờ OT
-                    </button>
-                  ))}
+                      Khung giờ: {otStartTime} - {calcOtEndTime(otStartTime, Number(customOtHours) === 2 ? 2 : 4)}
+                    </span>
+                  </div>
                 </div>
               </div>
             )}

@@ -6,6 +6,13 @@ export interface PublicHoliday {
   paid: boolean;
 }
 
+export interface HandbookSection {
+  id: string;
+  title: string;
+  badge: string;
+  items: string[];
+}
+
 export interface LaborPolicyConfig {
   annualLeave: {
     normalDays: number;
@@ -42,6 +49,7 @@ export interface LaborPolicyConfig {
     standardWorkDaysPerMonth: number;
   };
   holidays: PublicHoliday[];
+  handbookSections?: HandbookSection[];
 }
 
 export const getLaborPolicy = async (): Promise<LaborPolicyConfig> => {
@@ -63,3 +71,4 @@ export const deletePublicHoliday = async (date: string): Promise<{ message: stri
   const { data } = await axiosClient.delete(`/policies/holidays/${date}`);
   return data;
 };
+

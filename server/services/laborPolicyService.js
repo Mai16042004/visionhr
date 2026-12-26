@@ -33,6 +33,79 @@ const DEFAULT_PUBLIC_HOLIDAYS = [
   { date: '2027-09-03', name: 'Nghỉ lễ Quốc khánh (liền kề)', paid: true },
 ];
 
+const DEFAULT_HANDBOOK_SECTIONS = [
+  {
+    id: 'attendance',
+    title: '1. Quy chế Chấm công, Ca làm việc & Làm thêm giờ (OT)',
+    badge: 'BLLĐ 2019',
+    items: [
+      'Khung ca làm việc: Ca Hành chính (08:00 - 17:00, nghỉ trưa 12:00 - 13:00), Ca Sáng (08:00 - 12:00) và Ca Chiều (13:00 - 17:00). Nhân viên làm Ca Hành chính để chế độ Tự động trên Kiosk AI.',
+      'Đi muộn / Đúng giờ: Cho phép trễ tối đa 15 phút so với giờ bắt đầu ca mà chưa bị ghi nhận đi muộn.',
+      'Ngày công chuẩn: Tính lương trên cơ sở 26 ngày công chuẩn/tháng (Thứ Hai - Thứ Bảy, nghỉ Chủ Nhật). Quét ra muộn khi không có lệnh OT vẫn chốt tính công theo giờ tan ca (17:00).',
+      'Quên chấm công / Bù công: Nhân viên gửi yêu cầu giải trình bù công kèm căn cứ xác minh (camera, xác nhận Trưởng phòng) trong vòng 2 ngày làm việc, tối đa 3 lần/tháng.',
+      'Làm thêm giờ (OT): Chỉ áp dụng theo khung 2 giờ hoặc 4 giờ (tính theo giờ, không theo ca). Hệ số lương ngày thường x1.5, Chủ Nhật x2.0, ngày Lễ/Tết x3.0; nhân viên có quyền Xác nhận hoặc Báo bận có lý do.',
+    ],
+  },
+  {
+    id: 'leave',
+    title: '2. Quy chế Nghỉ phép & Nghỉ chế độ',
+    badge: 'Điều 112-115',
+    items: [
+      'Nghỉ phép năm (hưởng 100% lương, trừ phép năm): 12 ngày/năm đối với HĐ chính thức, cộng thêm +1 ngày cho mỗi 5 năm thâm niên; tự động loại trừ Chủ Nhật và ngày Lễ/Tết. Đơn Chờ duyệt chưa bị trừ phép.',
+      'Nghỉ việc riêng hưởng lương (Điều 115 BLLĐ 2019): Kết hôn (3 ngày), con kết hôn (1 ngày), tang chế tứ thân phụ mẫu / vợ / chồng / con (3 ngày) — hưởng 100% lương, không trừ phép năm (bắt buộc đính kèm ảnh minh chứng).',
+      'Nghỉ không hưởng lương: Không trừ phép năm và không tính lương cho số ngày nghỉ.',
+      'Nghỉ Lễ, Tết (Điều 112): Nghỉ hưởng nguyên 100% lương theo lịch Lễ/Tết được cấu hình phía trên.',
+      'Quy trình đăng ký & phê duyệt: Báo trước >= 1 ngày (nghỉ 1-2 ngày) hoặc >= 3 ngày (nghỉ >= 3 ngày). Quản lý xét duyệt trước 3-5 ngày và bắt buộc ghi rõ lý do khi Từ chối/Thu hồi. Trường hợp đột xuất quá khứ chỉ HR/Admin tạo đơn hồi tố kèm căn cứ xác minh.',
+    ],
+  },
+  {
+    id: 'insurance',
+    title: '3. Quy chế BHXH, BHYT, BHTN & Phân biệt Tai nạn lao động',
+    badge: 'Luật BHXH 2024',
+    items: [
+      'Đối tượng áp dụng: Nhân viên có Hợp đồng lao động chính thức. Tổng mức trích đóng NLĐ là 10.5% (8% BHXH + 1.5% BHYT + 1% BHTN).',
+      'Điều kiện nghỉ chế độ BHXH: Phải đính kèm ảnh minh chứng hợp lệ (Giấy ra viện / Giấy chứng nhận nghỉ việc hưởng BHXH / Biên bản TNLĐ).',
+      'Tai nạn lao động (TNLĐ): Xảy ra tại nơi làm việc trong giờ làm việc, khi đi công tác theo yêu cầu công ty, hoặc trên tuyến đường đi và về hợp lý; suy giảm từ 5% trở lên hưởng trợ cấp TNLĐ từ Quỹ BHXH.',
+      'Tai nạn ngoài công việc: BHYT chi trả viện phí theo tuyến; BHXH chi trả theo chế độ Ốm đau nếu có giấy y tế hợp lệ.',
+      'Xử lý trên VisionHR: Nghỉ chế độ BHXH không trừ phép năm và không tính trùng lương công ty (Cơ quan BHXH chuyển trực tiếp vào tài khoản cá nhân). Nghỉ không lương / BHXH >= 14 ngày làm việc/tháng được miễn khấu trừ BHXH (8%) & BHTN (1%).',
+    ],
+  },
+  {
+    id: 'payroll',
+    title: '4. Quy chế Tiền lương, Phụ cấp & Kỳ hạn trả lương',
+    badge: 'Payroll',
+    items: [
+      'Cơ sở tính lương: Tính tự động từ dữ liệu chấm công, đơn nghỉ phép đã duyệt và đơn tăng ca trên cơ sở 26 ngày công chuẩn/tháng.',
+      'Lương thử việc: Tối thiểu 85% mức lương chính thức của vị trí đảm nhiệm trong thời gian thử việc.',
+      'Phụ cấp & Tăng ca: Phụ cấp chức vụ và tiền làm thêm giờ cộng theo hệ số ngày thường (x1.5), Chủ Nhật (x2.0), Lễ/Tết (x3.0).',
+      'Khấu trừ hợp pháp: Chỉ khấu trừ BHXH (8%), BHYT (1.5%), BHTN (1%) trên mức lương đóng bảo hiểm theo quy định.',
+      'Kỳ hạn chốt công & trả lương: Cuối tháng tổng hợp công/OT; HR chốt bảng lương và gửi phiếu lương qua Email cá nhân vào ngày 01-05 tháng kế tiếp.',
+    ],
+  },
+  {
+    id: 'contract',
+    title: '5. Quy chế Hợp đồng lao động, Tiếp nhận & Nghỉ việc',
+    badge: 'Onboarding / Offboarding',
+    items: [
+      'Loại hợp đồng: Hợp đồng thử việc, Hợp đồng xác định thời hạn và Hợp đồng không xác định thời hạn.',
+      'Tiếp nhận nhân sự (Onboarding): Tạo hồ sơ -> Ký hợp đồng -> Đăng ký khuôn mặt AI -> Cấp tài khoản & tự động phân ca theo hợp đồng.',
+      'Gia hạn hợp đồng: Cảnh báo trước 30 ngày; nhân viên có thể gửi Đề xuất gia hạn, HR lập hợp đồng mới và tự đồng bộ lịch làm việc.',
+      'Chấm dứt hợp đồng: Tự động dừng phân ca tương lai, lưu lịch sử công tác và chốt kỳ lương cuối.',
+    ],
+  },
+  {
+    id: 'security',
+    title: '6. Quy chế Bảo mật tài khoản & Dữ liệu khuôn mặt AI',
+    badge: 'An toàn thông tin',
+    items: [
+      'Bảo mật tài khoản: Mỗi nhân viên chịu trách nhiệm bảo vệ mật khẩu cá nhân; nghiêm cấm chia sẻ tài khoản hoặc chấm công hộ.',
+      'Phân quyền dữ liệu (RBAC): Phân quyền chặt chẽ theo 4 vai trò (Admin, HR, Quản lý bộ phận, Nhân viên).',
+      'Dữ liệu sinh trắc học khuôn mặt AI: Chỉ phục vụ xác thực chấm công nội bộ, chỉ Admin/HR có quyền cập nhật hoặc xóa khi nhân viên nghỉ việc.',
+      'Nhật ký hệ thống (Audit Log): Ghi nhận đầy đủ các thao tác quan trọng phục vụ kiểm tra và đối soát.',
+    ],
+  },
+];
+
 const DEFAULT_POLICY_CONFIG = {
   // 1. Điều 113 & 114 BLLĐ 2019 — Nghỉ hằng năm & Thâm niên
   annualLeave: {
@@ -75,6 +148,8 @@ const DEFAULT_POLICY_CONFIG = {
   },
   // 6. Điều 112 BLLĐ 2019 — Danh sách ngày nghỉ Lễ, Tết hưởng nguyên lương
   holidays: DEFAULT_PUBLIC_HOLIDAYS,
+  // 7. Cẩm nang quy chế nội bộ động (Admin/HR có thể thêm, sửa, xóa trên giao diện)
+  handbookSections: DEFAULT_HANDBOOK_SECTIONS,
 };
 
 let cachedPolicy = null;
@@ -137,6 +212,22 @@ function mergePolicy(raw = {}) {
     holidays = DEFAULT_PUBLIC_HOLIDAYS;
   }
 
+  let handbookSections;
+  if (Array.isArray(raw.handbookSections) && raw.handbookSections.length > 0) {
+    handbookSections = raw.handbookSections
+      .filter((s) => s && String(s.title || '').trim())
+      .map((s, idx) => ({
+        id: String(s.id || `sec_${idx + 1}`).trim(),
+        title: String(s.title).trim(),
+        badge: String(s.badge || 'Quy chế nội bộ').trim(),
+        items: Array.isArray(s.items)
+          ? s.items.map((x) => String(x || '').trim()).filter(Boolean)
+          : [],
+      }));
+  } else {
+    handbookSections = DEFAULT_HANDBOOK_SECTIONS;
+  }
+
   return {
     annualLeave: { ...DEFAULT_POLICY_CONFIG.annualLeave, ...(raw.annualLeave || {}) },
     specialPaidLeave: { ...DEFAULT_POLICY_CONFIG.specialPaidLeave, ...(raw.specialPaidLeave || {}) },
@@ -144,6 +235,7 @@ function mergePolicy(raw = {}) {
     overtimeRates: { ...DEFAULT_POLICY_CONFIG.overtimeRates, ...(raw.overtimeRates || {}) },
     internalRules: { ...DEFAULT_POLICY_CONFIG.internalRules, ...(raw.internalRules || {}) },
     holidays,
+    handbookSections,
   };
 }
 

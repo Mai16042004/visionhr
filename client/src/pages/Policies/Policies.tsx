@@ -14,6 +14,7 @@ import {
   FileText,
   Wallet,
   Lock,
+  Pencil,
 } from 'lucide-react';
 import {
   getLaborPolicy,
@@ -21,9 +22,11 @@ import {
   upsertPublicHoliday,
   deletePublicHoliday,
   LaborPolicyConfig,
+  HandbookSection,
 } from '../../services/policyApi';
 import { useAuthStore } from '../../store/authStore';
 import Button from '../../components/Button/Button';
+import Modal from '../../components/Modal/Modal';
 import { formatDisplayDate } from '../../utils/formatters';
 
 export default function Policies() {
@@ -40,8 +43,99 @@ export default function Policies() {
   const [addingHoliday, setAddingHoliday] = useState(false);
   const [openSectionId, setOpenSectionId] = useState<string | null>(null);
 
+  // Modal Thêm / Sửa mục Cẩm nang Quy chế (lưu động trong cau_hinh_he_thong)
+  const [handbookModalOpen, setHandbookModalOpen] = useState(false);
+  const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
+  const [sectionForm, setSectionForm] = useState({ title: '', badge: 'Quy chế nội bộ', itemsText: '' });
+  const [savingSection, setSavingSection] = useState(false);
+
   const toggleSection = (id: string) => {
     setOpenSectionId((prev) => (prev === id ? null : id));
+  };
+
+  const getSectionIcon = (id: string) => {
+    if (id === 'attendance') return <Clock size={16} color="#0284c7" />;
+    if (id === 'leave') return <Sparkles size={16} color="#7c3aed" />;
+    if (id === 'insurance') return <ShieldCheck size={16} color="#047857" />;
+    if (id === 'payroll') return <Wallet size={16} color="#d97706" />;
+    if (id === 'contract') return <FileText size={16} color="#2563eb" />;
+    if (id === 'security') return <Lock size={16} color="#dc2626" />;
+    return <BookOpen size={16} color="#184a8c" />;
+  };
+
+  const openAddSectionModal = () => {
+    const nextIdx = (policy?.handbookSections?.length || 0) + 1;
+    setEditingSectionId(null);
+    setSectionForm({ title: `${nextIdx}. `, badge: 'Quy chế nội bộ', itemsText: '' });
+    setHandbookModalOpen(true);
+  };
+
+  const openEditSectionModal = (sec: HandbookSection) => {
+    setEditingSectionId(sec.id);
+    setSectionForm({
+      title: sec.title,
+      badge: sec.badge || 'Quy chế nội bộ',
+      itemsText: (sec.items || []).join('\n'),
+    });
+    setHandbookModalOpen(true);
+  };
+
+  const handleSaveHandbookSection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!policy) return;
+    const cleanTitle = sectionForm.title.trim();
+    const cleanItems = sectionForm.itemsText
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (!cleanTitle || cleanItems.length === 0) {
+      alert('Vui lòng nhập đầy đủ Tiêu đề mục và ít nhất 1 dòng nội dung quy chế.');
+      return;
+    }
+
+    const currentSections = policy.handbookSections || [];
+    const nextSections: HandbookSection[] = editingSectionId
+      ? currentSections.map((s) =>
+          s.id === editingSectionId
+            ? { ...s, title: cleanTitle, badge: sectionForm.badge.trim() || 'Quy chế nội bộ', items: cleanItems }
+            : s
+        )
+      : [
+          ...currentSections,
+          {
+            id: `custom_${Date.now()}`,
+            title: cleanTitle,
+            badge: sectionForm.badge.trim() || 'Quy chế nội bộ',
+            items: cleanItems,
+          },
+        ];
+
+    setSavingSection(true);
+    try {
+      const res = await updateLaborPolicy({ ...policy, handbookSections: nextSections });
+      setPolicy(res.policy);
+      setHandbookModalOpen(false);
+      setNotice(editingSectionId ? 'Đã cập nhật mục Cẩm nang Quy chế thành công!' : 'Đã thêm mục Cẩm nang Quy chế mới thành công!');
+      setTimeout(() => setNotice(''), 4000);
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Không thể lưu mục Cẩm nang Quy chế.');
+    } finally {
+      setSavingSection(false);
+    }
+  };
+
+  const handleDeleteHandbookSection = async (sec: HandbookSection) => {
+    if (!policy) return;
+    if (!window.confirm(`Xóa mục quy chế "${sec.title}"?`)) return;
+    const nextSections = (policy.handbookSections || []).filter((s) => s.id !== sec.id);
+    try {
+      const res = await updateLaborPolicy({ ...policy, handbookSections: nextSections });
+      setPolicy(res.policy);
+      setNotice(`Đã xóa mục "${sec.title}".`);
+      setTimeout(() => setNotice(''), 3500);
+    } catch (err: any) {
+      alert(err?.response?.data?.message || 'Không thể xóa mục quy chế.');
+    }
   };
 
   const loadPolicy = async () => {
@@ -436,143 +530,22 @@ export default function Policies() {
         </div>
       </div>
 
-      {/* CẨM NANG QUY CHẾ NỘI BỘ DẠNG ACCORDION (BẤM ĐỂ MỞ CHI TIẾT) */}
+      {/* CẨM NANG QUY CHẾ NỘI BỘ DẠNG ACCORDION (DỮ LIỆU ĐỘNG — ADMIN/HR CÓ THỂ THÊM, SỬA, XÓA) */}
       <div style={cardStyle}>
-        <div style={cardTitleStyle}>
-          <BookOpen size={18} color="#184a8c" />
-          <span>CẨM NANG QUY CHẾ CHI TIẾT (BẤM TỪNG MỤC ĐỂ XEM)</span>
+        <div style={{ ...cardTitleStyle, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <BookOpen size={18} color="#184a8c" />
+            <span>CẨM NANG QUY CHẾ CHI TIẾT (BẤM TỪNG MỤC ĐỂ XEM)</span>
+          </div>
+          {canEdit && (
+            <Button onClick={openAddSectionModal}>
+              <Plus size={14} style={{ marginRight: 4 }} />
+              Thêm mục quy chế
+            </Button>
+          )}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {[
-            {
-              id: 'attendance',
-              icon: <Clock size={16} color="#0284c7" />,
-              title: '1. Quy chế Chấm công, Ca làm việc & Làm thêm giờ (OT)',
-              badge: 'BLLĐ 2019',
-              content: (
-                <ul style={accordionListStyle}>
-                  <li><strong>Khung ca làm việc:</strong> Ca Hành chính (08:00 – 17:00, nghỉ trưa 12:00 – 13:00), Ca Sáng (08:00 – 12:00) và Ca Chiều (13:00 – 17:00). Nhân viên làm Ca Hành chính vui lòng để chế độ <strong>Tự động</strong> trên Kiosk AI.</li>
-                  <li><strong>Đi muộn / Đúng giờ:</strong> Cho phép trễ tối đa <strong>{policy.internalRules.lateGraceMinutes} phút</strong> so với giờ bắt đầu ca mà chưa bị ghi nhận đi muộn.</li>
-                  <li><strong>Ngày công chuẩn:</strong> Tính lương trên cơ sở <strong>{policy.internalRules.standardWorkDaysPerMonth} ngày công chuẩn/tháng</strong> (Thứ Hai – Thứ Bảy, nghỉ Chủ Nhật).</li>
-                  <li><strong>Quên chấm công / Bù công:</strong> Nhân viên chỉ gửi yêu cầu giải trình bù công khi ngày đó đã qua hoặc đã quá hạn quét giờ ra (sau <strong>giờ tan ca + 3 tiếng</strong>), kèm lý do rõ ràng để Quản lý / HR phê duyệt.</li>
-                  <li><strong>Làm thêm giờ (OT):</strong> Ngày thường hưởng <strong>×{policy.overtimeRates.weekdayMultiplier}</strong>, Chủ Nhật (ngày nghỉ tuần) hưởng <strong>×{policy.overtimeRates.weekendMultiplier}</strong>, ngày Lễ/Tết hưởng <strong>×{policy.overtimeRates.holidayMultiplier}</strong>. Lệnh tăng ca Chủ Nhật cho phép tùy chỉnh linh hoạt số giờ (0.5 – 12 giờ) và nhân viên có quyền Xác nhận hoặc Báo bận.</li>
-                </ul>
-              ),
-            },
-            {
-              id: 'leave',
-              icon: <Sparkles size={16} color="#7c3aed" />,
-              title: '2. Quy chế Nghỉ phép & Nghỉ chế độ',
-              badge: 'Điều 112–115',
-              content: (
-                <ul style={accordionListStyle}>
-                  <li><strong>Nghỉ phép năm (hưởng 100% lương, trừ phép năm):</strong> <strong>{policy.annualLeave.normalDays} ngày/năm</strong> đối với HĐ chính thức, cộng thêm <strong>+1 ngày cho mỗi {policy.annualLeave.seniorityYearsPerExtraDay} năm thâm niên</strong>. Nhân viên mới vào làm trong năm được tính theo tỷ lệ tháng làm việc thực tế; hệ thống tự động loại trừ Chủ Nhật và ngày Lễ/Tết. <em>Đơn ở trạng thái Chờ duyệt chưa bị trừ phép.</em></li>
-                  <li><strong>Nghỉ việc riêng hưởng lương (Điều 115 BLLĐ 2019):</strong> Kết hôn ({policy.specialPaidLeave.selfMarriageDays} ngày), con kết hôn ({policy.specialPaidLeave.childMarriageDays} ngày), tang chế tứ thân phụ mẫu / vợ / chồng / con ({policy.specialPaidLeave.bereavementDays} ngày) — <strong>hưởng 100% lương và KHÔNG trừ phép năm</strong>.</li>
-                  <li><strong>Nghỉ không hưởng lương:</strong> Không trừ phép năm và không tính lương cho số ngày nghỉ.</li>
-                  <li><strong>Nghỉ Lễ, Tết (Điều 112):</strong> Nghỉ hưởng nguyên 100% lương theo lịch Lễ/Tết 2026–2027 được cấu hình phía trên.</li>
-                  <li><strong>Quy trình đăng ký & phê duyệt:</strong> Báo trước ≥ <strong>{policy.internalRules.noticeShortLeaveDays} ngày</strong> (nghỉ 1–2 ngày) hoặc ≥ <strong>{policy.internalRules.noticeLongLeaveDays} ngày</strong> (nghỉ ≥ 3 ngày). Quản lý xét duyệt trước 3–5 ngày; khi Từ chối/Thu hồi bắt buộc ghi rõ lý do. Trường hợp đặc biệt trong quá khứ chỉ HR/Admin được phép tạo <em>đơn nghỉ hồi tố</em> kèm căn cứ xác minh.</li>
-                </ul>
-              ),
-            },
-            {
-              id: 'insurance',
-              icon: <ShieldCheck size={16} color="#047857" />,
-              title: '3. Quy chế BHXH, BHYT, BHTN & Phân biệt Tai nạn lao động',
-              badge: 'Luật BHXH 2024',
-              content: (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <ul style={accordionListStyle}>
-                    <li><strong>Đối tượng áp dụng:</strong> Nhân viên có <strong>Hợp đồng lao động chính thức</strong> và đang tham gia đóng bảo hiểm bắt buộc. Tổng mức trích đóng của NLĐ là <strong>{(policy.insurance.bhxhRate + policy.insurance.bhytRate + policy.insurance.bhtnRate).toFixed(1)}%</strong> ({policy.insurance.bhxhRate}% BHXH + {policy.insurance.bhytRate}% BHYT + {policy.insurance.bhtnRate}% BHTN).</li>
-                    <li><strong>Điều kiện được tính "Nghỉ chế độ BHXH" (phải có giấy tờ hợp lệ):</strong>
-                      <div style={{ marginTop: 4, paddingLeft: 12 }}>
-                        • <em>Ốm đau / chăm con ốm:</em> Có giấy chứng nhận nghỉ việc hưởng BHXH hoặc giấy ra viện của cơ sở y tế hợp pháp.<br />
-                        • <em>Thai sản / khám thai:</em> Có giấy khám thai, giấy chứng sinh / ra viện (riêng sinh con cần đóng BHXH đủ thời gian tối thiểu theo luật, thường 6 tháng trong 12 tháng trước khi sinh).<br />
-                        • <em>Tai nạn lao động / bệnh nghề nghiệp:</em> Có biên bản điều tra/xác nhận tai nạn lao động theo quy định.
-                      </div>
-                    </li>
-                    <li><strong>Khi nào được tính là Tai nạn lao động (TNLĐ)?</strong> Xảy ra (1) tại nơi làm việc và trong giờ làm việc (kể cả nghỉ giải lao, ăn giữa ca), (2) ngoài nơi làm việc/ngoài giờ khi đang thực hiện công việc theo yêu cầu của công ty (công tác, gặp khách hàng...), hoặc (3) trên tuyến đường đi và về giữa nơi ở và nơi làm việc trong thời gian và lộ trình hợp lý. Nếu suy giảm khả năng lao động từ <strong>5% trở lên</strong> sẽ hưởng trợ cấp TNLĐ từ quỹ BHXH.</li>
-                    <li><strong>Tai nạn KHÔNG liên quan đến công việc (tai nạn sinh hoạt, đi chơi...):</strong> <strong>BHYT</strong> chi trả chi phí khám, chữa bệnh tại bệnh viện theo đúng tuyến. <strong>BHXH vẫn chi trả</strong> nhưng theo <strong>chế độ Ốm đau thông thường</strong> (không phải TNLĐ) nếu có giấy nghỉ việc hưởng BHXH / giấy ra viện hợp lệ — trừ các trường hợp vi phạm như tự hủy hoại sức khỏe, sử dụng ma túy, say rượu bia.</li>
-                    <li><strong>Cách xử lý trên VisionHR:</strong> Nghỉ chế độ BHXH <strong>không trừ phép năm</strong> và <strong>không tính vào quỹ lương công ty</strong> (do Cơ quan BHXH chi trả trực tiếp). Nếu tổng số ngày nghỉ không lương / chế độ BHXH từ <strong>≥ {policy.insurance.unpaidThresholdWorkingDays} ngày làm việc/tháng</strong>, nhân viên được <strong>miễn khấu trừ BHXH ({policy.insurance.bhxhRate}%) & BHTN ({policy.insurance.bhtnRate}%)</strong> tháng đó.</li>
-                  </ul>
-                  <div style={{ overflowX: 'auto' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-                      <thead>
-                        <tr style={{ background: '#f1f5f9', color: '#0f172a' }}>
-                          <th style={tableThStyle}>Trường hợp</th>
-                          <th style={tableThStyle}>BHYT chi trả?</th>
-                          <th style={tableThStyle}>BHXH chi trả?</th>
-                          <th style={tableThStyle}>Loại nghỉ trên VisionHR</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <td style={tableTdStyle}><strong>Tai nạn lao động</strong></td>
-                          <td style={tableTdStyle}>Có (viện phí theo tuyến)</td>
-                          <td style={tableTdStyle}>Có (<strong>chế độ TNLĐ</strong>)</td>
-                          <td style={tableTdStyle}>Nghỉ chế độ BHXH</td>
-                        </tr>
-                        <tr>
-                          <td style={tableTdStyle}><strong>Tai nạn ngoài công việc</strong></td>
-                          <td style={tableTdStyle}>Có (viện phí theo tuyến)</td>
-                          <td style={tableTdStyle}>Có (<strong>chế độ Ốm đau</strong>)</td>
-                          <td style={tableTdStyle}>Nghỉ chế độ BHXH</td>
-                        </tr>
-                        <tr>
-                          <td style={tableTdStyle}><strong>Nghỉ tự do (không có giấy y tế)</strong></td>
-                          <td style={tableTdStyle}>Không</td>
-                          <td style={tableTdStyle}>Không</td>
-                          <td style={tableTdStyle}>Phép năm / Nghỉ không lương</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ),
-            },
-            {
-              id: 'payroll',
-              icon: <Wallet size={16} color="#d97706" />,
-              title: '4. Quy chế Tiền lương, Phụ cấp & Kỳ hạn trả lương',
-              badge: 'Payroll',
-              content: (
-                <ul style={accordionListStyle}>
-                  <li><strong>Cơ sở tính lương:</strong> Tính tự động từ dữ liệu chấm công, đơn nghỉ phép đã duyệt và đơn tăng ca theo <strong>{policy.internalRules.standardWorkDaysPerMonth} ngày công chuẩn/tháng</strong>.</li>
-                  <li><strong>Lương thử việc:</strong> Áp dụng tối thiểu <strong>85%</strong> mức lương chính thức của vị trí đảm nhiệm trong thời gian thử việc theo hợp đồng.</li>
-                  <li><strong>Phụ cấp & Tăng ca:</strong> Phụ cấp trách nhiệm / chức vụ (ví dụ Trưởng phòng) và tiền làm thêm giờ được cộng trực tiếp theo hệ số ngày thường (×{policy.overtimeRates.weekdayMultiplier}), Chủ Nhật (×{policy.overtimeRates.weekendMultiplier}), Lễ/Tết (×{policy.overtimeRates.holidayMultiplier}).</li>
-                  <li><strong>Khấu trừ hợp pháp:</strong> Chỉ khấu trừ các khoản bắt buộc theo quy định pháp luật gồm BHXH ({policy.insurance.bhxhRate}%), BHYT ({policy.insurance.bhytRate}%), BHTN ({policy.insurance.bhtnRate}%) trên mức lương đóng bảo hiểm (trừ trường hợp được miễn đóng theo Luật BHXH 2024).</li>
-                  <li><strong>Kỳ hạn chốt công & trả lương:</strong> Dữ liệu chấm công, nghỉ phép và OT được tổng hợp vào cuối tháng; HR kiểm tra, chốt bảng lương và gửi phiếu lương cho nhân viên vào kỳ trả lương cố định hàng tháng (tham khảo ngày 01–05 tháng kế tiếp).</li>
-                </ul>
-              ),
-            },
-            {
-              id: 'contract',
-              icon: <FileText size={16} color="#2563eb" />,
-              title: '5. Quy chế Hợp đồng lao động, Tiếp nhận & Nghỉ việc',
-              badge: 'Onboarding / Offboarding',
-              content: (
-                <ul style={accordionListStyle}>
-                  <li><strong>Loại & Thời hạn hợp đồng:</strong> Gồm Hợp đồng thử việc, Hợp đồng xác định thời hạn và Hợp đồng không xác định thời hạn. Hệ thống tự động kiểm tra hiệu lực hợp đồng trước khi phân lịch làm việc.</li>
-                  <li><strong>Quy trình tiếp nhận nhân sự (Onboarding):</strong> Tạo hồ sơ nhân viên (định danh, CCCD, trình độ, phòng ban, chức vụ) → Ký & kích hoạt hợp đồng lao động → Đăng ký dữ liệu khuôn mặt AI → Cấp tài khoản hệ thống & tự động đồng bộ lịch ca làm việc theo hợp đồng.</li>
-                  <li><strong>Gia hạn / Điều chuyển:</strong> Khi gia hạn hợp đồng hoặc đổi phòng ban/chức vụ, HR cập nhật trực tiếp trên hệ thống; lịch làm việc tương lai sẽ được đồng bộ lại theo hợp đồng mới.</li>
-                  <li><strong>Chấm dứt hợp đồng & Nghỉ việc:</strong> Khi hợp đồng bị chấm dứt/thanh lý hoặc nhân viên nghỉ việc, hệ thống tự động dừng phân ca tương lai, lưu lịch sử công tác, chốt thanh toán kỳ lương còn lại và khóa quyền truy cập tài khoản.</li>
-                </ul>
-              ),
-            },
-            {
-              id: 'security',
-              icon: <Lock size={16} color="#dc2626" />,
-              title: '6. Quy chế Bảo mật tài khoản & Dữ liệu khuôn mặt AI',
-              badge: 'An toàn thông tin',
-              content: (
-                <ul style={accordionListStyle}>
-                  <li><strong>Bảo mật tài khoản cá nhân:</strong> Mỗi nhân viên chịu trách nhiệm bảo vệ mật khẩu và tài khoản VisionHR của mình; nghiêm cấm chia sẻ tài khoản hoặc chấm công hộ dưới mọi hình thức.</li>
-                  <li><strong>Phân quyền truy cập dữ liệu (RBAC):</strong> Dữ liệu được phân quyền chặt chẽ theo 4 vai trò (<em>Admin</em>, <em>HR</em>, <em>Quản lý bộ phận</em>, <em>Nhân viên</em>). Nhân viên chỉ xem được hồ sơ, lịch làm, đơn nghỉ, tăng ca và phiếu lương của chính mình.</li>
-                  <li><strong>Bảo vệ dữ liệu sinh trắc học khuôn mặt AI:</strong> Ảnh khuôn mặt và vector đặc trưng (face embedding) chỉ phục vụ mục đích xác thực chấm công nội bộ, lưu trữ kiểm soát trên hệ thống và chỉ Admin/HR mới có quyền cập nhật hoặc xóa khi nhân viên nghỉ việc.</li>
-                  <li><strong>Nhật ký hệ thống (Audit Log):</strong> Mọi thao tác quan trọng (phê duyệt đơn, chỉnh sửa hồ sơ, phân ca, chốt lương) đều được ghi nhận lịch sử để phục vụ kiểm tra và đối soát.</li>
-                </ul>
-              ),
-            },
-          ].map((sec) => {
+          {(policy.handbookSections || []).map((sec) => {
             const isOpen = openSectionId === sec.id;
             return (
               <div
@@ -584,8 +557,7 @@ export default function Policies() {
                   background: '#ffffff',
                 }}
               >
-                <button
-                  type="button"
+                <div
                   onClick={() => toggleSection(sec.id)}
                   style={{
                     width: '100%',
@@ -595,13 +567,12 @@ export default function Policies() {
                     gap: 10,
                     padding: '12px 16px',
                     background: isOpen ? '#eff6ff' : '#f8fafc',
-                    border: 'none',
                     cursor: 'pointer',
-                    textAlign: 'left',
+                    boxSizing: 'border-box',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    {sec.icon}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', flex: 1 }}>
+                    {getSectionIcon(sec.id)}
                     <span style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>{sec.title}</span>
                     <span
                       style={{
@@ -616,8 +587,57 @@ export default function Policies() {
                       {sec.badge}
                     </span>
                   </div>
-                  {isOpen ? <ChevronUp size={18} color="#1e40af" /> : <ChevronDown size={18} color="#64748b" />}
-                </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {canEdit && (
+                      <>
+                        <button
+                          type="button"
+                          title="Chỉnh sửa mục quy chế"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditSectionModal(sec);
+                          }}
+                          style={{
+                            border: '1px solid #bfdbfe',
+                            background: '#ffffff',
+                            color: '#1d4ed8',
+                            borderRadius: 6,
+                            padding: '4px 8px',
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                        >
+                          <Pencil size={12} /> Sửa
+                        </button>
+                        <button
+                          type="button"
+                          title="Xóa mục quy chế"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteHandbookSection(sec);
+                          }}
+                          style={{
+                            border: '1px solid #fecaca',
+                            background: '#ffffff',
+                            color: '#dc2626',
+                            borderRadius: 6,
+                            padding: '4px 7px',
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </>
+                    )}
+                    {isOpen ? <ChevronUp size={18} color="#1e40af" /> : <ChevronDown size={18} color="#64748b" />}
+                  </div>
+                </div>
                 {isOpen && (
                   <div
                     style={{
@@ -628,7 +648,23 @@ export default function Policies() {
                       lineHeight: 1.7,
                     }}
                   >
-                    {sec.content}
+                    <ul style={accordionListStyle}>
+                      {(sec.items || []).map((line, idx) => {
+                        const colonIdx = line.indexOf(':');
+                        return (
+                          <li key={idx}>
+                            {colonIdx > 0 && colonIdx < 65 ? (
+                              <>
+                                <strong>{line.slice(0, colonIdx + 1)}</strong>
+                                {line.slice(colonIdx + 1)}
+                              </>
+                            ) : (
+                              line
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
                 )}
               </div>
@@ -636,6 +672,62 @@ export default function Policies() {
           })}
         </div>
       </div>
+
+      {/* Modal Thêm / Chỉnh sửa Mục Cẩm nang Quy chế */}
+      <Modal
+        open={handbookModalOpen}
+        title={editingSectionId ? 'Chỉnh sửa mục Cẩm nang Quy chế' : 'Thêm mục Cẩm nang Quy chế mới'}
+        width={620}
+        onClose={() => setHandbookModalOpen(false)}
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => setHandbookModalOpen(false)}>
+              Hủy
+            </Button>
+            <Button type="submit" form="handbook-section-form" disabled={savingSection}>
+              {savingSection ? 'Đang lưu...' : 'Lưu quy chế'}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="handbook-section-form"
+          onSubmit={handleSaveHandbookSection}
+          style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+        >
+          <div>
+            <label style={labelStyle}>Tiêu đề mục quy chế *</label>
+            <input
+              type="text"
+              style={inputStyle}
+              placeholder="VD: 7. Quy chế Công tác phí & Thưởng hiệu suất"
+              value={sectionForm.title}
+              onChange={(e) => setSectionForm((prev) => ({ ...prev, title: e.target.value }))}
+              required
+            />
+          </div>
+          <div>
+            <label style={labelStyle}>Nhãn / Căn cứ pháp lý</label>
+            <input
+              type="text"
+              style={inputStyle}
+              placeholder="VD: BLLĐ 2019, Nội quy công ty..."
+              value={sectionForm.badge}
+              onChange={(e) => setSectionForm((prev) => ({ ...prev, badge: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label style={labelStyle}>Nội dung chi tiết (mỗi dòng là 1 gạch đầu dòng) *</label>
+            <textarea
+              style={{ ...inputStyle, minHeight: 170, resize: 'vertical', lineHeight: 1.6 }}
+              placeholder={'Tiêu đề ý 1: Nội dung chi tiết...\nTiêu đề ý 2: Nội dung chi tiết...'}
+              value={sectionForm.itemsText}
+              onChange={(e) => setSectionForm((prev) => ({ ...prev, itemsText: e.target.value }))}
+              required
+            />
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

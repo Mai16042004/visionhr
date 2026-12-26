@@ -61,6 +61,19 @@ function calcShiftHours(startTime?: string, endTime?: string) {
   return Math.max(0.5, Math.round(hrs * 2) / 2);
 }
 
+function parseSundayOtInfo(note?: string | null): { hours: number; range: string } {
+  const raw = String(note || '');
+  const hrsMatch = raw.match(/\+(\d+)\s*(?:h|giờ)/i);
+  const hours = hrsMatch && Number(hrsMatch[1]) === 2 ? 2 : 4;
+  const rangeMatch = raw.match(/(\d{2}:\d{2}\s*-\s*\d{2}:\d{2})/);
+  const range = rangeMatch
+    ? rangeMatch[1].replace(/\s+/g, ' ')
+    : hours === 2
+      ? '08:00 - 10:00'
+      : '08:00 - 12:00';
+  return { hours, range };
+}
+
 export default function MySchedule() {
   const navigate = useNavigate();
   const role = useAuthStore((s) => s.user?.role);
@@ -174,9 +187,10 @@ export default function MySchedule() {
     isSunday: boolean;
   }) => {
     const isPast = dateKey < todayStr;
-    const label = cleanShiftTitle(shift.shiftName);
-    const timeRange = `${shift.startTime} - ${shift.endTime}`;
-    const otHrs = Math.min(4, calcShiftHours(shift.startTime, shift.endTime));
+    const sundayOt = isSunday ? parseSundayOtInfo(shift.note) : null;
+    const label = isSunday ? 'Tăng ca theo giờ' : cleanShiftTitle(shift.shiftName);
+    const timeRange = isSunday && sundayOt ? sundayOt.range : `${shift.startTime} - ${shift.endTime}`;
+    const otHrs = sundayOt ? sundayOt.hours : Math.min(4, calcShiftHours(shift.startTime, shift.endTime));
     const hasCheckedIn = Boolean(shift.checkInTime);
     const hasLeave = Boolean(shift.leaveType);
     const isLate = shift.attendanceStatus === 'di_muon';
