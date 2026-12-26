@@ -17,8 +17,10 @@ import {
   CalendarDays,
   Filter,
   PlusCircle,
+  Bell,
 } from 'lucide-react';
 import { getAttendanceRecords, submitAttendanceCorrectionRequest } from '../../services/attendanceApi';
+import { getAuditLogs } from '../../services/authApi';
 import Table, { Column } from '../../components/Table/Table';
 import Button from '../../components/Button/Button';
 import Modal from '../../components/Modal/Modal';
@@ -38,6 +40,8 @@ export default function AttendanceList() {
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [correctionModalOpen, setCorrectionModalOpen] = useState(false);
   const [correctionSaving, setCorrectionSaving] = useState(false);
+  const [correctionAlerts, setCorrectionAlerts] = useState<{ id?: number; action: string; timestamp?: string }[]>([]);
+  const [showCorrectionPanel, setShowCorrectionPanel] = useState(false);
   const [correctionForm, setCorrectionForm] = useState<{
     date: string;
     missingType: 'check_in' | 'check_out' | 'both';
@@ -123,7 +127,15 @@ export default function AttendanceList() {
 
   useEffect(() => {
     loadAttendance();
-  }, [isEmployeeRole, user?.employeeId]);
+    if (!isEmployeeRole && !isManagerRole) {
+      getAuditLogs()
+        .then((logs: any[]) => {
+          const items = (Array.isArray(logs) ? logs : []).filter((l) => l?.module === 'Chấm công bù');
+          setCorrectionAlerts(items.slice(0, 15));
+        })
+        .catch(() => setCorrectionAlerts([]));
+    }
+  }, [isEmployeeRole, isManagerRole, user?.employeeId]);
 
   // Danh sách các tháng có dữ liệu
   const availableMonths = useMemo(() => {
@@ -679,6 +691,92 @@ export default function AttendanceList() {
           )}
         </div>
       </div>
+
+      {/* THÔNG BÁO YÊU CẦU CHẤM CÔNG BÙ / GIẢI TRÌNH CHO ADMIN & HR */}
+      {!isEmployeeRole && !isManagerRole && correctionAlerts.length > 0 && (
+        <div
+          style={{
+            background: '#fffbeb',
+            border: '1px solid #fcd34d',
+            borderRadius: 10,
+            padding: '12px 16px',
+            marginBottom: 18,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#92400e', fontSize: 13.5, fontWeight: 700 }}>
+              <Bell size={17} color="#d97706" />
+              <span>
+                Có {correctionAlerts.length} thông báo yêu cầu chấm công bù / giải trình từ nhân viên
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setShowCorrectionPanel((prev) => !prev)}
+                style={{
+                  padding: '5px 11px',
+                  borderRadius: 6,
+                  border: '1px solid #f59e0b',
+                  background: '#ffffff',
+                  color: '#b45309',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {showCorrectionPanel ? 'Thu gọn' : 'Xem thông báo'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setManualModalOpen(true)}
+                style={{
+                  padding: '5px 11px',
+                  borderRadius: 6,
+                  border: '1px solid #16a34a',
+                  background: '#16a34a',
+                  color: '#ffffff',
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                + Chấm công bù
+              </button>
+            </div>
+          </div>
+
+          {showCorrectionPanel && (
+            <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {correctionAlerts.map((item, idx) => (
+                <div
+                  key={item.id ?? idx}
+                  style={{
+                    background: '#ffffff',
+                    border: '1px solid #fde68a',
+                    borderRadius: 8,
+                    padding: '9px 12px',
+                    fontSize: 12.5,
+                    color: '#334155',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-start',
+                    gap: 12,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ flex: 1, lineHeight: 1.5 }}>{item.action}</div>
+                  {item.timestamp && (
+                    <span style={{ fontSize: 11.5, color: '#64748b', whiteSpace: 'nowrap' }}>
+                      {new Date(item.timestamp).toLocaleString('vi-VN')}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* KPI STATS CARDS: THỐNG KÊ SỐ LƯỢNG NGÀY ĐI LÀM */}
       <div
