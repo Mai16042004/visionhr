@@ -41,7 +41,6 @@ export default function AttendanceList() {
   const [correctionModalOpen, setCorrectionModalOpen] = useState(false);
   const [correctionSaving, setCorrectionSaving] = useState(false);
   const [correctionAlerts, setCorrectionAlerts] = useState<{ id?: number; action: string; timestamp?: string }[]>([]);
-  const [showCorrectionPanel, setShowCorrectionPanel] = useState(false);
   const [correctionForm, setCorrectionForm] = useState<{
     date: string;
     missingType: 'check_in' | 'check_out' | 'both';
@@ -63,9 +62,10 @@ export default function AttendanceList() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
-  const [viewMode, setViewMode] = useState<'detail' | 'summary' | 'gallery'>(() => {
+  const [viewMode, setViewMode] = useState<'detail' | 'summary' | 'gallery' | 'corrections'>(() => {
     if (tabParam === 'summary') return 'summary';
     if (tabParam === 'gallery' || tabParam === 'photos') return 'gallery';
+    if (tabParam === 'corrections') return 'corrections';
     return 'detail';
   });
 
@@ -73,9 +73,10 @@ export default function AttendanceList() {
     if (tabParam === 'detail') setViewMode('detail');
     else if (tabParam === 'summary') setViewMode('summary');
     else if (tabParam === 'gallery' || tabParam === 'photos') setViewMode('gallery');
+    else if (tabParam === 'corrections') setViewMode('corrections');
   }, [tabParam]);
 
-  const handleSwitchTab = (mode: 'detail' | 'summary' | 'gallery') => {
+  const handleSwitchTab = (mode: 'detail' | 'summary' | 'gallery' | 'corrections') => {
     setViewMode(mode);
     setSearchParams({ tab: mode });
   };
@@ -692,92 +693,6 @@ export default function AttendanceList() {
         </div>
       </div>
 
-      {/* THÔNG BÁO YÊU CẦU CHẤM CÔNG BÙ / GIẢI TRÌNH CHO ADMIN & HR */}
-      {!isEmployeeRole && !isManagerRole && correctionAlerts.length > 0 && (
-        <div
-          style={{
-            background: '#fffbeb',
-            border: '1px solid #fcd34d',
-            borderRadius: 10,
-            padding: '12px 16px',
-            marginBottom: 18,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#92400e', fontSize: 13.5, fontWeight: 700 }}>
-              <Bell size={17} color="#d97706" />
-              <span>
-                Có {correctionAlerts.length} thông báo yêu cầu chấm công bù / giải trình từ nhân viên
-              </span>
-            </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <button
-                type="button"
-                onClick={() => setShowCorrectionPanel((prev) => !prev)}
-                style={{
-                  padding: '5px 11px',
-                  borderRadius: 6,
-                  border: '1px solid #f59e0b',
-                  background: '#ffffff',
-                  color: '#b45309',
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                {showCorrectionPanel ? 'Thu gọn' : 'Xem thông báo'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setManualModalOpen(true)}
-                style={{
-                  padding: '5px 11px',
-                  borderRadius: 6,
-                  border: '1px solid #16a34a',
-                  background: '#16a34a',
-                  color: '#ffffff',
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                + Chấm công bù
-              </button>
-            </div>
-          </div>
-
-          {showCorrectionPanel && (
-            <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {correctionAlerts.map((item, idx) => (
-                <div
-                  key={item.id ?? idx}
-                  style={{
-                    background: '#ffffff',
-                    border: '1px solid #fde68a',
-                    borderRadius: 8,
-                    padding: '9px 12px',
-                    fontSize: 12.5,
-                    color: '#334155',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-start',
-                    gap: 12,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ flex: 1, lineHeight: 1.5 }}>{item.action}</div>
-                  {item.timestamp && (
-                    <span style={{ fontSize: 11.5, color: '#64748b', whiteSpace: 'nowrap' }}>
-                      {new Date(item.timestamp).toLocaleString('vi-VN')}
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* KPI STATS CARDS: THỐNG KÊ SỐ LƯỢNG NGÀY ĐI LÀM */}
       <div
         style={{
@@ -1090,6 +1005,30 @@ export default function AttendanceList() {
             <ImageIcon size={14} />
             Ảnh chấm công ({filteredRecords.filter(r => r.snapshotImage || r.inImage || (r as any).avatar).length})
           </button>
+          {!isEmployeeRole && !isManagerRole && (
+            <button
+              type="button"
+              onClick={() => handleSwitchTab('corrections')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '5px 12px',
+                borderRadius: 6,
+                border: 'none',
+                fontSize: 12.5,
+                fontWeight: 600,
+                cursor: 'pointer',
+                background: viewMode === 'corrections' ? '#ffffff' : 'transparent',
+                color: viewMode === 'corrections' ? '#b45309' : correctionAlerts.length > 0 ? '#d97706' : '#64748b',
+                boxShadow: viewMode === 'corrections' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              <Bell size={14} />
+              Yêu cầu bù công ({correctionAlerts.length})
+            </button>
+          )}
         </div>
         </div>
       </div>
@@ -1111,6 +1050,93 @@ export default function AttendanceList() {
             setSelectedEmployee(String(row.id));
             handleSwitchTab('detail');
           }}
+        />
+      ) : viewMode === 'corrections' ? (
+        <Table
+          columns={[
+            {
+              key: 'stt',
+              label: 'STT',
+              render: (_, idx) => (
+                <span style={{ fontWeight: 600, color: '#64748b', fontSize: 12 }}>
+                  {idx !== undefined ? idx + 1 : '--'}
+                </span>
+              ),
+            },
+            {
+              key: 'employee',
+              label: 'Nhân viên',
+              render: (row: any) => (
+                <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 13 }}>{row.employee}</span>
+              ),
+            },
+            {
+              key: 'date',
+              label: 'Ngày quên',
+              render: (row: any) => (
+                <span style={{ fontWeight: 600, color: '#1e40af', fontSize: 13 }}>{row.date}</span>
+              ),
+            },
+            {
+              key: 'detail',
+              label: 'Loại / Giờ thực tế',
+              render: (row: any) => (
+                <span style={{ fontSize: 12.5, color: '#334155' }}>{row.detail}</span>
+              ),
+            },
+            {
+              key: 'reason',
+              label: 'Lý do / Xác minh',
+              render: (row: any) => (
+                <span style={{ fontSize: 12.5, color: '#475569' }}>{row.reason}</span>
+              ),
+            },
+            {
+              key: 'sentAt',
+              label: 'Thời gian gửi',
+              render: (row: any) => (
+                <span style={{ fontSize: 12, color: '#64748b', whiteSpace: 'nowrap' }}>{row.sentAt}</span>
+              ),
+            },
+            {
+              key: 'actions',
+              label: 'Thao tác',
+              render: () => (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setManualModalOpen(true);
+                  }}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: 6,
+                    border: '1px solid #16a34a',
+                    background: '#f0fdf4',
+                    color: '#15803d',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  + Chấm công bù
+                </button>
+              ),
+            },
+          ]}
+          data={correctionAlerts.map((item, idx) => {
+            const raw = String(item.action || '');
+            const m = raw.match(/^(.*?)\s+gửi yêu cầu chấm công bù ngày\s+(\d{4}-\d{2}-\d{2})\s*\(([^)]*)\)\.\s*Lý do\/Xác minh:\s*(.*)$/i);
+            return {
+              id: item.id ?? idx,
+              employee: m ? m[1] : 'Nhân viên',
+              date: m ? formatDisplayDate(m[2]) : '--',
+              detail: m ? m[3] : raw,
+              reason: m ? m[4] : '--',
+              sentAt: item.timestamp ? new Date(item.timestamp).toLocaleString('vi-VN') : '--',
+            };
+          })}
         />
       ) : (
         /* THƯ VIỆN ẢNH CHẤM CÔNG AI (GALLERY VIEW - CHỈ HIỂN THỊ CÁC LƯỢT CÓ ẢNH CAMERA) */
