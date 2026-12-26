@@ -20,6 +20,7 @@ export interface DashboardOverview {
   myWorkDays?: number;
   myOtHours?: number;
   myRemainingLeaves?: number;
+  myAnnualLeaveQuota?: number;
   myTodayCheckIn?: {
     ma_cham_cong?: number;
     gio_vao?: string;
