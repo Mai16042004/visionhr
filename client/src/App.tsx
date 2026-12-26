@@ -100,7 +100,7 @@ export default function App() {
             <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><Shifts /></ProtectedRoute>
           } />
           <Route path="/shift-scheduling" element={
-            <ProtectedRoute allowedRoles={['admin', 'manager']}><ShiftScheduling /></ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'hr', 'manager']}><ShiftScheduling /></ProtectedRoute>
           } />
 
           <Route path="/attendance" element={<AttendanceList />} />
