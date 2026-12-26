@@ -145,7 +145,7 @@ const MENU: MenuItem[] = [
     managerLabel: 'Quản lý phân ca bộ phận',
     path: '/shift-scheduling',
     icon: CalendarDays,
-    roles: ['admin', 'manager'],
+    roles: ['admin', 'hr', 'manager'],
     section: 'DANH MỤC QUẢN LÝ CHẤM CÔNG',
   },
   {
