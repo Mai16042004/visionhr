@@ -9,6 +9,11 @@ import {
   Save,
   CheckCircle2,
   Sparkles,
+  ChevronDown,
+  ChevronUp,
+  FileText,
+  Wallet,
+  Lock,
 } from 'lucide-react';
 import {
   getLaborPolicy,
@@ -33,6 +38,11 @@ export default function Policies() {
   const [newHolidayDate, setNewHolidayDate] = useState('');
   const [newHolidayName, setNewHolidayName] = useState('');
   const [addingHoliday, setAddingHoliday] = useState(false);
+  const [openSectionId, setOpenSectionId] = useState<string | null>(null);
+
+  const toggleSection = (id: string) => {
+    setOpenSectionId((prev) => (prev === id ? null : id));
+  };
 
   const loadPolicy = async () => {
     try {
@@ -425,6 +435,207 @@ export default function Policies() {
           </div>
         </div>
       </div>
+
+      {/* CẨM NANG QUY CHẾ NỘI BỘ DẠNG ACCORDION (BẤM ĐỂ MỞ CHI TIẾT) */}
+      <div style={cardStyle}>
+        <div style={cardTitleStyle}>
+          <BookOpen size={18} color="#184a8c" />
+          <span>CẨM NANG QUY CHẾ CHI TIẾT (BẤM TỪNG MỤC ĐỂ XEM)</span>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {[
+            {
+              id: 'attendance',
+              icon: <Clock size={16} color="#0284c7" />,
+              title: '1. Quy chế Chấm công, Ca làm việc & Làm thêm giờ (OT)',
+              badge: 'BLLĐ 2019',
+              content: (
+                <ul style={accordionListStyle}>
+                  <li><strong>Khung ca làm việc:</strong> Ca Hành chính (08:00 – 17:00, nghỉ trưa 12:00 – 13:00), Ca Sáng (08:00 – 12:00) và Ca Chiều (13:00 – 17:00). Nhân viên làm Ca Hành chính vui lòng để chế độ <strong>Tự động</strong> trên Kiosk AI.</li>
+                  <li><strong>Đi muộn / Đúng giờ:</strong> Cho phép trễ tối đa <strong>{policy.internalRules.lateGraceMinutes} phút</strong> so với giờ bắt đầu ca mà chưa bị ghi nhận đi muộn.</li>
+                  <li><strong>Ngày công chuẩn:</strong> Tính lương trên cơ sở <strong>{policy.internalRules.standardWorkDaysPerMonth} ngày công chuẩn/tháng</strong> (Thứ Hai – Thứ Bảy, nghỉ Chủ Nhật).</li>
+                  <li><strong>Quên chấm công / Bù công:</strong> Nhân viên chỉ gửi yêu cầu giải trình bù công khi ngày đó đã qua hoặc đã quá hạn quét giờ ra (sau <strong>giờ tan ca + 3 tiếng</strong>), kèm lý do rõ ràng để Quản lý / HR phê duyệt.</li>
+                  <li><strong>Làm thêm giờ (OT):</strong> Ngày thường hưởng <strong>×{policy.overtimeRates.weekdayMultiplier}</strong>, Chủ Nhật (ngày nghỉ tuần) hưởng <strong>×{policy.overtimeRates.weekendMultiplier}</strong>, ngày Lễ/Tết hưởng <strong>×{policy.overtimeRates.holidayMultiplier}</strong>. Lệnh tăng ca Chủ Nhật cho phép tùy chỉnh linh hoạt số giờ (0.5 – 12 giờ) và nhân viên có quyền Xác nhận hoặc Báo bận.</li>
+                </ul>
+              ),
+            },
+            {
+              id: 'leave',
+              icon: <Sparkles size={16} color="#7c3aed" />,
+              title: '2. Quy chế Nghỉ phép & Nghỉ chế độ',
+              badge: 'Điều 112–115',
+              content: (
+                <ul style={accordionListStyle}>
+                  <li><strong>Nghỉ phép năm (hưởng 100% lương, trừ phép năm):</strong> <strong>{policy.annualLeave.normalDays} ngày/năm</strong> đối với HĐ chính thức, cộng thêm <strong>+1 ngày cho mỗi {policy.annualLeave.seniorityYearsPerExtraDay} năm thâm niên</strong>. Nhân viên mới vào làm trong năm được tính theo tỷ lệ tháng làm việc thực tế; hệ thống tự động loại trừ Chủ Nhật và ngày Lễ/Tết. <em>Đơn ở trạng thái Chờ duyệt chưa bị trừ phép.</em></li>
+                  <li><strong>Nghỉ việc riêng hưởng lương (Điều 115 BLLĐ 2019):</strong> Kết hôn ({policy.specialPaidLeave.selfMarriageDays} ngày), con kết hôn ({policy.specialPaidLeave.childMarriageDays} ngày), tang chế tứ thân phụ mẫu / vợ / chồng / con ({policy.specialPaidLeave.bereavementDays} ngày) — <strong>hưởng 100% lương và KHÔNG trừ phép năm</strong>.</li>
+                  <li><strong>Nghỉ không hưởng lương:</strong> Không trừ phép năm và không tính lương cho số ngày nghỉ.</li>
+                  <li><strong>Nghỉ Lễ, Tết (Điều 112):</strong> Nghỉ hưởng nguyên 100% lương theo lịch Lễ/Tết 2026–2027 được cấu hình phía trên.</li>
+                  <li><strong>Quy trình đăng ký & phê duyệt:</strong> Báo trước ≥ <strong>{policy.internalRules.noticeShortLeaveDays} ngày</strong> (nghỉ 1–2 ngày) hoặc ≥ <strong>{policy.internalRules.noticeLongLeaveDays} ngày</strong> (nghỉ ≥ 3 ngày). Quản lý xét duyệt trước 3–5 ngày; khi Từ chối/Thu hồi bắt buộc ghi rõ lý do. Trường hợp đặc biệt trong quá khứ chỉ HR/Admin được phép tạo <em>đơn nghỉ hồi tố</em> kèm căn cứ xác minh.</li>
+                </ul>
+              ),
+            },
+            {
+              id: 'insurance',
+              icon: <ShieldCheck size={16} color="#047857" />,
+              title: '3. Quy chế BHXH, BHYT, BHTN & Phân biệt Tai nạn lao động',
+              badge: 'Luật BHXH 2024',
+              content: (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <ul style={accordionListStyle}>
+                    <li><strong>Đối tượng áp dụng:</strong> Nhân viên có <strong>Hợp đồng lao động chính thức</strong> và đang tham gia đóng bảo hiểm bắt buộc. Tổng mức trích đóng của NLĐ là <strong>{(policy.insurance.bhxhRate + policy.insurance.bhytRate + policy.insurance.bhtnRate).toFixed(1)}%</strong> ({policy.insurance.bhxhRate}% BHXH + {policy.insurance.bhytRate}% BHYT + {policy.insurance.bhtnRate}% BHTN).</li>
+                    <li><strong>Điều kiện được tính "Nghỉ chế độ BHXH" (phải có giấy tờ hợp lệ):</strong>
+                      <div style={{ marginTop: 4, paddingLeft: 12 }}>
+                        • <em>Ốm đau / chăm con ốm:</em> Có giấy chứng nhận nghỉ việc hưởng BHXH hoặc giấy ra viện của cơ sở y tế hợp pháp.<br />
+                        • <em>Thai sản / khám thai:</em> Có giấy khám thai, giấy chứng sinh / ra viện (riêng sinh con cần đóng BHXH đủ thời gian tối thiểu theo luật, thường 6 tháng trong 12 tháng trước khi sinh).<br />
+                        • <em>Tai nạn lao động / bệnh nghề nghiệp:</em> Có biên bản điều tra/xác nhận tai nạn lao động theo quy định.
+                      </div>
+                    </li>
+                    <li><strong>Khi nào được tính là Tai nạn lao động (TNLĐ)?</strong> Xảy ra (1) tại nơi làm việc và trong giờ làm việc (kể cả nghỉ giải lao, ăn giữa ca), (2) ngoài nơi làm việc/ngoài giờ khi đang thực hiện công việc theo yêu cầu của công ty (công tác, gặp khách hàng...), hoặc (3) trên tuyến đường đi và về giữa nơi ở và nơi làm việc trong thời gian và lộ trình hợp lý. Nếu suy giảm khả năng lao động từ <strong>5% trở lên</strong> sẽ hưởng trợ cấp TNLĐ từ quỹ BHXH.</li>
+                    <li><strong>Tai nạn KHÔNG liên quan đến công việc (tai nạn sinh hoạt, đi chơi...):</strong> <strong>BHYT</strong> chi trả chi phí khám, chữa bệnh tại bệnh viện theo đúng tuyến. <strong>BHXH vẫn chi trả</strong> nhưng theo <strong>chế độ Ốm đau thông thường</strong> (không phải TNLĐ) nếu có giấy nghỉ việc hưởng BHXH / giấy ra viện hợp lệ — trừ các trường hợp vi phạm như tự hủy hoại sức khỏe, sử dụng ma túy, say rượu bia.</li>
+                    <li><strong>Cách xử lý trên VisionHR:</strong> Nghỉ chế độ BHXH <strong>không trừ phép năm</strong> và <strong>không tính vào quỹ lương công ty</strong> (do Cơ quan BHXH chi trả trực tiếp). Nếu tổng số ngày nghỉ không lương / chế độ BHXH từ <strong>≥ {policy.insurance.unpaidThresholdWorkingDays} ngày làm việc/tháng</strong>, nhân viên được <strong>miễn khấu trừ BHXH ({policy.insurance.bhxhRate}%) & BHTN ({policy.insurance.bhtnRate}%)</strong> tháng đó.</li>
+                  </ul>
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                      <thead>
+                        <tr style={{ background: '#f1f5f9', color: '#0f172a' }}>
+                          <th style={tableThStyle}>Trường hợp</th>
+                          <th style={tableThStyle}>BHYT chi trả?</th>
+                          <th style={tableThStyle}>BHXH chi trả?</th>
+                          <th style={tableThStyle}>Loại nghỉ trên VisionHR</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td style={tableTdStyle}><strong>Tai nạn lao động</strong></td>
+                          <td style={tableTdStyle}>Có (viện phí theo tuyến)</td>
+                          <td style={tableTdStyle}>Có (<strong>chế độ TNLĐ</strong>)</td>
+                          <td style={tableTdStyle}>Nghỉ chế độ BHXH</td>
+                        </tr>
+                        <tr>
+                          <td style={tableTdStyle}><strong>Tai nạn ngoài công việc</strong></td>
+                          <td style={tableTdStyle}>Có (viện phí theo tuyến)</td>
+                          <td style={tableTdStyle}>Có (<strong>chế độ Ốm đau</strong>)</td>
+                          <td style={tableTdStyle}>Nghỉ chế độ BHXH</td>
+                        </tr>
+                        <tr>
+                          <td style={tableTdStyle}><strong>Nghỉ tự do (không có giấy y tế)</strong></td>
+                          <td style={tableTdStyle}>Không</td>
+                          <td style={tableTdStyle}>Không</td>
+                          <td style={tableTdStyle}>Phép năm / Nghỉ không lương</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ),
+            },
+            {
+              id: 'payroll',
+              icon: <Wallet size={16} color="#d97706" />,
+              title: '4. Quy chế Tiền lương, Phụ cấp & Kỳ hạn trả lương',
+              badge: 'Payroll',
+              content: (
+                <ul style={accordionListStyle}>
+                  <li><strong>Cơ sở tính lương:</strong> Tính tự động từ dữ liệu chấm công, đơn nghỉ phép đã duyệt và đơn tăng ca theo <strong>{policy.internalRules.standardWorkDaysPerMonth} ngày công chuẩn/tháng</strong>.</li>
+                  <li><strong>Lương thử việc:</strong> Áp dụng tối thiểu <strong>85%</strong> mức lương chính thức của vị trí đảm nhiệm trong thời gian thử việc theo hợp đồng.</li>
+                  <li><strong>Phụ cấp & Tăng ca:</strong> Phụ cấp trách nhiệm / chức vụ (ví dụ Trưởng phòng) và tiền làm thêm giờ được cộng trực tiếp theo hệ số ngày thường (×{policy.overtimeRates.weekdayMultiplier}), Chủ Nhật (×{policy.overtimeRates.weekendMultiplier}), Lễ/Tết (×{policy.overtimeRates.holidayMultiplier}).</li>
+                  <li><strong>Khấu trừ hợp pháp:</strong> Chỉ khấu trừ các khoản bắt buộc theo quy định pháp luật gồm BHXH ({policy.insurance.bhxhRate}%), BHYT ({policy.insurance.bhytRate}%), BHTN ({policy.insurance.bhtnRate}%) trên mức lương đóng bảo hiểm (trừ trường hợp được miễn đóng theo Luật BHXH 2024).</li>
+                  <li><strong>Kỳ hạn chốt công & trả lương:</strong> Dữ liệu chấm công, nghỉ phép và OT được tổng hợp vào cuối tháng; HR kiểm tra, chốt bảng lương và gửi phiếu lương cho nhân viên vào kỳ trả lương cố định hàng tháng (tham khảo ngày 01–05 tháng kế tiếp).</li>
+                </ul>
+              ),
+            },
+            {
+              id: 'contract',
+              icon: <FileText size={16} color="#2563eb" />,
+              title: '5. Quy chế Hợp đồng lao động, Tiếp nhận & Nghỉ việc',
+              badge: 'Onboarding / Offboarding',
+              content: (
+                <ul style={accordionListStyle}>
+                  <li><strong>Loại & Thời hạn hợp đồng:</strong> Gồm Hợp đồng thử việc, Hợp đồng xác định thời hạn và Hợp đồng không xác định thời hạn. Hệ thống tự động kiểm tra hiệu lực hợp đồng trước khi phân lịch làm việc.</li>
+                  <li><strong>Quy trình tiếp nhận nhân sự (Onboarding):</strong> Tạo hồ sơ nhân viên (định danh, CCCD, trình độ, phòng ban, chức vụ) → Ký & kích hoạt hợp đồng lao động → Đăng ký dữ liệu khuôn mặt AI → Cấp tài khoản hệ thống & tự động đồng bộ lịch ca làm việc theo hợp đồng.</li>
+                  <li><strong>Gia hạn / Điều chuyển:</strong> Khi gia hạn hợp đồng hoặc đổi phòng ban/chức vụ, HR cập nhật trực tiếp trên hệ thống; lịch làm việc tương lai sẽ được đồng bộ lại theo hợp đồng mới.</li>
+                  <li><strong>Chấm dứt hợp đồng & Nghỉ việc:</strong> Khi hợp đồng bị chấm dứt/thanh lý hoặc nhân viên nghỉ việc, hệ thống tự động dừng phân ca tương lai, lưu lịch sử công tác, chốt thanh toán kỳ lương còn lại và khóa quyền truy cập tài khoản.</li>
+                </ul>
+              ),
+            },
+            {
+              id: 'security',
+              icon: <Lock size={16} color="#dc2626" />,
+              title: '6. Quy chế Bảo mật tài khoản & Dữ liệu khuôn mặt AI',
+              badge: 'An toàn thông tin',
+              content: (
+                <ul style={accordionListStyle}>
+                  <li><strong>Bảo mật tài khoản cá nhân:</strong> Mỗi nhân viên chịu trách nhiệm bảo vệ mật khẩu và tài khoản VisionHR của mình; nghiêm cấm chia sẻ tài khoản hoặc chấm công hộ dưới mọi hình thức.</li>
+                  <li><strong>Phân quyền truy cập dữ liệu (RBAC):</strong> Dữ liệu được phân quyền chặt chẽ theo 4 vai trò (<em>Admin</em>, <em>HR</em>, <em>Quản lý bộ phận</em>, <em>Nhân viên</em>). Nhân viên chỉ xem được hồ sơ, lịch làm, đơn nghỉ, tăng ca và phiếu lương của chính mình.</li>
+                  <li><strong>Bảo vệ dữ liệu sinh trắc học khuôn mặt AI:</strong> Ảnh khuôn mặt và vector đặc trưng (face embedding) chỉ phục vụ mục đích xác thực chấm công nội bộ, lưu trữ kiểm soát trên hệ thống và chỉ Admin/HR mới có quyền cập nhật hoặc xóa khi nhân viên nghỉ việc.</li>
+                  <li><strong>Nhật ký hệ thống (Audit Log):</strong> Mọi thao tác quan trọng (phê duyệt đơn, chỉnh sửa hồ sơ, phân ca, chốt lương) đều được ghi nhận lịch sử để phục vụ kiểm tra và đối soát.</li>
+                </ul>
+              ),
+            },
+          ].map((sec) => {
+            const isOpen = openSectionId === sec.id;
+            return (
+              <div
+                key={sec.id}
+                style={{
+                  border: `1px solid ${isOpen ? '#93c5fd' : '#e2e8f0'}`,
+                  borderRadius: 10,
+                  overflow: 'hidden',
+                  background: '#ffffff',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleSection(sec.id)}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '12px 16px',
+                    background: isOpen ? '#eff6ff' : '#f8fafc',
+                    border: 'none',
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    {sec.icon}
+                    <span style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }}>{sec.title}</span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: '#1e40af',
+                        background: '#dbeafe',
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                      }}
+                    >
+                      {sec.badge}
+                    </span>
+                  </div>
+                  {isOpen ? <ChevronUp size={18} color="#1e40af" /> : <ChevronDown size={18} color="#64748b" />}
+                </button>
+                {isOpen && (
+                  <div
+                    style={{
+                      padding: '14px 18px',
+                      borderTop: '1px solid #e2e8f0',
+                      fontSize: 13,
+                      color: '#334155',
+                      lineHeight: 1.7,
+                    }}
+                  >
+                    {sec.content}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
@@ -477,3 +688,24 @@ const infoBoxStyle: React.CSSProperties = {
   color: '#334155',
   lineHeight: 1.65,
 };
+
+const accordionListStyle: React.CSSProperties = {
+  margin: 0,
+  paddingLeft: 18,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 6,
+};
+
+const tableThStyle: React.CSSProperties = {
+  border: '1px solid #cbd5e1',
+  padding: '7px 10px',
+  textAlign: 'left',
+  fontWeight: 700,
+};
+
+const tableTdStyle: React.CSSProperties = {
+  border: '1px solid #e2e8f0',
+  padding: '7px 10px',
+};
+
