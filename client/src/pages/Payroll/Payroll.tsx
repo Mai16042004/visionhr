@@ -547,31 +547,8 @@ export default function Payroll() {
                       {formatVND(p.netSalary)}
                     </td>
 
-                    {/* Chi tiết */}
+                    {/* Gửi Email phiếu lương (bấm thẳng vào dòng để xem chi tiết phiếu lương) */}
                     <td style={{ ...tdStyle, textAlign: 'center', whiteSpace: 'nowrap' }}>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedSlip(p);
-                        }}
-                        style={{
-                          padding: '5px 10px',
-                          borderRadius: 6,
-                          background: '#f8fafc',
-                          border: '1px solid #cbd5e1',
-                          color: '#2563eb',
-                          cursor: 'pointer',
-                          fontSize: 11.5,
-                          fontWeight: 600,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 4,
-                          marginRight: 6,
-                        }}
-                      >
-                        <FileText size={13} />
-                        <span>Phiếu lương</span>
-                      </button>
                       <button
                         title="Gửi phiếu lương về email cá nhân của nhân viên"
                         disabled={sendingId === p.id}

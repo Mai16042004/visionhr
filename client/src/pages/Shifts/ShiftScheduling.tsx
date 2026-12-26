@@ -283,9 +283,8 @@ export default function ShiftScheduling() {
       existing,
     });
     const initialShiftId = existing ? String(existing.shiftId) : shifts[0] ? String(shifts[0].id) : '';
-    const initShift = shifts.find((s) => String(s.id) === initialShiftId);
     setSelectedShiftId(initialShiftId);
-    setCustomOtHours(String(initShift ? calcShiftHours(initShift.startTime, initShift.endTime) : 4));
+    setCustomOtHours('4');
     setCellNote(existing?.note || '');
     setCellModalOpen(true);
   };
@@ -295,10 +294,7 @@ export default function ShiftScheduling() {
     if (!selectedCell || !selectedShiftId) return;
     setSavingCell(true);
     try {
-      const parsedOt =
-        selectedCell.isSunday && Number(customOtHours) >= 0.5
-          ? Math.min(12, Math.round(Number(customOtHours) * 2) / 2)
-          : undefined;
+      const parsedOt = selectedCell.isSunday ? (Number(customOtHours) === 2 ? 2 : 4) : undefined;
       await assignSchedule({
         employeeId: selectedCell.emp.id,
         shiftId: Number(selectedShiftId),
@@ -584,6 +580,29 @@ export default function ShiftScheduling() {
           >
             Tuần sau (Xếp ca)
           </button>
+
+          {/* Nhập trực tiếp ngày để nhảy nhanh tới tuần tương ứng */}
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>Đến ngày:</span>
+            <input
+              type="date"
+              value={startDateStr}
+              onChange={(e) => {
+                if (e.target.value) {
+                  setCurrentMonday(getMonday(new Date(e.target.value + 'T12:00:00')));
+                }
+              }}
+              style={{
+                padding: '6px 9px',
+                borderRadius: 7,
+                border: '1px solid #cbd5e1',
+                fontSize: 12.5,
+                color: '#0f172a',
+                background: '#ffffff',
+                outline: 'none',
+              }}
+            />
+          </div>
 
           {/* Nhãn trạng thái khóa / mở của tuần đang xem */}
           {isEditableWeek ? (
@@ -948,7 +967,7 @@ export default function ShiftScheduling() {
                                   }
                                 : getShiftPalette(shiftItem.shiftName, isSunday);
                               const shortTitle = cleanShiftTitle(shiftItem.shiftName);
-                              const otHrs = calcShiftHours(shiftItem.startTime, shiftItem.endTime);
+                              const otHrs = Math.min(4, calcShiftHours(shiftItem.startTime, shiftItem.endTime));
 
                               return (
                                 <div
@@ -1117,56 +1136,57 @@ export default function ShiftScheduling() {
                 <strong style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#c2410c', marginBottom: 2 }}>
                   <Flame size={14} /> Tự động ghi nhận Tăng ca (OT 200% lương)
                 </strong>
-                Chủ Nhật là ngày nghỉ hàng tuần theo quy chế công ty. Khi xếp ca này, hệ thống sẽ tự động cộng{' '}
-                <strong>+{Number(customOtHours) >= 0.5 ? Number(customOtHours) : previewOtHours} giờ OT</strong> vào mục <em>Quản lý Tăng ca</em> và tính hệ số{' '}
+                Chủ Nhật là ngày nghỉ hàng tuần theo quy chế công ty. Khi xếp tăng ca Chủ Nhật, hệ thống chỉ áp dụng theo giờ cố định{' '}
+                <strong>+2 giờ</strong> hoặc <strong>+4 giờ</strong> (hiện chọn: <strong>+{Number(customOtHours) === 2 ? 2 : 4} giờ OT</strong>) và tính hệ số{' '}
                 <strong>200%</strong> trong Bảng lương của nhân viên.
               </div>
             )}
 
-            <div>
-              <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 6 }}>
-                Chọn Ca Làm Việc:
-              </label>
-              <select
-                value={selectedShiftId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setSelectedShiftId(nextId);
-                  const found = shifts.find((s) => String(s.id) === nextId);
-                  if (found) {
-                    setCustomOtHours(String(calcShiftHours(found.startTime, found.endTime)));
-                  }
-                }}
-                required
-                style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
-              >
-                {shifts.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {cleanShiftTitle(s.name)} ({s.startTime} - {s.endTime})
-                  </option>
-                ))}
-              </select>
-            </div>
+            {!selectedCell.isSunday && (
+              <div>
+                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#334155', marginBottom: 6 }}>
+                  Chọn Ca Làm Việc:
+                </label>
+                <select
+                  value={selectedShiftId}
+                  onChange={(e) => setSelectedShiftId(e.target.value)}
+                  required
+                  style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                >
+                  {shifts.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {cleanShiftTitle(s.name)} ({s.startTime} - {s.endTime})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {selectedCell.isSunday && (
               <div>
                 <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#9a3412', marginBottom: 6 }}>
-                  Số giờ Tăng ca OT linh hoạt (tùy chỉnh 0.5 – 12 giờ):
+                  Chọn số giờ Tăng ca Chủ Nhật (chỉ áp dụng 2 giờ hoặc 4 giờ):
                 </label>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <input
-                    type="number"
-                    min={0.5}
-                    max={12}
-                    step={0.5}
-                    value={customOtHours}
-                    onChange={(e) => setCustomOtHours(e.target.value)}
-                    required
-                    style={{ width: 130, padding: '8px 12px', borderRadius: 8, border: '1px solid #fdba74', fontSize: 13, fontWeight: 700, color: '#c2410c' }}
-                  />
-                  <span style={{ fontSize: 12, color: '#64748b' }}>
-                    Mặc định theo ca: <strong>{previewOtHours} giờ</strong> (có thể chỉnh theo số giờ thực tế)
-                  </span>
+                  {['2', '4'].map((h) => (
+                    <button
+                      key={h}
+                      type="button"
+                      onClick={() => setCustomOtHours(h)}
+                      style={{
+                        padding: '8px 20px',
+                        borderRadius: 8,
+                        border: customOtHours === h ? '2px solid #ea580c' : '1px solid #fdba74',
+                        background: customOtHours === h ? '#ffedd5' : '#ffffff',
+                        color: customOtHours === h ? '#9a3412' : '#475569',
+                        fontWeight: 800,
+                        fontSize: 13.5,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      +{h} giờ OT
+                    </button>
+                  ))}
                 </div>
               </div>
             )}

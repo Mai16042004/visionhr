@@ -152,6 +152,18 @@ async function createLeaveRequest(req, res) {
 
     const advanceDays = diffCalendarDays(todayStr, fromDate);
     const leaveCategory = classifyLeaveType(type);
+    const proofImage = typeof req.body?.proofImage === 'string' && req.body.proofImage.trim() ? req.body.proofImage.trim() : null;
+
+    if (leaveCategory === 'special_paid' || leaveCategory === 'social_insurance') {
+      if (!proofImage) {
+        return res.status(400).json({
+          message:
+            leaveCategory === 'social_insurance'
+              ? 'Vui lòng đính kèm ảnh minh chứng (Giấy ra viện / Giấy chứng nhận nghỉ việc hưởng BHXH).'
+              : 'Vui lòng đính kèm ảnh minh chứng cho đơn Nghỉ việc riêng hưởng lương (Thiệp cưới / Giấy báo hỷ / Giấy xác nhận tang chế...).',
+        });
+      }
+    }
 
     if (leaveCategory === 'annual_paid') {
       // Quy chế nội bộ công ty VisionHR: nghỉ 1-2 ngày báo trước >= 1 ngày; >= 3 ngày báo trước >= 3 ngày (chỉ miễn khi HR/Admin ghi nhận nghỉ hồi tố có căn cứ xác minh)
@@ -180,7 +192,7 @@ async function createLeaveRequest(req, res) {
       }
     }
 
-    const id = await Leave.create({ ...req.body, reason: finalReason, type, fromDate, toDate, employeeId });
+    const id = await Leave.create({ ...req.body, reason: finalReason, type, fromDate, toDate, employeeId, proofImage });
 
     // Thông báo cho HR / Quản lý phòng ban biết có đơn nghỉ phép mới (kèm nhắc duyệt trước 3-5 ngày)
     Employee.findById(employeeId)

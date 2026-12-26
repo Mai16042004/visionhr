@@ -7,13 +7,33 @@ const {
   classifyLeaveType,
 } = require('../services/laborPolicyService');
 
+let proofColumnReady = false;
+async function ensureProofColumn() {
+  if (proofColumnReady) return;
+  try {
+    if (pool.isPostgres) {
+      await pool.query('ALTER TABLE don_nghi_phep ADD COLUMN IF NOT EXISTS anh_minh_chung TEXT');
+    } else {
+      const [cols] = await pool.query("SHOW COLUMNS FROM don_nghi_phep LIKE 'anh_minh_chung'");
+      if (!cols || cols.length === 0) {
+        await pool.query('ALTER TABLE don_nghi_phep ADD COLUMN anh_minh_chung LONGTEXT NULL');
+      }
+    }
+    proofColumnReady = true;
+  } catch (err) {
+    console.warn('[Leave] ensureProofColumn warning:', err.message);
+  }
+}
+
 const Leave = {
   async findAll() {
+    await ensureProofColumn();
     const [rows] = await pool.query(
       `SELECT l.ma_don AS id, l.ma_nhan_vien AS employeeId, e.ho_ten AS employeeName,
               e.ma_so AS employeeCode, e.ma_phong_ban AS departmentId, d.ten_phong_ban AS department,
               l.loai_phep AS type, l.tu_ngay AS fromDate, l.den_ngay AS toDate,
-              l.ly_do AS reason, l.trang_thai AS status, l.ly_do_tu_choi AS reject_reason
+              l.ly_do AS reason, l.trang_thai AS status, l.ly_do_tu_choi AS reject_reason,
+              l.anh_minh_chung AS proofImage
        FROM don_nghi_phep l
        JOIN nhan_vien e ON e.ma_nhan_vien = l.ma_nhan_vien
        LEFT JOIN phong_ban d ON d.ma_phong_ban = e.ma_phong_ban
@@ -23,11 +43,13 @@ const Leave = {
   },
 
   async findById(id) {
+    await ensureProofColumn();
     const [rows] = await pool.query(
       `SELECT l.ma_don AS id, l.ma_nhan_vien AS employeeId, e.ho_ten AS employeeName,
               e.ma_phong_ban AS departmentId, l.loai_phep AS type,
               l.tu_ngay AS fromDate, l.den_ngay AS toDate,
-              l.ly_do AS reason, l.trang_thai AS status, l.ly_do_tu_choi AS reject_reason
+              l.ly_do AS reason, l.trang_thai AS status, l.ly_do_tu_choi AS reject_reason,
+              l.anh_minh_chung AS proofImage
        FROM don_nghi_phep l
        JOIN nhan_vien e ON e.ma_nhan_vien = l.ma_nhan_vien
        WHERE l.ma_don = ? LIMIT 1`,
@@ -37,10 +59,12 @@ const Leave = {
   },
 
   async findByEmployeeId(employeeId) {
+    await ensureProofColumn();
     const [rows] = await pool.query(
       `SELECT l.ma_don AS id, l.ma_nhan_vien AS employeeId, e.ho_ten AS employeeName,
               l.loai_phep AS type, l.tu_ngay AS fromDate, l.den_ngay AS toDate,
               l.ly_do AS reason, l.trang_thai AS status, l.ly_do_tu_choi AS reject_reason,
+              l.anh_minh_chung AS proofImage,
               l.ngay_tao AS createdAt
        FROM don_nghi_phep l JOIN nhan_vien e ON e.ma_nhan_vien = l.ma_nhan_vien
        WHERE l.ma_nhan_vien = ?
@@ -50,11 +74,12 @@ const Leave = {
     return rows;
   },
 
-  async create({ employeeId, type, fromDate, toDate, reason }) {
+  async create({ employeeId, type, fromDate, toDate, reason, proofImage = null }) {
+    await ensureProofColumn();
     const [result] = await pool.query(
-      `INSERT INTO don_nghi_phep (ma_nhan_vien, loai_phep, tu_ngay, den_ngay, ly_do, trang_thai)
-       VALUES (?, ?, ?, ?, ?, 'cho_duyet')`,
-      [employeeId, type, fromDate, toDate, reason]
+      `INSERT INTO don_nghi_phep (ma_nhan_vien, loai_phep, tu_ngay, den_ngay, ly_do, anh_minh_chung, trang_thai)
+       VALUES (?, ?, ?, ?, ?, ?, 'cho_duyet')`,
+      [employeeId, type, fromDate, toDate, reason, proofImage || null]
     );
     return result.insertId;
   },
@@ -103,25 +128,20 @@ const Leave = {
         ? rawContractQuota
         : Number(policy.annualLeave?.normalDays || 12);
 
-    // Tính thâm niên (+1 ngày mỗi 5 năm theo Điều 114 BLLĐ) & tỷ lệ tháng nếu mới vào làm trong năm
+    // Tính thâm niên (+1 ngày mỗi 5 năm theo Điều 114 BLLĐ) — giữ nguyên quỹ phép theo Hợp đồng (12 ngày/năm), không cắt còn 1 ngày khi mới ký HĐ cuối năm
     let seniorityBonus = 0;
-    let proratedMonths = 12;
+    const proratedMonths = 12;
     let annualQuota = baseQuota;
 
     const joinRaw = empRows[0]?.joinDate;
     if (joinRaw && baseQuota > 0) {
       const joinStr = joinRaw instanceof Date ? joinRaw.toISOString().slice(0, 10) : String(joinRaw).slice(0, 10);
-      const [jy, jm] = joinStr.split('-').map(Number);
-      if (jy && jm) {
-        if (jy === year && policy.annualLeave?.prorateFirstYear !== false) {
-          proratedMonths = Math.max(1, 13 - jm);
-          annualQuota = Math.max(1, Math.round((baseQuota * proratedMonths) / 12));
-        } else if (jy < year) {
-          const yearsWorked = year - jy;
-          const step = Math.max(1, Number(policy.annualLeave?.seniorityYearsPerExtraDay || 5));
-          seniorityBonus = Math.floor(yearsWorked / step);
-          annualQuota = baseQuota + seniorityBonus;
-        }
+      const [jy] = joinStr.split('-').map(Number);
+      if (jy && jy < year) {
+        const yearsWorked = year - jy;
+        const step = Math.max(1, Number(policy.annualLeave?.seniorityYearsPerExtraDay || 5));
+        seniorityBonus = Math.floor(yearsWorked / step);
+        annualQuota = baseQuota + seniorityBonus;
       }
     }
 

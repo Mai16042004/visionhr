@@ -8,6 +8,9 @@ import {
   Sparkles,
   Info,
   ShieldAlert,
+  Upload,
+  Image as ImageIcon,
+  X,
 } from 'lucide-react';
 import {
   getLeaveRequests,
@@ -43,7 +46,40 @@ const emptyForm = {
   reason: '',
   isRetroactive: false,
   verificationProof: '',
+  proofImage: '',
 };
+
+function compressImageToDataUrl(file: File, maxDim = 900, quality = 0.72): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(String(reader.result || ''));
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => reject(new Error('Không thể đọc file ảnh minh chứng.'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('Lỗi đọc file ảnh.'));
+    reader.readAsDataURL(file);
+  });
+}
 
 function classifyLeaveUi(rawType: string): 'annual_paid' | 'special_paid' | 'social_insurance' | 'unpaid' {
   const t = String(rawType || '').toLowerCase();
@@ -132,6 +168,7 @@ export default function Leave() {
 
   const formCategory = classifyLeaveUi(form.type);
   const isAnnualPaidType = formCategory === 'annual_paid';
+  const requiresProofImage = formCategory === 'special_paid' || formCategory === 'social_insurance';
   const isRetroactiveMode = Boolean(isHrOrAdmin && form.isRetroactive);
   const shortNotice = policy?.internalRules?.noticeShortLeaveDays ?? 1;
   const longNotice = policy?.internalRules?.noticeLongLeaveDays ?? 3;
@@ -245,6 +282,14 @@ export default function Leave() {
       alert(`Quỹ phép năm theo hợp đồng chỉ còn ${remainingAnnualDays}/${annualQuota} ngày. Vui lòng giảm số ngày hoặc chọn "Nghỉ không hưởng lương"!`);
       return;
     }
+    if (requiresProofImage && !form.proofImage) {
+      alert(
+        formCategory === 'social_insurance'
+          ? 'Vui lòng tải lên ảnh minh chứng (Giấy ra viện / Giấy chứng nhận nghỉ việc hưởng BHXH)!'
+          : 'Vui lòng tải lên ảnh minh chứng cho đơn Nghỉ việc riêng hưởng lương (Thiệp cưới / Giấy xác nhận tang chế...)!'
+      );
+      return;
+    }
 
     setSaving(true);
     try {
@@ -254,6 +299,9 @@ export default function Leave() {
         toDate: form.toDate,
         reason: form.reason,
       };
+      if (form.proofImage) {
+        payload.proofImage = form.proofImage;
+      }
       if (isHrOrAdmin && form.employeeId) {
         payload.employeeId = Number(form.employeeId);
       }
@@ -362,6 +410,25 @@ export default function Leave() {
           {row.status === 'tu_choi' && (row as any).reject_reason && (
             <div style={{ marginTop: 4, fontSize: 11.5, color: '#b91c1c', fontWeight: 600 }}>
               Lý do từ chối/thu hồi: {(row as any).reject_reason}
+            </div>
+          )}
+          {row.proofImage && (
+            <div
+              style={{
+                marginTop: 4,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                fontSize: 11,
+                fontWeight: 700,
+                color: '#1d4ed8',
+                background: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                padding: '1px 7px',
+                borderRadius: 5,
+              }}
+            >
+              <ImageIcon size={11} /> Có ảnh minh chứng (bấm dòng để xem)
             </div>
           )}
         </div>
@@ -686,8 +753,8 @@ export default function Leave() {
         </div>
       </div>
 
-      {/* Main Table */}
-      <Table columns={columns} data={requests} />
+      {/* Main Table — bấm thẳng vào dòng để xem chi tiết & ảnh minh chứng */}
+      <Table columns={columns} data={requests} onRowClick={(row) => setDetailLeave(row)} />
 
       {/* Modal Tạo đơn xin nghỉ */}
       <Modal
@@ -903,6 +970,79 @@ export default function Leave() {
               required
             />
           </div>
+
+          {requiresProofImage && (
+            <div
+              style={{
+                background: '#f8fafc',
+                border: '1px dashed #93c5fd',
+                borderRadius: 10,
+                padding: '12px 14px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <label style={{ ...labelStyle, color: '#1e40af', marginBottom: 0 }}>
+                <Upload size={14} style={{ display: 'inline', marginRight: 6, verticalAlign: -2 }} />
+                {formCategory === 'social_insurance'
+                  ? 'Ảnh minh chứng chế độ BHXH (Giấy ra viện / Giấy chứng nhận nghỉ hưởng BHXH) *'
+                  : 'Ảnh minh chứng nghỉ việc riêng hưởng lương (Thiệp cưới / Giấy báo hỷ / Giấy xác nhận tang chế...) *'}
+              </label>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  try {
+                    const compressed = await compressImageToDataUrl(file);
+                    setForm((prev) => ({ ...prev, proofImage: compressed }));
+                  } catch (err: any) {
+                    alert(err?.message || 'Không thể tải ảnh minh chứng.');
+                  }
+                }}
+                style={{ fontSize: 12.5 }}
+              />
+              {form.proofImage && (
+                <div style={{ position: 'relative', display: 'inline-block', width: 'fit-content' }}>
+                  <img
+                    src={form.proofImage}
+                    alt="Ảnh minh chứng"
+                    style={{
+                      maxWidth: '100%',
+                      maxHeight: 180,
+                      borderRadius: 8,
+                      border: '1px solid #cbd5e1',
+                      objectFit: 'contain',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setForm((prev) => ({ ...prev, proofImage: '' }))}
+                    title="Xóa ảnh minh chứng"
+                    style={{
+                      position: 'absolute',
+                      top: 6,
+                      right: 6,
+                      width: 24,
+                      height: 24,
+                      borderRadius: '50%',
+                      border: 'none',
+                      background: 'rgba(15, 23, 42, 0.75)',
+                      color: '#ffffff',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </form>
       </Modal>
 
@@ -938,6 +1078,25 @@ export default function Leave() {
               {detailLeave.status === 'tu_choi' && (detailLeave as any).reject_reason && (
                 <div style={{ color: '#b91c1c', fontWeight: 600 }}>
                   <strong>Lý do từ chối / thu hồi:</strong> {(detailLeave as any).reject_reason}
+                </div>
+              )}
+              {detailLeave.proofImage && (
+                <div style={{ marginTop: 6 }}>
+                  <div style={{ fontWeight: 700, color: '#1e40af', marginBottom: 6 }}>
+                    📎 Ảnh minh chứng đính kèm:
+                  </div>
+                  <img
+                    src={detailLeave.proofImage}
+                    alt="Ảnh minh chứng nghỉ phép"
+                    style={{
+                      width: '100%',
+                      maxHeight: 360,
+                      objectFit: 'contain',
+                      borderRadius: 10,
+                      border: '1px solid #cbd5e1',
+                      background: '#f8fafc',
+                    }}
+                  />
                 </div>
               )}
             </div>

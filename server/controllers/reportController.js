@@ -103,6 +103,7 @@ async function getDashboardOverview(req, res) {
           myWorkDays: workDaysRow?.workDays || 0,
           myOtHours: Number(otRow?.totalOtHours || 0),
           myRemainingLeaves: remainingLeaves,
+          myAnnualLeaveQuota: leaveSummary.annualQuota,
           myTodayCheckIn: todayAttRows[0] || null,
           todayRecords: todayAttRows,
           weeklySchedule,

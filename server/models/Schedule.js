@@ -86,17 +86,18 @@ const Schedule = {
         return;
       }
 
+      const normalizeOtHours = (val) => (Number(val) === 2 ? 2 : 4);
       const parsedCustomHours =
-        customOtHours !== null && customOtHours !== undefined && Number(customOtHours) >= 0.5
-          ? Math.min(12, Math.round(Number(customOtHours) * 2) / 2)
+        customOtHours !== null && customOtHours !== undefined && Number(customOtHours) > 0
+          ? normalizeOtHours(customOtHours)
           : null;
 
       for (const item of grouped.values()) {
-        const autoReason = `[Lịch ca CN] Phân công tăng ca Chủ Nhật (${item.shiftLabels.join(' + ')})${
+        const hasNewCustom = parsedCustomHours !== null && employeeId && dateStr;
+        const effectiveHours = hasNewCustom ? parsedCustomHours : normalizeOtHours(item.hours);
+        const autoReason = `[Lịch ca CN] Phân công tăng ca Chủ Nhật (+${effectiveHours} giờ)${
           item.note ? ' - ' + item.note : ''
         }`;
-        const hasNewCustom = parsedCustomHours !== null && employeeId && dateStr;
-        const effectiveHours = hasNewCustom ? parsedCustomHours : item.hours;
 
         const [existingOt] = await pool.query(
           `SELECT ma_don, ly_do, so_gio, trang_thai FROM don_tang_ca WHERE ma_nhan_vien = ? AND ngay = ? ORDER BY ma_don DESC`,
@@ -119,16 +120,16 @@ const Schedule = {
             const declineMatch = oldReason.match(/\[NV báo bận:[^\]]*\]/);
             const isCustomHours = hasNewCustom || oldReason.includes('[OT tùy chỉnh]');
 
-            let nextReason = autoReason;
+            const nextHours = hasNewCustom
+              ? parsedCustomHours
+              : normalizeOtHours(autoRecord.so_gio || effectiveHours);
+            let nextReason = `[Lịch ca CN] Phân công tăng ca Chủ Nhật (+${nextHours} giờ)${
+              item.note ? ' - ' + item.note : ''
+            }`;
             if (isCustomHours) nextReason += ' [OT tùy chỉnh]';
             if (hasConfirmed) nextReason += ' [NV đã xác nhận]';
             if (declineMatch) nextReason += ` ${declineMatch[0]}`;
 
-            const nextHours = hasNewCustom
-              ? parsedCustomHours
-              : oldReason.includes('[OT tùy chỉnh]')
-              ? Number(autoRecord.so_gio || item.hours)
-              : item.hours;
             const nextStatus = autoRecord.trang_thai === 'tu_choi' ? 'tu_choi' : 'da_duyet';
 
             if (

@@ -176,7 +176,7 @@ export default function MySchedule() {
     const isPast = dateKey < todayStr;
     const label = cleanShiftTitle(shift.shiftName);
     const timeRange = `${shift.startTime} - ${shift.endTime}`;
-    const otHrs = calcShiftHours(shift.startTime, shift.endTime);
+    const otHrs = Math.min(4, calcShiftHours(shift.startTime, shift.endTime));
     const hasCheckedIn = Boolean(shift.checkInTime);
     const hasLeave = Boolean(shift.leaveType);
     const isLate = shift.attendanceStatus === 'di_muon';
@@ -512,6 +512,30 @@ export default function MySchedule() {
           >
             Tuần sau <ChevronRight size={16} />
           </button>
+
+          {/* Nhập / chọn thẳng ngày cần xem thay vì phải bấm Tuần sau nhiều lần */}
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 12.5, fontWeight: 600, color: '#475569' }}>Chọn ngày:</span>
+            <input
+              type="date"
+              value={startDateStr}
+              onChange={(e) => {
+                if (e.target.value) {
+                  setCurrentMonday(getMonday(new Date(e.target.value + 'T12:00:00')));
+                }
+              }}
+              style={{
+                padding: '7px 10px',
+                borderRadius: 8,
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                fontSize: 13,
+                color: '#0f172a',
+                fontWeight: 600,
+                outline: 'none',
+              }}
+            />
+          </div>
         </div>
 
         <div style={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>

@@ -209,10 +209,15 @@ export default function AttendanceDetailModal({
           </div>
 
           <div>
-            <span style={{ color: '#64748b', display: 'block', marginBottom: 2 }}>Thời gian làm việc:</span>
+            <span style={{ color: '#64748b', display: 'block', marginBottom: 2 }}>Thời gian làm việc tính công:</span>
             <strong style={{ color: '#0f172a' }}>
-              {calculateWorkDuration(record.checkIn, record.checkOut)}
+              {calculateWorkDuration(record.checkIn, record.checkOut, record.shiftName)}
             </strong>
+            {record.checkOut && record.checkOut.slice(0, 5) > '17:00' && !String(record.shiftName || '').toLowerCase().includes('tối') && (
+              <div style={{ fontSize: 11, color: '#b45309', marginTop: 2 }}>
+                Chốt công tối đa đến 17:00 theo ca phân công (quét ra lúc {record.checkOut.slice(0, 5)} chỉ tính OT nếu có lệnh duyệt).
+              </div>
+            )}
           </div>
 
           <div>

@@ -32,17 +32,9 @@ import {
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
-const OT_SHIFT_SLOTS = [
-  'Ngoài giờ Hành chính (17:30 - 19:30)',
-  'Ca Tối tăng cường (18:00 - 22:00)',
-  'Tăng ca Chủ Nhật (×200%)',
-  'Tăng ca Ngày Lễ / Tết (×300%)',
-];
-
 const emptyForm = {
   employeeId: '',
   date: todayStr(),
-  shiftSlot: OT_SHIFT_SLOTS[0],
   hours: '2',
   reason: '',
 };
@@ -50,7 +42,7 @@ const emptyForm = {
 const OT_TASK_PRESETS = [
   {
     label: 'Triển khai & kiểm thử hệ thống kỹ thuật',
-    hours: '2.5',
+    hours: '4',
     reason: 'Phân công trực triển khai bản cập nhật phần mềm và kiểm thử hệ thống ngoài giờ hành chính',
   },
   {
@@ -65,7 +57,7 @@ const OT_TASK_PRESETS = [
   },
   {
     label: 'Hỗ trợ khách hàng & xử lý nghiệp vụ phát sinh',
-    hours: '1.5',
+    hours: '4',
     reason: 'Trực hỗ trợ xử lý yêu cầu phát sinh khẩn cấp của dự án theo lệnh điều động của Quản lý',
   },
 ];
@@ -107,8 +99,8 @@ export default function Overtime() {
       alert('Vui lòng chọn nhân viên nhận lệnh phân công tăng ca.');
       return;
     }
-    if (hoursNum <= 0 || hoursNum > 12) {
-      alert('Số giờ OT phải từ 0.5 đến 12 giờ.');
+    if (hoursNum !== 2 && hoursNum !== 4) {
+      alert('Thời lượng tăng ca chỉ áp dụng 2 giờ hoặc 4 giờ.');
       return;
     }
 
@@ -117,7 +109,6 @@ export default function Overtime() {
       const res = await createOvertimeRequest({
         employeeId: Number(form.employeeId),
         date: form.date,
-        shiftSlot: form.shiftSlot,
         hours: hoursNum,
         reason: form.reason,
       });
@@ -675,73 +666,46 @@ export default function Overtime() {
             </div>
           </div>
 
-          {/* Ca / Khung giờ tăng ca */}
-          <div>
-            <label style={labelStyle}>🕒 Ca / Khung giờ tăng ca áp dụng *</label>
-            <select
-              style={inputStyle}
-              value={form.shiftSlot}
-              onChange={(e) => setForm({ ...form, shiftSlot: e.target.value })}
-              required
-            >
-              {OT_SHIFT_SLOTS.map((slot) => (
-                <option key={slot} value={slot}>
-                  {slot}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Hàng 2: Thời lượng giờ tăng ca với nút chọn nhanh */}
+          {/* Hàng 2: Chọn số giờ tăng ca cố định 2 giờ hoặc 4 giờ (tính theo giờ, không theo ca) */}
           <div
             style={{
               background: '#f8fafc',
               border: '1px solid #e2e8f0',
               borderRadius: 12,
               padding: '14px 16px',
-              display: 'grid',
-              gridTemplateColumns: '1fr 1.4fr',
-              gap: 16,
+              display: 'flex',
               alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 12,
             }}
           >
             <div>
-              <label style={labelStyle}>⏱️ Số giờ được phép tăng ca (OT) *</label>
-              <input
-                type="text"
-                inputMode="decimal"
-                maxLength={4}
-                onKeyDown={blockNonNumericKeys(true, 4)}
-                style={{ ...inputStyle, background: '#ffffff', fontWeight: 700, color: '#b45309' }}
-                placeholder="Ví dụ: 1.5, 2, 3..."
-                value={form.hours}
-                onChange={(e) => setForm({ ...form, hours: onlyDecimal(e.target.value, 4) })}
-                required
-              />
-            </div>
-            <div>
-              <label style={{ ...labelStyle, marginBottom: 6 }}>Chọn nhanh số giờ OT phổ biến:</label>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {['1.5', '2', '2.5', '3', '4'].map((h) => (
-                  <button
-                    key={h}
-                    type="button"
-                    onClick={() => setForm((prev) => ({ ...prev, hours: h }))}
-                    style={{
-                      padding: '6px 12px',
-                      borderRadius: 8,
-                      border: form.hours === h ? '2px solid #d97706' : '1px solid #cbd5e1',
-                      background: form.hours === h ? '#fef3c7' : '#ffffff',
-                      color: form.hours === h ? '#92400e' : '#334155',
-                      fontWeight: 700,
-                      fontSize: 12.5,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    +{h} giờ
-                  </button>
-                ))}
+              <label style={{ ...labelStyle, marginBottom: 2 }}>⏱️ Thời lượng tăng ca (tính theo giờ) *</label>
+              <div style={{ fontSize: 12, color: '#64748b' }}>
+                Quy chế áp dụng cố định mức <strong>2 giờ</strong> hoặc <strong>4 giờ</strong> làm thêm (không xếp theo ca)
               </div>
+            </div>
+            <div style={{ display: 'flex', gap: 10 }}>
+              {['2', '4'].map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  onClick={() => setForm((prev) => ({ ...prev, hours: h }))}
+                  style={{
+                    padding: '9px 20px',
+                    borderRadius: 9,
+                    border: form.hours === h ? '2px solid #d97706' : '1px solid #cbd5e1',
+                    background: form.hours === h ? '#fef3c7' : '#ffffff',
+                    color: form.hours === h ? '#92400e' : '#334155',
+                    fontWeight: 800,
+                    fontSize: 14,
+                    cursor: 'pointer',
+                  }}
+                >
+                  +{h} giờ
+                </button>
+              ))}
             </div>
           </div>
 
@@ -887,7 +851,16 @@ export default function Overtime() {
                     <Clock size={15} color="#d97706" />
                     <span>
                       <strong>Thời lượng được phép tăng ca:</strong>{' '}
-                      <strong style={{ color: '#b45309' }}>+{emailPreviewItem.hours} giờ (Hệ số lương 150%)</strong>
+                      <strong style={{ color: '#b45309' }}>
+                        +{emailPreviewItem.hours} giờ (Hệ số lương{' '}
+                        {(() => {
+                          const raw = String(emailPreviewItem.date || '').slice(0, 10);
+                          const [y, m, d] = raw.split('-').map(Number);
+                          const isSun = y && m && d ? new Date(y, m - 1, d, 12, 0, 0).getDay() === 0 : false;
+                          return isSun ? '200% Chủ Nhật' : '150% Ngày thường';
+                        })()}
+                        )
+                      </strong>
                     </span>
                   </div>
                   <div

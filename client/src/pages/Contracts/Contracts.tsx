@@ -998,24 +998,7 @@ export default function Contracts() {
                             </button>
                           )}
 
-                          <button
-                            title="Xem chi tiết & In văn bản"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedContract(c);
-                              setDetailModalOpen(true);
-                            }}
-                            style={{
-                              border: '1px solid #d1d5db',
-                              background: '#ffffff',
-                              borderRadius: 6,
-                              padding: '5px 8px',
-                              cursor: 'pointer',
-                              color: '#2563eb',
-                            }}
-                          >
-                            <Eye size={15} />
-                          </button>
+                          {/* Bấm thẳng vào dòng hợp đồng để xem chi tiết & in văn bản (không cần nút mắt) */}
 
                           {isHRorAdmin && !isTerminated && !isAlreadyRenewed && (
                             <button

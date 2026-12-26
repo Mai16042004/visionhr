@@ -490,15 +490,6 @@ export default function AttendanceList() {
             <Camera size={13} style={{ marginRight: 4 }} />
             Ảnh
           </Button>
-          <Button
-            variant="secondary"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleOpenDetail(r);
-            }}
-          >
-            Chi tiết
-          </Button>
           {isEmployeeRole && isMissingTime && isPastCorrectionDeadline && (
             <button
               type="button"

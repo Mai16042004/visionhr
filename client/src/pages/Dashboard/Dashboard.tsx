@@ -154,7 +154,7 @@ export default function Dashboard() {
             icon={<UserCheck size={20} />}
             iconBg="#f5f3ff"
             iconColor="#7c3aed"
-            tag="Quỹ 12 ngày"
+            tag={`Quỹ ${d.myAnnualLeaveQuota ?? 12} ngày`}
             tagBg="#f5f3ff"
             tagColor="#7c3aed"
             footerText="Nghỉ phép năm hưởng nguyên lương"

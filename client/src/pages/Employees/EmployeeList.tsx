@@ -292,15 +292,6 @@ export default function EmployeeList() {
       label: '',
       render: (row) => (
         <div style={{ display: 'flex', gap: 6 }}>
-          <Button
-            variant="secondary"
-            onClick={(e) => {
-              e.stopPropagation();
-              navigate(`/employees/${row.id}`);
-            }}
-          >
-            Xem
-          </Button>
           {canEdit && (
             <>
               <Button

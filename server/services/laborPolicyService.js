@@ -40,7 +40,7 @@ const DEFAULT_POLICY_CONFIG = {
     hazardousDays: 14,
     specialHazardousDays: 16,
     seniorityYearsPerExtraDay: 5,
-    prorateFirstYear: true,
+    prorateFirstYear: false,
     probationDefaultDays: 0,
   },
   // 2. Điều 115 BLLĐ 2019 — Nghỉ việc riêng hưởng nguyên lương

@@ -321,63 +321,97 @@ export default function WorkHistory() {
             <h3 style={{ margin: '0 0 14px 0', fontSize: 15, fontWeight: 700, color: '#184a8c' }}>
               Danh sách Đơn xin nghỉ phép ({leaves.length})
             </h3>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead>
-                <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
-                  <th style={{ padding: '10px 14px', textAlign: 'left' }}>Loại phép</th>
-                  <th style={{ padding: '10px 14px', textAlign: 'left' }}>Thời gian</th>
-                  <th style={{ padding: '10px 14px', textAlign: 'left' }}>Lý do</th>
-                  <th style={{ padding: '10px 14px', textAlign: 'right' }}>Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody>
-                {leaves.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} style={{ padding: 24, textAlign: 'center', color: '#94a3b8' }}>
-                      Chưa có đơn xin nghỉ phép nào.
-                    </td>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
+                    <th style={{ padding: '10px 12px', textAlign: 'left' }}>Loại phép</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'left' }}>Thời gian</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'left', whiteSpace: 'nowrap' }}>Trạng thái</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'left' }}>Lý do</th>
                   </tr>
-                ) : (
-                  leaves.map((l: any) => (
-                    <tr key={l.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '10px 14px', fontWeight: 600 }}>{l.type}</td>
-                      <td style={{ padding: '10px 14px', color: '#475569' }}>
-                        {l.fromDate} đến {l.toDate}
-                      </td>
-                      <td style={{ padding: '10px 14px', color: '#64748b' }}>{l.reason || '--'}</td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right' }}>
-                        <span
-                          style={{
-                            padding: '3px 8px',
-                            borderRadius: 6,
-                            fontWeight: 700,
-                            fontSize: 11,
-                            backgroundColor:
-                              l.status === 'da_duyet'
-                                ? '#dcfce7'
-                                : l.status === 'tu_choi'
-                                ? '#fee2e2'
-                                : '#fef3c7',
-                            color:
-                              l.status === 'da_duyet'
-                                ? '#15803d'
-                                : l.status === 'tu_choi'
-                                ? '#b91c1c'
-                                : '#b45309',
-                          }}
-                        >
-                          {l.status === 'da_duyet'
-                            ? 'ĐÃ DUYỆT'
-                            : l.status === 'tu_choi'
-                            ? 'TỪ CHỐI'
-                            : 'CHỜ DUYỆT'}
-                        </span>
+                </thead>
+                <tbody>
+                  {leaves.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} style={{ padding: 24, textAlign: 'center', color: '#94a3b8' }}>
+                        Chưa có đơn xin nghỉ phép nào.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    leaves.map((l: any) => {
+                      const todayStr = new Date().toISOString().slice(0, 10);
+                      const isOverdue = l.status === 'cho_duyet' && String(l.toDate || '').slice(0, 10) < todayStr;
+                      return (
+                        <tr
+                          key={l.id}
+                          onClick={() => navigate('/leave')}
+                          style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer' }}
+                          title="Bấm vào dòng để xem chi tiết tại trang Nghỉ phép"
+                        >
+                          <td style={{ padding: '10px 12px', fontWeight: 600 }}>{l.type}</td>
+                          <td style={{ padding: '10px 12px', color: '#475569', whiteSpace: 'nowrap' }}>
+                            {String(l.fromDate || '').slice(0, 10)} → {String(l.toDate || '').slice(0, 10)}
+                          </td>
+                          <td style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
+                              <span
+                                style={{
+                                  padding: '3px 8px',
+                                  borderRadius: 6,
+                                  fontWeight: 700,
+                                  fontSize: 11,
+                                  backgroundColor:
+                                    l.status === 'da_duyet'
+                                      ? '#dcfce7'
+                                      : l.status === 'tu_choi'
+                                      ? '#fee2e2'
+                                      : '#fef3c7',
+                                  color:
+                                    l.status === 'da_duyet'
+                                      ? '#15803d'
+                                      : l.status === 'tu_choi'
+                                      ? '#b91c1c'
+                                      : '#b45309',
+                                }}
+                              >
+                                {l.status === 'da_duyet'
+                                  ? 'ĐÃ DUYỆT'
+                                  : l.status === 'tu_choi'
+                                  ? 'TỪ CHỐI'
+                                  : 'CHỜ DUYỆT'}
+                              </span>
+                              {isOverdue && (
+                                <span
+                                  style={{
+                                    padding: '2px 6px',
+                                    borderRadius: 5,
+                                    fontWeight: 700,
+                                    fontSize: 10,
+                                    backgroundColor: '#fee2e2',
+                                    color: '#b91c1c',
+                                  }}
+                                >
+                                  QUÁ HẠN DUYỆT
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td style={{ padding: '10px 12px', color: '#64748b' }}>
+                            <div>{l.reason || '--'}</div>
+                            {l.status === 'tu_choi' && l.reject_reason && (
+                              <div style={{ fontSize: 11.5, color: '#b91c1c', fontWeight: 600, marginTop: 2 }}>
+                                Lý do từ chối: {l.reject_reason}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* Section: Đơn làm ngoài giờ OT */}
@@ -393,63 +427,70 @@ export default function WorkHistory() {
             <h3 style={{ margin: '0 0 14px 0', fontSize: 15, fontWeight: 700, color: '#184a8c' }}>
               Lịch sử Phân công Làm thêm giờ / Tăng ca (OT) ({overtimes.length})
             </h3>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-              <thead>
-                <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
-                  <th style={{ padding: '10px 14px', textAlign: 'left' }}>Ngày OT</th>
-                  <th style={{ padding: '10px 14px', textAlign: 'left' }}>Số giờ làm thêm</th>
-                  <th style={{ padding: '10px 14px', textAlign: 'left' }}>Lý do / Công việc</th>
-                  <th style={{ padding: '10px 14px', textAlign: 'right' }}>Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody>
-                {overtimes.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} style={{ padding: 24, textAlign: 'center', color: '#94a3b8' }}>
-                      Chưa có lịch phân công tăng ca (OT) nào.
-                    </td>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569' }}>
+                    <th style={{ padding: '10px 12px', textAlign: 'left' }}>Ngày OT</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'left' }}>Số giờ</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'left', whiteSpace: 'nowrap' }}>Trạng thái</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'left' }}>Lý do / Công việc</th>
                   </tr>
-                ) : (
-                  overtimes.map((o: any) => (
-                    <tr key={o.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                      <td style={{ padding: '10px 14px', fontWeight: 600 }}>{o.date}</td>
-                      <td style={{ padding: '10px 14px', color: '#2563eb', fontWeight: 700 }}>
-                        {o.hours} giờ
-                      </td>
-                      <td style={{ padding: '10px 14px', color: '#64748b' }}>{o.reason || '--'}</td>
-                      <td style={{ padding: '10px 14px', textAlign: 'right' }}>
-                        <span
-                          style={{
-                            padding: '3px 8px',
-                            borderRadius: 6,
-                            fontWeight: 700,
-                            fontSize: 11,
-                            backgroundColor:
-                              o.status === 'da_duyet'
-                                ? '#dcfce7'
-                                : o.status === 'tu_choi'
-                                ? '#fee2e2'
-                                : '#fef3c7',
-                            color:
-                              o.status === 'da_duyet'
-                                ? '#15803d'
-                                : o.status === 'tu_choi'
-                                ? '#b91c1c'
-                                : '#b45309',
-                          }}
-                        >
-                          {o.status === 'da_duyet'
-                            ? 'ĐÃ DUYỆT'
-                            : o.status === 'tu_choi'
-                            ? 'TỪ CHỐI'
-                            : 'CHỜ DUYỆT'}
-                        </span>
+                </thead>
+                <tbody>
+                  {overtimes.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} style={{ padding: 24, textAlign: 'center', color: '#94a3b8' }}>
+                        Chưa có lịch phân công tăng ca (OT) nào.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    overtimes.map((o: any) => (
+                      <tr
+                        key={o.id}
+                        onClick={() => navigate('/overtime')}
+                        style={{ borderBottom: '1px solid #f1f5f9', cursor: 'pointer' }}
+                        title="Bấm vào dòng để xem chi tiết tại trang Tăng ca"
+                      >
+                        <td style={{ padding: '10px 12px', fontWeight: 600, whiteSpace: 'nowrap' }}>{o.date}</td>
+                        <td style={{ padding: '10px 12px', color: '#2563eb', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                          {o.hours} giờ
+                        </td>
+                        <td style={{ padding: '10px 12px', whiteSpace: 'nowrap' }}>
+                          <span
+                            style={{
+                              padding: '3px 8px',
+                              borderRadius: 6,
+                              fontWeight: 700,
+                              fontSize: 11,
+                              backgroundColor:
+                                o.status === 'da_duyet'
+                                  ? '#dcfce7'
+                                  : o.status === 'tu_choi'
+                                  ? '#fee2e2'
+                                  : '#fef3c7',
+                              color:
+                                o.status === 'da_duyet'
+                                  ? '#15803d'
+                                  : o.status === 'tu_choi'
+                                  ? '#b91c1c'
+                                  : '#b45309',
+                            }}
+                          >
+                            {o.status === 'da_duyet'
+                              ? 'ĐÃ DUYỆT'
+                              : o.status === 'tu_choi'
+                              ? 'TỪ CHỐI'
+                              : 'CHỜ DUYỆT'}
+                          </span>
+                        </td>
+                        <td style={{ padding: '10px 12px', color: '#64748b' }}>{o.reason || '--'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

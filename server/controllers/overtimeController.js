@@ -43,7 +43,7 @@ async function createOvertimeRequest(req, res) {
       });
     }
 
-    const { employeeId, date, hours, reason, shiftSlot } = req.body;
+    const { employeeId, date, hours, reason } = req.body;
     if (!employeeId) {
       return res.status(400).json({ message: 'Vui lòng chọn nhân viên nhận phân công tăng ca.' });
     }
@@ -51,8 +51,8 @@ async function createOvertimeRequest(req, res) {
       return res.status(400).json({ message: 'Vui lòng chọn ngày tăng ca.' });
     }
     const parsedHours = Number(hours);
-    if (!Number.isFinite(parsedHours) || parsedHours <= 0 || parsedHours > 12) {
-      return res.status(400).json({ message: 'Số giờ tăng ca không hợp lệ (phải lớn hơn 0 và tối đa 12 giờ/ngày).' });
+    if (parsedHours !== 2 && parsedHours !== 4) {
+      return res.status(400).json({ message: 'Thời lượng tăng ca chỉ áp dụng theo khung 2 giờ hoặc 4 giờ.' });
     }
 
     const emp = await Employee.findById(Number(employeeId));
@@ -85,9 +85,7 @@ async function createOvertimeRequest(req, res) {
       });
     }
 
-    const baseReason = (reason || '').trim() || 'Thực hiện công việc tăng ca theo phân công của Quản lý bộ phận';
-    const cleanSlot = String(shiftSlot || '').trim();
-    const cleanReason = cleanSlot ? `[Ca OT: ${cleanSlot}] ${baseReason}` : baseReason;
+    const cleanReason = (reason || '').trim() || 'Thực hiện công việc tăng ca theo phân công của Quản lý bộ phận';
 
     // Do Quản lý trực tiếp giao việc tăng ca nên trạng thái mặc định là 'da_duyet' (Đã phân công)
     const id = await Overtime.create({

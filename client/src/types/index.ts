@@ -93,6 +93,7 @@ export interface LeaveRequest {
   reason?: string;
   status: LeaveStatus;
   reject_reason?: string | null;
+  proofImage?: string | null;
 }
 
 export type OvertimeStatus = 'cho_duyet' | 'da_duyet' | 'tu_choi';
