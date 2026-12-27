@@ -213,17 +213,20 @@ export default function AttendanceDetailModal({
             <strong style={{ color: '#0f172a' }}>
               {calculateWorkDuration(record.checkIn, record.checkOut, record.shiftName)}
             </strong>
-            {record.checkOut && record.checkOut.slice(0, 5) > '17:00' && !String(record.shiftName || '').toLowerCase().includes('tối') && (
-              <div style={{ fontSize: 11, color: '#b45309', marginTop: 2 }}>
-                Chốt công tối đa đến 17:00 theo ca phân công (quét ra lúc {record.checkOut.slice(0, 5)} chỉ tính OT nếu có lệnh duyệt).
-              </div>
-            )}
+            {record.checkOut &&
+              record.checkOut.slice(0, 5) > '17:00' &&
+              !String(record.shiftName || '').toLowerCase().includes('tối') &&
+              !String(record.shiftName || '').toLowerCase().includes('ot') && (
+                <div style={{ fontSize: 11, color: '#b45309', marginTop: 2 }}>
+                  Chốt công tối đa đến 17:00 theo ca phân công (quét ra lúc {record.checkOut.slice(0, 5)} chỉ tính OT nếu có lệnh duyệt).
+                </div>
+              )}
           </div>
 
           <div>
             <span style={{ color: '#64748b', display: 'block', marginBottom: 2 }}>Ca làm việc áp dụng:</span>
             <strong style={{ color: '#184a8c' }}>
-              Sáng 08:00 - 12:00 | Chiều 13:00 - 17:00
+              {record.shiftName || 'Ca Hành chính (08:00 - 17:00)'}
             </strong>
           </div>
 

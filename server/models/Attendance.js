@@ -101,6 +101,66 @@ function buildAttendanceResult({
   };
 }
 
+function isSundayDateStr(dateStr) {
+  const clean = String(dateStr || '').slice(0, 10);
+  const [y, m, d] = clean.split('-').map(Number);
+  if (!y || !m || !d) return false;
+  return new Date(y, m - 1, d, 12, 0, 0).getDay() === 0;
+}
+
+function addHoursToHHMM(startHHMM, hours) {
+  const [h, m] = String(startHHMM || '08:00').split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return '12:00';
+  const totalMin = (h * 60 + m + Math.round(Number(hours || 0) * 60)) % 1440;
+  return `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
+}
+
+function resolveOtShiftInfo({ dateStr, baseShiftName, scheduleNote = '', otRow = null }) {
+  const isSunday = isSundayDateStr(dateStr);
+  const combinedText = `${otRow?.reason || ''} ${scheduleNote || ''}`;
+  const rangeMatch = combinedText.match(/(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})/);
+  const otHours = otRow
+    ? Number(otRow.hours || 0) === 2 ? 2 : 4
+    : /\+2\s*(?:h|giờ)/i.test(combinedText)
+      ? 2
+      : 4;
+
+  if (isSunday && (otRow || scheduleNote || baseShiftName)) {
+    const startTime = rangeMatch ? rangeMatch[1] : '08:00';
+    const endTime = rangeMatch ? rangeMatch[2] : addHoursToHHMM(startTime, otHours);
+    const range = `${startTime} - ${endTime}`;
+    return {
+      shiftName: `Tăng ca CN (+${otHours}h OT: ${range})`,
+      startTime,
+      endTime,
+      isSundayOt: true,
+      hasOt: true,
+    };
+  }
+
+  if (!isSunday && otRow) {
+    const startTime = rangeMatch ? rangeMatch[1] : '17:00';
+    const endTime = rangeMatch ? rangeMatch[2] : addHoursToHHMM(startTime, otHours);
+    const range = `${startTime} - ${endTime}`;
+    const cleanBase = baseShiftName || 'Ca Hành chính (08:00 - 17:00)';
+    return {
+      shiftName: `${cleanBase} + OT +${otHours}h (${range})`,
+      startTime,
+      endTime,
+      isSundayOt: false,
+      hasOt: true,
+    };
+  }
+
+  return {
+    shiftName: baseShiftName || 'Ca Hành chính (08:00 - 17:00)',
+    startTime: null,
+    endTime: null,
+    isSundayOt: false,
+    hasOt: false,
+  };
+}
+
 const SHIFT_NAME_SELECT = `
   COALESCE(
     (SELECT c.ten_ca FROM lich_lam_viec l JOIN ca_lam_viec c ON c.ma_ca = l.ma_ca WHERE l.ma_nhan_vien = a.ma_nhan_vien AND ${sqlDateCol('l.ngay_lam_viec')} = ${sqlDateCol('a.ngay')} LIMIT 1),
@@ -110,7 +170,8 @@ const SHIFT_NAME_SELECT = `
       WHEN ${sqlHour('a.gio_vao')} >= 18 THEN 'Ca Tối / Trực đêm (18:00 - 22:00)'
       ELSE 'Ca Chiều (13:00 - 17:00)'
     END
-  ) AS shiftName
+  ) AS shiftName,
+  (SELECT l.ghi_chu FROM lich_lam_viec l WHERE l.ma_nhan_vien = a.ma_nhan_vien AND ${sqlDateCol('l.ngay_lam_viec')} = ${sqlDateCol('a.ngay')} LIMIT 1) AS scheduleNote
 `;
 
 const Attendance = {
@@ -156,13 +217,41 @@ const Attendance = {
     }
     sql += ' ORDER BY a.ngay DESC, a.gio_vao DESC';
 
-    // Dùng chung bảng avatar đã cache từ Employee.getAvatarMap() để không kéo lại du_lieu_khuon_mat từ Neon
-    const [[rows], avatarByEmpId] = await Promise.all([
+    // Dùng chung bảng avatar đã cache từ Employee.getAvatarMap() + ghép lệnh OT đã duyệt để hiển thị đúng ca tăng ca
+    const otQuery = filterEmployeeId
+      ? pool.query(
+          `SELECT ma_nhan_vien AS employeeId, ${sqlDateFmt('ngay')} AS date, so_gio AS hours, ly_do AS reason
+           FROM don_tang_ca WHERE trang_thai = 'da_duyet' AND ma_nhan_vien = ?`,
+          [filterEmployeeId]
+        )
+      : pool.query(
+          `SELECT ma_nhan_vien AS employeeId, ${sqlDateFmt('ngay')} AS date, so_gio AS hours, ly_do AS reason
+           FROM don_tang_ca WHERE trang_thai = 'da_duyet'`
+        );
+
+    const [[rows], [otRows], avatarByEmpId] = await Promise.all([
       pool.query(sql, params),
+      otQuery,
       Employee.getAvatarMap(),
     ]);
 
-    const result = rows.map((r) => attachSnapshot(r, avatarByEmpId));
+    const otMap = new Map();
+    for (const ot of otRows || []) {
+      otMap.set(`${ot.employeeId}_${String(ot.date || '').slice(0, 10)}`, ot);
+    }
+
+    const result = rows.map((r) => {
+      const otRow = otMap.get(`${r.employeeId}_${String(r.date || '').slice(0, 10)}`) || null;
+      const resolved = resolveOtShiftInfo({
+        dateStr: r.date,
+        baseShiftName: r.shiftName,
+        scheduleNote: r.scheduleNote,
+        otRow,
+      });
+      const enriched = { ...r, shiftName: resolved.shiftName };
+      delete enriched.scheduleNote;
+      return attachSnapshot(enriched, avatarByEmpId);
+    });
     if (_attendanceListCache.size >= 30) {
       _attendanceListCache.clear();
     }
@@ -188,7 +277,22 @@ const Attendance = {
        WHERE a.ma_cham_cong = ? LIMIT 1`,
       [id]
     );
-    return attachSnapshot(rows[0]);
+    const rec = rows[0];
+    if (!rec) return null;
+    const [otRows] = await pool.query(
+      `SELECT so_gio AS hours, ly_do AS reason FROM don_tang_ca
+       WHERE ma_nhan_vien = ? AND ${sqlDateCol('ngay')} = ? AND trang_thai = 'da_duyet' LIMIT 1`,
+      [rec.employeeId, String(rec.date || '').slice(0, 10)]
+    );
+    const resolved = resolveOtShiftInfo({
+      dateStr: rec.date,
+      baseShiftName: rec.shiftName,
+      scheduleNote: rec.scheduleNote,
+      otRow: otRows[0] || null,
+    });
+    const enriched = { ...rec, shiftName: resolved.shiftName };
+    delete enriched.scheduleNote;
+    return attachSnapshot(enriched);
   },
 
   // Lấy lịch sử chấm công của một nhân viên cụ thể
@@ -211,8 +315,8 @@ const Attendance = {
     const currentTotalMin = vnNow.totalMinutes;
 
     // 0. Lấy lịch phân ca thực tế hôm nay của nhân viên từ bảng lich_lam_viec
-    const [scheduledTodayRows] = await pool.query(
-      `SELECT l.id, l.ma_ca AS shiftId, c.ten_ca AS shiftName,
+    const [rawScheduledTodayRows] = await pool.query(
+      `SELECT l.id, l.ma_ca AS shiftId, l.ghi_chu AS note, c.ten_ca AS shiftName,
               ${sqlTimeHM('c.gio_bat_dau')} AS startTime,
               ${sqlTimeHM('c.gio_ket_thuc')} AS endTime
        FROM lich_lam_viec l
@@ -223,18 +327,20 @@ const Attendance = {
     );
 
     const [approvedOtTodayRows] = await pool.query(
-      `SELECT ma_don, so_gio FROM don_tang_ca
+      `SELECT ma_don, so_gio AS hours, ly_do AS reason FROM don_tang_ca
        WHERE ma_nhan_vien = ? AND ${sqlDateCol('ngay')} = ${SQL_CURDATE} AND trang_thai = 'da_duyet'`,
       [employeeId]
     );
     const hasApprovedOtToday = Boolean(approvedOtTodayRows && approvedOtTodayRows.length > 0);
+    const primaryOtToday = hasApprovedOtToday ? approvedOtTodayRows[0] : null;
     const approvedOtMinutes = Math.round(
-      (approvedOtTodayRows || []).reduce((sum, r) => sum + Number(r.so_gio || 0), 0) * 60
+      (approvedOtTodayRows || []).reduce((sum, r) => sum + Number(r.hours || 0), 0) * 60
     );
 
     const dayOfWeek = vnNow.dayOfWeek; // 0 = Chủ Nhật
+    const todayDateStr = vnNow.dateStr;
     if (dayOfWeek === 0) {
-      if ((!scheduledTodayRows || scheduledTodayRows.length === 0) && !hasApprovedOtToday) {
+      if ((!rawScheduledTodayRows || rawScheduledTodayRows.length === 0) && !hasApprovedOtToday) {
         const err = new Error(
           'Hôm nay (Chủ Nhật) là ngày nghỉ theo quy định công ty. Bạn không có lịch phân ca làm việc hôm nay. Vui lòng liên hệ Quản lý nếu cần làm việc ngoài giờ / tăng ca!'
         );
@@ -242,6 +348,57 @@ const Attendance = {
         err.isSundayRestDay = true;
         throw err;
       }
+    }
+
+    // Chuẩn hóa lịch ca hôm nay theo lệnh Tăng ca (OT) được duyệt:
+    // - Chủ Nhật OT: hiển thị đúng "Tăng ca CN (+4h OT: 08:00 - 12:00)" & giờ vào/ra theo khung OT (KHÔNG hiện Ca Hành chính 08:00 - 17:00)
+    // - Ngày thường có OT: hiển thị đầy đủ "Ca Hành chính (08:00 - 17:00) + OT +2h (17:00 - 19:00)" & mở rộng giờ tan ca đến giờ kết thúc OT
+    let scheduledTodayRows = (rawScheduledTodayRows || []).map((row) => {
+      const baseLabel = row.shiftName && row.shiftName.includes('(')
+        ? row.shiftName
+        : row.startTime && row.endTime
+          ? `${row.shiftName} (${row.startTime} - ${row.endTime})`
+          : row.shiftName;
+      const resolved = resolveOtShiftInfo({
+        dateStr: todayDateStr,
+        baseShiftName: baseLabel,
+        scheduleNote: row.note,
+        otRow: primaryOtToday,
+      });
+      if (resolved.isSundayOt) {
+        return {
+          ...row,
+          shiftName: resolved.shiftName,
+          startTime: resolved.startTime,
+          endTime: resolved.endTime,
+        };
+      }
+      if (resolved.hasOt) {
+        return {
+          ...row,
+          shiftName: resolved.shiftName,
+          endTime: resolved.endTime > (row.endTime || '17:00') ? resolved.endTime : row.endTime,
+        };
+      }
+      return row;
+    });
+
+    if (dayOfWeek === 0 && scheduledTodayRows.length === 0 && primaryOtToday) {
+      const resolved = resolveOtShiftInfo({
+        dateStr: todayDateStr,
+        baseShiftName: '',
+        scheduleNote: '',
+        otRow: primaryOtToday,
+      });
+      scheduledTodayRows = [
+        {
+          id: 0,
+          shiftId: 0,
+          shiftName: resolved.shiftName,
+          startTime: resolved.startTime,
+          endTime: resolved.endTime,
+        },
+      ];
     }
 
     // Helper phân tích ca được phân công thực tế trong ngày (nếu có)

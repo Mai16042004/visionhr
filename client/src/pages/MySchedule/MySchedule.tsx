@@ -18,6 +18,7 @@ import { getMySchedule, MyScheduleResponse, ScheduleItem } from '../../services/
 import { getLaborPolicy, PublicHoliday } from '../../services/policyApi';
 import { useAuthStore } from '../../store/authStore';
 import { canAccessKiosk } from '../../config/featureFlags';
+import { parseSundayOtInfo } from '../../utils/formatters';
 
 const VIETNAMESE_DAYS = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
 
@@ -59,19 +60,6 @@ function calcShiftHours(startTime?: string, endTime?: string) {
   if (hrs <= 0) hrs += 24;
   if (startMin <= 12 * 60 && endMin >= 13 * 60 && hrs > 5) hrs -= 1;
   return Math.max(0.5, Math.round(hrs * 2) / 2);
-}
-
-function parseSundayOtInfo(note?: string | null): { hours: number; range: string } {
-  const raw = String(note || '');
-  const hrsMatch = raw.match(/\+(\d+)\s*(?:h|giờ)/i);
-  const hours = hrsMatch && Number(hrsMatch[1]) === 2 ? 2 : 4;
-  const rangeMatch = raw.match(/(\d{2}:\d{2}\s*-\s*\d{2}:\d{2})/);
-  const range = rangeMatch
-    ? rangeMatch[1].replace(/\s+/g, ' ')
-    : hours === 2
-      ? '08:00 - 10:00'
-      : '08:00 - 12:00';
-  return { hours, range };
 }
 
 export default function MySchedule() {

@@ -1,5 +1,6 @@
 const Overtime = require('../models/Overtime');
 const Employee = require('../models/Employee');
+const Attendance = require('../models/Attendance');
 const User = require('../models/User');
 const pool = require('../config/db');
 const { sendOvertimeAssignmentEmail } = require('../services/emailService');
@@ -99,6 +100,7 @@ async function createOvertimeRequest(req, res) {
       reason: cleanReason,
       status: 'da_duyet',
     });
+    Attendance.invalidateCache();
 
     notifyEmployee(Number(employeeId), {
       title: 'Lệnh phân công tăng ca (OT) mới',
@@ -197,6 +199,7 @@ async function deleteOvertimeRequest(req, res) {
       }
     }
     await Overtime.delete(req.params.id);
+    Attendance.invalidateCache();
     res.json({ message: 'Đã xóa lệnh phân công tăng ca.' });
   } catch (err) {
     res.status(500).json({ message: 'Lỗi khi xóa phân công tăng ca: ' + err.message });

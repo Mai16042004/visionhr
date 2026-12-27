@@ -28,6 +28,7 @@ import {
 } from '../../services/scheduleApi';
 import { emitSystemNotification } from '../../utils/notificationService';
 import { getLaborPolicy, PublicHoliday } from '../../services/policyApi';
+import { calcOtEndTime, parseSundayOtInfo } from '../../utils/formatters';
 import { Department, Employee, Shift } from '../../types';
 
 const VIETNAMESE_DAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
@@ -133,26 +134,6 @@ function getShiftPalette(shiftName: string, isSunday: boolean) {
     timeColor: '#0284c7',
     dotColor: '#0ea5e9',
   };
-}
-
-function calcOtEndTime(startHHMM: string, hours: number): string {
-  const [h, m] = String(startHHMM || '08:00').split(':').map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return '12:00';
-  const totalMin = (h * 60 + m + Math.round(hours * 60)) % (24 * 60);
-  return `${String(Math.floor(totalMin / 60)).padStart(2, '0')}:${String(totalMin % 60).padStart(2, '0')}`;
-}
-
-function parseSundayOtInfo(note?: string | null): { hours: number; range: string } {
-  const raw = String(note || '');
-  const hrsMatch = raw.match(/\+(\d+)\s*(?:h|giờ)/i);
-  const hours = hrsMatch && Number(hrsMatch[1]) === 2 ? 2 : 4;
-  const rangeMatch = raw.match(/(\d{2}:\d{2}\s*-\s*\d{2}:\d{2})/);
-  const range = rangeMatch
-    ? rangeMatch[1].replace(/\s+/g, ' ')
-    : hours === 2
-      ? '08:00 - 10:00'
-      : '08:00 - 12:00';
-  return { hours, range };
 }
 
 export default function ShiftScheduling() {

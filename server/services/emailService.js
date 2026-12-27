@@ -739,7 +739,7 @@ async function sendOvertimeAssignmentEmail({
   if (!resolvedTimeRange) {
     const mRange = String(reason || '').match(/(\d{2}:\d{2}\s*-\s*\d{2}:\d{2})/);
     if (mRange) resolvedTimeRange = mRange[1].replace(/\s+/g, ' ');
-    else resolvedTimeRange = isSunday ? (Number(hours) === 2 ? '08:00 - 10:00' : '08:00 - 12:00') : (Number(hours) === 2 ? '17:30 - 19:30' : '17:30 - 21:30');
+    else resolvedTimeRange = isSunday ? (Number(hours) === 2 ? '08:00 - 10:00' : '08:00 - 12:00') : (Number(hours) === 2 ? '17:00 - 19:00' : '17:00 - 21:00');
   }
 
   const htmlContent = `

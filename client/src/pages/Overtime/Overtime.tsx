@@ -13,7 +13,7 @@ import Modal from '../../components/Modal/Modal';
 import { useAuthStore } from '../../store/authStore';
 import { OvertimeRequest, OvertimeStatus, Employee } from '../../types';
 import { emitSystemNotification } from '../../utils/notificationService';
-import { blockNonNumericKeys, onlyDecimal } from '../../utils/inputGuards';
+import { calcOtEndTime, isSundayStr } from '../../utils/formatters';
 import {
   Timer,
   Plus,
@@ -32,26 +32,11 @@ import {
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
-function calcOtEndTime(startHHMM: string, hours: number): string {
-  const [h, m] = String(startHHMM || '17:30').split(':').map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return '';
-  const totalMin = (h * 60 + m + Math.round(hours * 60)) % (24 * 60);
-  const eh = Math.floor(totalMin / 60);
-  const em = totalMin % 60;
-  return `${String(eh).padStart(2, '0')}:${String(em).padStart(2, '0')}`;
-}
-
-function isSundayStr(dateStr: string): boolean {
-  const clean = String(dateStr || '').slice(0, 10);
-  const [y, m, d] = clean.split('-').map(Number);
-  return Boolean(y && m && d && new Date(y, m - 1, d, 12, 0, 0).getDay() === 0);
-}
-
 const emptyForm = {
   employeeId: '',
   date: todayStr(),
   hours: '2',
-  startTime: '17:30',
+  startTime: '17:00',
   reason: '',
 };
 
@@ -686,7 +671,7 @@ export default function Overtime() {
                   setForm((prev) => ({
                     ...prev,
                     date: nextDate,
-                    startTime: nextIsSun ? '08:00' : '17:30',
+                    startTime: nextIsSun ? '08:00' : '17:00',
                   }));
                 }}
                 required
@@ -742,7 +727,7 @@ export default function Overtime() {
                 <input
                   type="time"
                   value={form.startTime}
-                  onChange={(e) => setForm((prev) => ({ ...prev, startTime: e.target.value || '17:30' }))}
+                  onChange={(e) => setForm((prev) => ({ ...prev, startTime: e.target.value || '17:00' }))}
                   required
                   style={{
                     padding: '6px 10px',
@@ -755,7 +740,7 @@ export default function Overtime() {
                   }}
                 />
                 <div style={{ display: 'flex', gap: 6 }}>
-                  {(isSundayStr(form.date) ? ['08:00', '13:00', '18:00'] : ['17:30', '18:00']).map((t) => (
+                  {(isSundayStr(form.date) ? ['08:00', '13:00', '18:00'] : ['17:00', '17:30', '18:00']).map((t) => (
                     <button
                       key={t}
                       type="button"
@@ -941,7 +926,7 @@ export default function Overtime() {
                           const isSun = isSundayStr(emailPreviewItem.date);
                           return isSun
                             ? Number(emailPreviewItem.hours) === 2 ? '08:00 - 10:00' : '08:00 - 12:00'
-                            : Number(emailPreviewItem.hours) === 2 ? '17:30 - 19:30' : '17:30 - 21:30';
+                            : Number(emailPreviewItem.hours) === 2 ? '17:00 - 19:00' : '17:00 - 21:00';
                         })()}
                       </strong>
                     </span>
