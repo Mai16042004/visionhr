@@ -1,9 +1,140 @@
 import React from 'react';
-import { Printer, FileCheck, ShieldCheck } from 'lucide-react';
+import { Download, FileCheck, ShieldCheck } from 'lucide-react';
 import Modal from '../../components/Modal/Modal';
 import Button from '../../components/Button/Button';
 import { Contract, ContractType } from '../../services/contractApi';
 import { formatVND, formatDisplayDate } from '../../utils/formatters';
+
+function escapeHtml(val?: string | number | null): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildContractWordHtml(
+  contract: Contract,
+  typeLabel: string
+): string {
+  const shiftDesc = contract.shiftName
+    ? `${escapeHtml(contract.shiftName)}${
+        contract.shiftStartTime && contract.shiftEndTime
+          ? ` (${escapeHtml(String(contract.shiftStartTime).slice(0, 5))} - ${escapeHtml(String(contract.shiftEndTime).slice(0, 5))})`
+          : ''
+      } — Tự động phân lịch xuyên suốt thời hạn hợp đồng.`
+    : 'Ca Hành chính (08:00 - 17:00, nghỉ trưa 12:00 - 13:00).';
+
+  const statusText =
+    contract.status === 'da_cham_dut'
+      ? 'ĐÃ CHẤM DỨT'
+      : contract.status === 'het_han'
+        ? 'ĐÃ HẾT HẠN / ĐÃ GIA HẠN'
+        : contract.status === 'sap_het_han'
+          ? 'SẮP HẾT HẠN'
+          : 'ĐANG HIỆU LỰC';
+
+  const expireText = contract.expireDate
+    ? `đến hết ngày <strong>${escapeHtml(formatDisplayDate(contract.expireDate))}</strong>`
+    : '(Không xác định thời hạn)';
+
+  const noteBlock = contract.note
+    ? `<div style="margin-top:12px;padding:10px 12px;border:1px solid #d97706;background:#fffbeb;font-size:12pt;"><strong>Ghi chú / Quyết định nhân sự:</strong> ${escapeHtml(contract.note)}</div>`
+    : '';
+
+  return `\ufeff<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+  <meta charset="utf-8" />
+  <title>Hợp Đồng Lao Động - ${escapeHtml(contract.contractCode)}</title>
+  <style>
+    @page { size: A4; margin: 2cm 2cm 2cm 2.5cm; }
+    body { font-family: 'Times New Roman', Times, serif; font-size: 13pt; line-height: 1.55; color: #111111; margin: 0; }
+    .center { text-align: center; }
+    .upper { text-transform: uppercase; }
+    .bold { font-weight: bold; }
+    .italic { font-style: italic; }
+    .box { border: 1px solid #cbd5e1; padding: 10px 14px; margin: 10px 0; background: #f8fafc; }
+    .clause-title { font-weight: bold; margin-top: 14px; margin-bottom: 4px; text-transform: uppercase; }
+    p { margin: 4px 0; }
+    table.info { width: 100%; border-collapse: collapse; margin-top: 4px; }
+    table.info td { padding: 3px 6px 3px 0; vertical-align: top; font-size: 12.5pt; }
+    table.sign { width: 100%; border-collapse: collapse; margin-top: 28px; }
+    table.sign td { width: 50%; text-align: center; vertical-align: top; }
+  </style>
+</head>
+<body>
+  <div class="center">
+    <div class="upper bold" style="font-size:13pt;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+    <div class="bold italic" style="font-size:12.5pt;text-decoration:underline;margin-top:2px;">Độc lập - Tự do - Hạnh phúc</div>
+    <div style="margin:14px 0 4px 0;font-size:17pt;" class="upper bold">HỢP ĐỒNG LAO ĐỘNG</div>
+    <div style="font-size:12pt;">Số HĐ: <strong>${escapeHtml(contract.contractCode)}</strong> &nbsp;|&nbsp; Loại HĐ: <strong>${escapeHtml(typeLabel)}</strong> &nbsp;|&nbsp; Trạng thái: <strong>${statusText}</strong></div>
+  </div>
+  <hr style="border:none;border-top:1.5px solid #111111;margin:14px 0;" />
+
+  <div class="box">
+    <div class="bold upper">BÊN A (NGƯỜI SỬ DỤNG LAO ĐỘNG): CÔNG TY CỔ PHẦN CÔNG NGHỆ VISIONHR</div>
+    <p>• Đại diện ký kết: <strong>Bà Trần Thị Bình</strong> — Chức vụ: <strong>Trưởng phòng Nhân sự (HR)</strong></p>
+    <p>• Địa chỉ: Trụ sở chính Công nghệ VisionHR — Hệ thống Quản trị Nhân sự &amp; Chấm công AI</p>
+  </div>
+
+  <div class="box">
+    <div class="bold upper">BÊN B (NGƯỜI LAO ĐỘNG): Ông/Bà ${escapeHtml(contract.employeeName)}</div>
+    <table class="info">
+      <tr>
+        <td style="width:50%;">• Mã số nhân viên: <strong>${escapeHtml(contract.employeeCode)}</strong></td>
+        <td style="width:50%;">• Chức vụ / Vị trí: <strong>${escapeHtml(contract.position || 'Nhân viên')}</strong></td>
+      </tr>
+      <tr>
+        <td>• Phòng ban: <strong>${escapeHtml(contract.departmentName || 'Công ty')}</strong></td>
+        <td>• Email: <strong>${escapeHtml(contract.employeeEmail)}</strong></td>
+      </tr>
+      <tr>
+        <td>• Số CCCD/CMND: <strong>${escapeHtml(contract.employeeIdCard || '07919800xxxx')}</strong></td>
+        <td>• Địa điểm làm việc: <strong>${escapeHtml(contract.workLocation || 'Trụ sở chính VisionHR')}</strong></td>
+      </tr>
+    </table>
+  </div>
+
+  <div class="clause-title">ĐIỀU 1: LOẠI HỢP ĐỒNG VÀ THỜI HẠN LÀM VIỆC</div>
+  <p>- Loại hợp đồng: <strong>${escapeHtml(typeLabel)}</strong>.</p>
+  <p>- Thời hạn hiệu lực: Từ ngày <strong>${escapeHtml(formatDisplayDate(contract.effectiveDate))}</strong> ${expireText}.</p>
+  <p>- Ngày ký văn bản: <strong>${escapeHtml(formatDisplayDate(contract.signDate))}</strong>.</p>
+
+  <div class="clause-title">ĐIỀU 2: CHẾ ĐỘ LÀM VIỆC VÀ CHẤM CÔNG NHẬN DIỆN KHUÔN MẶT</div>
+  <p>- Số ngày công tiêu chuẩn: <strong>${escapeHtml(contract.standardWorkDays)} ngày công / tháng</strong> (từ Thứ 2 đến Thứ 7 hàng tuần, nghỉ Chủ Nhật).</p>
+  <p>- Ca làm việc áp dụng: ${shiftDesc}</p>
+  <p>- Hình thức điểm danh: Bắt buộc quét nhận diện khuôn mặt người thật (Anti-Spoofing AI Kiosk) khi vào ca và ra ca.</p>
+
+  <div class="clause-title">ĐIỀU 3: CHẾ ĐỘ TIỀN LƯƠNG, BẢO HIỂM VÀ PHÚC LỢI NGHỈ PHÉP</div>
+  <p>- Mức lương cơ bản thỏa thuận: <strong>${escapeHtml(formatVND(contract.baseSalary))}</strong>/tháng (Hưởng <strong>${escapeHtml(contract.salaryPercentage)}%</strong> mức lương).</p>
+  <p>- Mức lương làm căn cứ đóng BHXH / BHYT / BHTN: <strong>${escapeHtml(formatVND(contract.insuranceSalary))}</strong>/tháng (trích đóng NLĐ theo quy định Luật BHXH 2024: 8% BHXH, 1.5% BHYT, 1% BHTN).</p>
+  <p>- Số ngày nghỉ phép năm hưởng nguyên lương: <strong>${escapeHtml(contract.annualLeaveDays)} ngày phép / năm</strong> (cộng thêm thâm niên theo Điều 114 BLLĐ 2019).</p>
+
+  <div class="clause-title">ĐIỀU 4: ĐIỀU KHOẢN THI HÀNH</div>
+  <p>- Hai bên cam kết thực hiện đầy đủ các quyền và nghĩa vụ theo Hợp đồng này, Nội quy lao động của Công ty Cổ phần Công nghệ VisionHR và Bộ luật Lao động 2019.</p>
+  <p>- Hợp đồng có hiệu lực kể từ ngày ký và được lưu trữ điện tử trên hệ thống quản trị nhân sự VisionHR.</p>
+
+  ${noteBlock}
+
+  <table class="sign">
+    <tr>
+      <td>
+        <div class="bold upper">NGƯỜI LAO ĐỘNG</div>
+        <div class="italic" style="font-size:11.5pt;">(Ký và ghi rõ họ tên)</div>
+        <div style="height:68px;"></div>
+        <div class="bold">${escapeHtml(contract.employeeName)}</div>
+      </td>
+      <td>
+        <div class="bold upper">ĐẠI DIỆN CÔNG TY VISIONHR</div>
+        <div class="italic" style="font-size:11.5pt;">(Ký tên và đóng dấu xác nhận)</div>
+        <div style="height:68px;padding-top:16px;color:#dc2626;font-weight:bold;font-size:10.5pt;">[CÔNG TY VISIONHR — ĐÃ KÝ ĐÓNG DẤU]</div>
+        <div class="bold">Trần Thị Bình</div>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
 
 interface ContractDetailModalProps {
   open: boolean;
@@ -22,10 +153,27 @@ export default function ContractDetailModal({
   onSelectContract,
   typeMap,
 }: ContractDetailModalProps) {
+  const handleDownloadContract = () => {
+    if (!contract) return;
+    const typeLabel = typeMap[contract.contractType]?.label || contract.contractType;
+    const html = buildContractWordHtml(contract, typeLabel);
+    const blob = new Blob([html], { type: 'application/msword;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const safeCode = String(contract.contractCode || 'HDLD').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const safeEmp = String(contract.employeeCode || 'NV').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `HopDong_${safeCode}_${safeEmp}.doc`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   return (
     <Modal
       open={open}
-      title="Văn Bản Hợp Đồng Lao Động (Xem & In)"
+      title="Văn Bản Hợp Đồng Lao Động"
       width={820}
       onClose={onClose}
       footer={
@@ -36,9 +184,9 @@ export default function ContractDetailModal({
             </strong>
           </div>
           <div style={{ display: 'flex', gap: 10 }}>
-            <Button variant="secondary" onClick={() => window.print()}>
-              <Printer size={15} style={{ marginRight: 6 }} />
-              In Bản Hợp Đồng
+            <Button variant="secondary" onClick={handleDownloadContract} disabled={!contract}>
+              <Download size={15} style={{ marginRight: 6 }} />
+              Tải Hợp Đồng (.doc)
             </Button>
             <Button onClick={onClose}>Đóng</Button>
           </div>
