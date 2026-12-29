@@ -201,6 +201,26 @@ export default function ShiftScheduling() {
   const [bulkEndDate, setBulkEndDate] = useState('');
   const [bulkNote, setBulkNote] = useState('');
   const [savingBulk, setSavingBulk] = useState(false);
+  const [jumpDateInput, setJumpDateInput] = useState('');
+
+  const handleJumpToTypedDate = (raw: string) => {
+    const s = raw.trim();
+    if (!s) return;
+    let iso = '';
+    const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    const ymd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+    if (dmy) {
+      iso = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    } else if (ymd) {
+      iso = `${ymd[1]}-${ymd[2].padStart(2, '0')}-${ymd[3].padStart(2, '0')}`;
+    }
+    if (iso) {
+      const parsed = new Date(iso + 'T12:00:00');
+      if (!Number.isNaN(parsed.getTime())) {
+        setCurrentMonday(getMonday(parsed));
+      }
+    }
+  };
 
   // 7 ngày trong tuần đang xem
   const weekDays = Array.from({ length: 7 }, (_, i) => {
@@ -591,25 +611,69 @@ export default function ShiftScheduling() {
             Tuần sau (Xếp ca)
           </button>
 
-          {/* Nhập trực tiếp ngày để nhảy nhanh tới tuần tương ứng */}
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          {/* Gõ tay dd/mm/yyyy hoặc chọn lịch để nhảy nhanh tới tuần tương ứng */}
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>Đến ngày:</span>
             <input
-              type="date"
-              value={startDateStr}
-              onChange={(e) => {
-                if (e.target.value) {
-                  setCurrentMonday(getMonday(new Date(e.target.value + 'T12:00:00')));
+              type="text"
+              placeholder="dd/mm/yyyy"
+              value={jumpDateInput}
+              onChange={(e) => setJumpDateInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleJumpToTypedDate(jumpDateInput);
                 }
               }}
               style={{
-                padding: '6px 9px',
+                width: 108,
+                padding: '6px 8px',
                 borderRadius: 7,
                 border: '1px solid #cbd5e1',
                 fontSize: 12.5,
                 color: '#0f172a',
                 background: '#ffffff',
                 outline: 'none',
+              }}
+              title="Gõ trực tiếp ngày (vd: 01/01/2027) rồi nhấn Enter hoặc nút Đi"
+            />
+            <button
+              type="button"
+              onClick={() => handleJumpToTypedDate(jumpDateInput)}
+              style={{
+                padding: '6px 9px',
+                borderRadius: 7,
+                border: '1px solid #184a8c',
+                background: '#eff6ff',
+                color: '#184a8c',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Đi
+            </button>
+            <input
+              type="date"
+              value={startDateStr}
+              onChange={(e) => {
+                if (e.target.value) {
+                  const [y, m, d] = e.target.value.split('-');
+                  setJumpDateInput(`${d}/${m}/${y}`);
+                  setCurrentMonday(getMonday(new Date(e.target.value + 'T12:00:00')));
+                }
+              }}
+              title="Chọn nhanh từ lịch"
+              style={{
+                width: 34,
+                padding: '5px 4px',
+                borderRadius: 7,
+                border: '1px solid #cbd5e1',
+                fontSize: 12,
+                color: '#0f172a',
+                background: '#ffffff',
+                outline: 'none',
+                cursor: 'pointer',
               }}
             />
           </div>

@@ -70,6 +70,26 @@ export default function MySchedule() {
   const [holidayMap, setHolidayMap] = useState<Record<string, PublicHoliday>>({});
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
+  const [jumpDateInput, setJumpDateInput] = useState('');
+
+  const handleJumpToTypedDate = (raw: string) => {
+    const s = raw.trim();
+    if (!s) return;
+    let iso = '';
+    const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    const ymd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+    if (dmy) {
+      iso = `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    } else if (ymd) {
+      iso = `${ymd[1]}-${ymd[2].padStart(2, '0')}-${ymd[3].padStart(2, '0')}`;
+    }
+    if (iso) {
+      const parsed = new Date(iso + 'T12:00:00');
+      if (!Number.isNaN(parsed.getTime())) {
+        setCurrentMonday(getMonday(parsed));
+      }
+    }
+  };
 
   useEffect(() => {
     getLaborPolicy()
@@ -515,19 +535,24 @@ export default function MySchedule() {
             Tuần sau <ChevronRight size={16} />
           </button>
 
-          {/* Nhập / chọn thẳng ngày cần xem thay vì phải bấm Tuần sau nhiều lần */}
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontSize: 12.5, fontWeight: 600, color: '#475569' }}>Chọn ngày:</span>
+          {/* Gõ tay dd/mm/yyyy hoặc chọn thẳng ngày cần xem */}
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ fontSize: 12.5, fontWeight: 600, color: '#475569' }}>Đến ngày:</span>
             <input
-              type="date"
-              value={startDateStr}
-              onChange={(e) => {
-                if (e.target.value) {
-                  setCurrentMonday(getMonday(new Date(e.target.value + 'T12:00:00')));
+              type="text"
+              placeholder="dd/mm/yyyy"
+              value={jumpDateInput}
+              onChange={(e) => setJumpDateInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleJumpToTypedDate(jumpDateInput);
                 }
               }}
+              title="Gõ trực tiếp ngày (vd: 01/01/2027) rồi nhấn Enter hoặc nút Đi"
               style={{
-                padding: '7px 10px',
+                width: 112,
+                padding: '7px 9px',
                 borderRadius: 8,
                 border: '1px solid #cbd5e1',
                 background: '#ffffff',
@@ -535,6 +560,45 @@ export default function MySchedule() {
                 color: '#0f172a',
                 fontWeight: 600,
                 outline: 'none',
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => handleJumpToTypedDate(jumpDateInput)}
+              style={{
+                padding: '7px 10px',
+                borderRadius: 8,
+                border: '1px solid #184a8c',
+                background: '#eff6ff',
+                color: '#184a8c',
+                fontSize: 12.5,
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Đi
+            </button>
+            <input
+              type="date"
+              value={startDateStr}
+              onChange={(e) => {
+                if (e.target.value) {
+                  const [y, m, d] = e.target.value.split('-');
+                  setJumpDateInput(`${d}/${m}/${y}`);
+                  setCurrentMonday(getMonday(new Date(e.target.value + 'T12:00:00')));
+                }
+              }}
+              title="Chọn nhanh từ lịch"
+              style={{
+                width: 36,
+                padding: '6px 4px',
+                borderRadius: 8,
+                border: '1px solid #cbd5e1',
+                background: '#ffffff',
+                fontSize: 12,
+                color: '#0f172a',
+                outline: 'none',
+                cursor: 'pointer',
               }}
             />
           </div>
